@@ -1,0 +1,160 @@
+import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { Router } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
+import type { Capability } from './capabilities';
+import { API_BASE } from './config';
+import { SessionStore } from './session.store';
+
+export interface AuditEntry {
+  id: number;
+  at: number;
+  actor: string;
+  action: string;
+  target: string | null;
+  outcome: string;
+  detail: string | null;
+}
+export interface Grant {
+  id: string;
+  audience: string;
+  created_at: number;
+  calls: number;
+}
+export interface Account {
+  id: string;
+  label: string;
+  handle: string;
+  instance: string;
+  purpose: string;
+  capabilities: Capability[];
+  scopes_granted: string[] | null;
+  approver: boolean;
+  courier_ok: boolean;
+  status: 'active' | 'revoked';
+  health: string;
+  created_at: number;
+  last_verified_at: number | null;
+}
+
+export interface ConnectRequest {
+  instance: string;
+  access_token: string;
+  label: string;
+  purpose: string;
+  capabilities: Capability[];
+  client_id: string;
+  client_secret: string;
+}
+
+export type AccountPatch = Partial<Pick<Account, 'label' | 'purpose' | 'approver' | 'courier_ok'>>;
+
+/** An error from the Worker, carrying its fixed error code. */
+export class ApiError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+  ) {
+    super(code);
+  }
+}
+
+/** Typed client for the Worker's `/owner/*` API. A 401 signs the owner out. */
+@Injectable({ providedIn: 'root' })
+export class OwnerApi {
+  private readonly http = inject(HttpClient);
+  private readonly base = inject(API_BASE);
+  private readonly sessions = inject(SessionStore);
+  private readonly router = inject(Router);
+
+  async createSession(instance: string, accessToken: string): Promise<void> {
+    const res = await this.send<{ session: string; owner: string; expires_at: number }>(
+      'POST',
+      '/owner/session',
+      { instance, access_token: accessToken },
+      false,
+    );
+    this.sessions.set({ token: res.session, owner: res.owner, expiresAt: res.expires_at });
+  }
+
+  consent(query: string) {
+    return this.send<{ redirect: string }>('POST', '/owner/mcp/consent', { query });
+  }
+  async audit() {
+    return (await this.send<{ entries: AuditEntry[] }>('GET', '/owner/audit')).entries;
+  }
+  async grants() {
+    return (await this.send<{ grants: Grant[] }>('GET', '/owner/mcp/grants')).grants;
+  }
+  revokeGrant(id: string) {
+    return this.send('DELETE', '/owner/mcp/grants/' + encodeURIComponent(id));
+  }
+
+  async signOut(): Promise<void> {
+    try {
+      await this.send('DELETE', '/owner/session');
+    } finally {
+      this.sessions.clear();
+    }
+  }
+
+  async listAccounts(): Promise<Account[]> {
+    return (await this.send<{ accounts: Account[] }>('GET', '/owner/accounts')).accounts;
+  }
+
+  async connectAccount(req: ConnectRequest): Promise<Account> {
+    return (await this.send<{ account: Account }>('POST', '/owner/accounts', req)).account;
+  }
+
+  async updateAccount(id: string, patch: AccountPatch): Promise<Account> {
+    return (
+      await this.send<{ account: Account }>(
+        'PATCH',
+        `/owner/accounts/${encodeURIComponent(id)}`,
+        patch,
+      )
+    ).account;
+  }
+
+  async verifyAccount(id: string): Promise<Account> {
+    return (
+      await this.send<{ account: Account }>(
+        'POST',
+        `/owner/accounts/${encodeURIComponent(id)}/verify`,
+      )
+    ).account;
+  }
+
+  async revokeAccount(id: string): Promise<{ account: Account; revoked_upstream: boolean }> {
+    return this.send('POST', `/owner/accounts/${encodeURIComponent(id)}/revoke`);
+  }
+
+  async purgeAccount(id: string): Promise<void> {
+    await this.send('DELETE', `/owner/accounts/${encodeURIComponent(id)}`);
+  }
+
+  private async send<T>(method: string, path: string, body?: unknown, auth = true): Promise<T> {
+    let headers = new HttpHeaders({ 'Content-Type': 'application/json' });
+    const session = this.sessions.session();
+    if (auth && session !== null) headers = headers.set('Authorization', `Bearer ${session.token}`);
+    try {
+      return await firstValueFrom(
+        this.http.request<T>(method, `${this.base}${path}`, { body, headers }),
+      );
+    } catch (err) {
+      if (err instanceof HttpErrorResponse) {
+        const code = (err.error as { error?: unknown } | null)?.error;
+        const apiError = new ApiError(
+          typeof code === 'string' ? code : 'network_error',
+          err.status,
+        );
+        if (err.status === 401 && auth) {
+          this.sessions.clear();
+          await this.router.navigateByUrl('/sign-in');
+        }
+        throw apiError;
+      }
+      throw err;
+    }
+  }
+}

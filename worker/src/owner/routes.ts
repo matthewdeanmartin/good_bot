@@ -1,0 +1,408 @@
+import { Hono } from 'hono';
+import { consent } from '../mcp/oauth';
+import { audit, recentAudit } from '../audit';
+import type { Capability } from '../capabilities';
+import { checkScopes, isCapability } from '../capabilities';
+import type { Fetch } from '../mastodon/client';
+import { UpstreamError, appScopes, revokeToken, verifyCredentials } from '../mastodon/client';
+import { parseInstance } from '../mastodon/instance';
+import { bool, listOf, parseBody, text } from '../util/validate';
+import {
+  approverHandles,
+  credentials,
+  findDuplicate,
+  getAccount,
+  insertAccount,
+  listAccounts,
+  markRevoked,
+  patchAccount,
+  purgeAccount,
+  setHealth,
+} from './accounts';
+import type { OwnerConfig } from './config';
+import { OWNER_ID, hostOf, readOwnerConfig } from './config';
+import type { Session } from './sessions';
+import { createSession, deleteSession, loadSession } from './sessions';
+
+export interface Deps {
+  readonly fetch: Fetch;
+  /** Unix seconds. */
+  readonly now: () => number;
+}
+
+interface OwnerEnv {
+  Bindings: Cloudflare.Env;
+  Variables: { config: OwnerConfig; session: Session; token: string };
+}
+
+const LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+function fail(status: 400 | 401 | 403 | 404 | 409 | 502 | 503, error: string): Response {
+  return Response.json({ error }, { status });
+}
+
+function upstreamFailure(err: unknown): Response {
+  if (err instanceof UpstreamError && err.code === 'unauthorized') {
+    return fail(401, 'upstream_unauthorized');
+  }
+  if (err instanceof UpstreamError) return fail(502, `instance_${err.code}`);
+  throw err;
+}
+
+async function jsonBody(req: Request): Promise<unknown> {
+  try {
+    return await req.json();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The owner API, mounted at `/owner`. Only the owner's localhost UI may call it:
+ * CORS and an `Origin` check admit exactly OWNER_UI_ORIGIN, and every route but
+ * sign-in needs an owner session (README §7, SECURITY.md §4.10).
+ */
+export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
+  const r = new Hono<OwnerEnv>();
+
+  r.use('*', async (c, next) => {
+    const config = await readOwnerConfig(c.env);
+    if (config === null) return fail(503, 'owner_unconfigured');
+    c.set('config', config);
+    await next();
+    return undefined;
+  });
+
+  // CORS for exactly one origin. Anything else (a missing Origin, another site,
+  // a non-browser client) is refused before any handler runs.
+  r.use('*', async (c, next) => {
+    const origin = c.var.config.uiOrigin;
+    if (c.req.header('Origin') !== origin) return fail(403, 'bad_origin');
+    if (c.req.method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'Access-Control-Allow-Origin': origin,
+          'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE',
+          'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+          'Access-Control-Max-Age': '600',
+          Vary: 'Origin',
+        },
+      });
+    }
+    await next();
+    c.res.headers.set('Access-Control-Allow-Origin', origin);
+    c.res.headers.append('Vary', 'Origin');
+    return undefined;
+  });
+
+  r.use('*', async (c, next) => {
+    if (c.req.method === 'POST' && c.req.path === '/owner/session') {
+      await next();
+      return undefined;
+    }
+    const auth = c.req.header('Authorization') ?? '';
+    const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    const session = token === '' ? null : await loadSession(c.env.DB, token, deps.now());
+    if (session === null) return fail(401, 'no_session');
+    c.set('session', session);
+    c.set('token', token);
+    await next();
+    return undefined;
+  });
+
+  // --- sessions ------------------------------------------------------------
+
+  r.post('/session', async (c) => {
+    const body = parseBody(
+      {
+        instance: { field: text(1, 260), required: true },
+        access_token: { field: text(1, 2048), required: true },
+      },
+      await jsonBody(c.req.raw),
+    );
+    if (!body.ok) return fail(400, body.error);
+    const cfg = c.var.config;
+    const instance = parseInstance(body.value.instance, cfg.allowHttpLoopback);
+    if (instance === null) return fail(400, 'invalid_instance');
+
+    // Only instances that host an owner identity are ever contacted, so a fake
+    // instance can't vouch for a fake actor (SECURITY.md §4.10).
+    const approvers = await approverHandles(c.env.DB, OWNER_ID);
+    const knownHosts = new Set([
+      ...[...cfg.ownerHandles].map(hostOf),
+      ...approvers.map((a) => a.instance),
+    ]);
+    const now = deps.now();
+    if (!knownHosts.has(instance.host)) {
+      await audit(c.env.DB, now, {
+        owner: OWNER_ID,
+        actor: 'anonymous',
+        action: 'session.create',
+        target: instance.host,
+        outcome: 'denied',
+        detail: 'unknown_instance',
+      });
+      return fail(403, 'not_owner');
+    }
+
+    let account;
+    try {
+      account = await verifyCredentials(
+        deps.fetch,
+        instance.baseUrl,
+        body.value.access_token ?? '',
+      );
+    } catch (err) {
+      return upstreamFailure(err);
+    }
+    const handle = `${account.username}@${instance.host}`.toLowerCase();
+    const isLocal = account.acct.toLowerCase() === account.username.toLowerCase();
+    const isOwner =
+      isLocal &&
+      (cfg.ownerHandles.has(handle) ||
+        approvers.some((a) => a.handle === handle && a.accountId === account.id));
+    if (!isOwner) {
+      await audit(c.env.DB, now, {
+        owner: OWNER_ID,
+        actor: 'anonymous',
+        action: 'session.create',
+        target: handle,
+        outcome: 'denied',
+        detail: 'not_owner',
+      });
+      return fail(403, 'not_owner');
+    }
+    // The Mastodon token proved identity; it is not kept.
+    const session = await createSession(c.env.DB, OWNER_ID, handle, now);
+    await audit(c.env.DB, now, {
+      owner: OWNER_ID,
+      actor: `owner:${handle}`,
+      action: 'session.create',
+      outcome: 'ok',
+    });
+    return c.json({ session: session.token, expires_at: session.expiresAt, owner: handle }, 201);
+  });
+
+  r.delete('/session', async (c) => {
+    await deleteSession(c.env.DB, c.var.token);
+    return c.body(null, 204);
+  });
+
+  r.get('/session', (c) => c.json({ owner: c.var.session.handle }));
+
+  // --- accounts ------------------------------------------------------------
+
+  r.get('/accounts', async (c) => c.json({ accounts: await listAccounts(c.env.DB, OWNER_ID) }));
+
+  r.post('/accounts', async (c) => {
+    const body = parseBody(
+      {
+        instance: { field: text(1, 260), required: true },
+        access_token: { field: text(1, 2048), required: true },
+        label: { field: text(1, 32, LABEL), required: true },
+        purpose: { field: text(0, 500), required: false },
+        capabilities: { field: listOf(isCapability, 4), required: true },
+        client_id: { field: text(1, 256), required: false },
+        client_secret: { field: text(1, 256), required: false },
+      },
+      await jsonBody(c.req.raw),
+    );
+    if (!body.ok) return fail(400, body.error);
+    const v = body.value;
+    const instance = parseInstance(v.instance, c.var.config.allowHttpLoopback);
+    if (instance === null) return fail(400, 'invalid_instance');
+    if ((v.client_id === undefined) !== (v.client_secret === undefined)) {
+      return fail(400, 'client_id_and_secret_go_together');
+    }
+    const token = v.access_token ?? '';
+    const capabilities: Capability[] = v.capabilities ?? [];
+
+    let account;
+    try {
+      account = await verifyCredentials(deps.fetch, instance.baseUrl, token);
+    } catch (err) {
+      return upstreamFailure(err);
+    }
+    if (account.acct.toLowerCase() !== account.username.toLowerCase()) {
+      return fail(400, 'not_a_local_account');
+    }
+
+    // Mastodon 4.3+ and 5.x report an app's scopes; good_bot supports nothing older.
+    // A token whose reach can't be checked is refused (fail closed).
+    const scopes = await appScopes(deps.fetch, instance.baseUrl, token);
+    if (scopes === null) return fail(400, 'scopes_unverifiable');
+    const check = checkScopes(scopes, capabilities);
+    if (!check.ok) return c.json({ error: check.reason, scopes: check.scopes }, 400);
+
+    const label = v.label ?? '';
+    const dup = await findDuplicate(c.env.DB, OWNER_ID, instance.host, account.id, label);
+    if (dup !== null) return fail(409, dup);
+
+    const now = deps.now();
+    const created = await insertAccount(
+      c.env.DB,
+      c.var.config.masterKey,
+      {
+        owner: OWNER_ID,
+        instance: instance.host,
+        accountId: account.id,
+        handle: `${account.username}@${instance.host}`.toLowerCase(),
+        actorUri: account.uri,
+        label,
+        purpose: v.purpose ?? '',
+        capabilities,
+        scopesGranted: [...scopes].sort(),
+        token,
+        client:
+          v.client_id !== undefined && v.client_secret !== undefined
+            ? { clientId: v.client_id, clientSecret: v.client_secret }
+            : null,
+      },
+      now,
+    );
+    await audit(c.env.DB, now, {
+      owner: OWNER_ID,
+      actor: `owner:${c.var.session.handle}`,
+      action: 'account.connect',
+      target: created.id,
+      outcome: 'ok',
+      detail: created.health,
+    });
+    return c.json({ account: created }, 201);
+  });
+
+  r.patch('/accounts/:id', async (c) => {
+    const body = parseBody(
+      {
+        label: { field: text(1, 32, LABEL), required: false },
+        purpose: { field: text(0, 500), required: false },
+        approver: { field: bool, required: false },
+        courier_ok: { field: bool, required: false },
+      },
+      await jsonBody(c.req.raw),
+    );
+    if (!body.ok) {
+      // Capabilities change the token's scopes, so they need a reconnect.
+      return fail(
+        400,
+        body.error === 'unknown_field:capabilities'
+          ? 'reconnect_to_change_capabilities'
+          : body.error,
+      );
+    }
+    const id = c.req.param('id');
+    const existing = await getAccount(c.env.DB, OWNER_ID, id);
+    if (existing === null) return fail(404, 'not_found');
+    if (body.value.label !== undefined && body.value.label !== existing.label) {
+      const taken = await findDuplicate(c.env.DB, OWNER_ID, '', '', body.value.label);
+      if (taken !== null) return fail(409, 'label_taken');
+    }
+    if (body.value.approver === true && existing.status !== 'active') {
+      return fail(409, 'account_revoked');
+    }
+    const now = deps.now();
+    const updated = await patchAccount(c.env.DB, OWNER_ID, id, body.value, now);
+    await audit(c.env.DB, now, {
+      owner: OWNER_ID,
+      actor: `owner:${c.var.session.handle}`,
+      action: 'account.update',
+      target: id,
+      outcome: 'ok',
+      detail: Object.keys(body.value).sort().join(','),
+    });
+    return c.json({ account: updated });
+  });
+
+  r.post('/accounts/:id/verify', async (c) => {
+    const id = c.req.param('id');
+    const creds = await credentials(c.env.DB, c.var.config.masterKey, OWNER_ID, id);
+    if (creds === null) return fail(404, 'not_found');
+    const instance = parseInstance(creds.row.instance, c.var.config.allowHttpLoopback);
+    if (instance === null) return fail(400, 'invalid_instance');
+    let health = 'ok';
+    try {
+      const account = await verifyCredentials(deps.fetch, instance.baseUrl, creds.token);
+      if (`${account.username}@${instance.host}`.toLowerCase() !== creds.row.handle)
+        health = 'identity_changed';
+    } catch (err) {
+      health = err instanceof UpstreamError ? err.code : 'unavailable';
+    }
+    const now = deps.now();
+    await setHealth(c.env.DB, OWNER_ID, id, health, now);
+    return c.json({ account: await getAccount(c.env.DB, OWNER_ID, id) });
+  });
+
+  r.post('/accounts/:id/revoke', async (c) => {
+    const id = c.req.param('id');
+    const existing = await getAccount(c.env.DB, OWNER_ID, id);
+    if (existing === null) return fail(404, 'not_found');
+    let revokedUpstream = false;
+    const creds = await credentials(c.env.DB, c.var.config.masterKey, OWNER_ID, id);
+    const instance = parseInstance(existing.instance, c.var.config.allowHttpLoopback);
+    if (creds?.client != null && instance !== null) {
+      revokedUpstream = await revokeToken(deps.fetch, instance.baseUrl, creds.client, creds.token);
+    }
+    const now = deps.now();
+    await markRevoked(c.env.DB, OWNER_ID, id, now);
+    await audit(c.env.DB, now, {
+      owner: OWNER_ID,
+      actor: `owner:${c.var.session.handle}`,
+      action: 'account.revoke',
+      target: id,
+      outcome: 'ok',
+      detail: revokedUpstream ? 'upstream_revoked' : 'local_only',
+    });
+    return c.json({
+      account: await getAccount(c.env.DB, OWNER_ID, id),
+      revoked_upstream: revokedUpstream,
+    });
+  });
+
+  r.delete('/accounts/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!(await purgeAccount(c.env.DB, OWNER_ID, id))) return fail(404, 'not_found');
+    await audit(c.env.DB, deps.now(), {
+      owner: OWNER_ID,
+      actor: `owner:${c.var.session.handle}`,
+      action: 'account.purge',
+      target: id,
+      outcome: 'ok',
+    });
+    return c.body(null, 204);
+  });
+
+  r.post('/mcp/consent', async (c) => {
+    const body = parseBody(
+      { query: { field: text(1, 4096), required: true } },
+      await jsonBody(c.req.raw),
+    );
+    if (!body.ok) return fail(400, 'invalid_request');
+    return consent(c.env, c.req.url, body.value.query ?? '', c.var.session.owner, deps.now());
+  });
+  r.get('/mcp/grants', async (c) =>
+    c.json({
+      grants: (
+        await c.env.DB.prepare(
+          'SELECT id,audience,created_at,calls FROM mcp_grants WHERE owner=? AND access_hash IS NOT NULL AND expires_at>? ORDER BY created_at DESC',
+        )
+          .bind(c.var.session.owner, deps.now())
+          .all()
+      ).results,
+    }),
+  );
+  r.delete('/mcp/grants/:id', async (c) => {
+    await c.env.DB.prepare('DELETE FROM mcp_grants WHERE owner=? AND id=?')
+      .bind(c.var.session.owner, c.req.param('id'))
+      .run();
+    return c.body(null, 204);
+  });
+  // --- audit ---------------------------------------------------------------
+
+  r.get('/audit', async (c) => {
+    const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 50) || 50, 1), 200);
+    return c.json({ entries: await recentAudit(c.env.DB, OWNER_ID, limit) });
+  });
+
+  return r;
+}

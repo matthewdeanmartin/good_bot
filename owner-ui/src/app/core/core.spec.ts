@@ -1,0 +1,380 @@
+import { HttpClient, HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { Router, provideRouter } from '@angular/router';
+import { FakeBrowser } from '../testing/fake-browser';
+import { Browser, LOCATION } from './browser';
+import { READ_SCOPES, scopesFor } from './capabilities';
+import { ALLOW_HTTP_LOOPBACK, API_BASE } from './config';
+import { parseInstance } from './instance';
+import { MastodonOAuth, OAuthError } from './mastodon-oauth.service';
+import { ApiError, OwnerApi } from './owner-api.service';
+import { codeChallenge, randomString } from './pkce';
+import { SessionStore } from './session.store';
+
+let browser: FakeBrowser;
+let http: HttpTestingController;
+
+function setup(): void {
+  browser = new FakeBrowser();
+  TestBed.configureTestingModule({
+    providers: [
+      provideHttpClient(),
+      provideHttpClientTesting(),
+      provideRouter([]),
+      { provide: Browser, useValue: browser },
+      { provide: API_BASE, useValue: 'http://api.test' },
+    ],
+  });
+  http = TestBed.inject(HttpTestingController);
+}
+
+/** Lets awaited microtasks (crypto, firstValueFrom) run before the next expectation. */
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe('pkce', () => {
+  it('matches the RFC 7636 test vector', async () => {
+    expect(await codeChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk')).toBe(
+      'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+    );
+  });
+
+  it('makes url-safe random strings', () => {
+    const a = randomString(48);
+    expect(a).toMatch(/^[A-Za-z0-9_-]{64}$/);
+    expect(randomString()).not.toBe(randomString());
+  });
+});
+
+describe('parseInstance', () => {
+  it('normalises hosts and pasted URLs', () => {
+    expect(parseInstance(' https://Mastodon.Social/ ', false)).toEqual({
+      host: 'mastodon.social',
+      baseUrl: 'https://mastodon.social',
+    });
+    expect(parseInstance('127.0.0.1:3101', true)?.baseUrl).toBe('http://127.0.0.1:3101');
+  });
+
+  it.each(['127.0.0.1:3101', '10.0.0.1', 'intranet', 'a..b', 'x.io:8443', '', 'a b.io'])(
+    'rejects %s',
+    (input) => {
+      expect(parseInstance(input, false)).toBeNull();
+    },
+  );
+});
+
+describe('scopesFor', () => {
+  it('adds only the write scopes the capabilities need', () => {
+    expect(scopesFor([])).toEqual([...READ_SCOPES]);
+    expect(scopesFor(['lists', 'mutes_blocks'])).toEqual([
+      ...READ_SCOPES,
+      'write:blocks',
+      'write:lists',
+      'write:mutes',
+    ]);
+  });
+});
+
+describe('SessionStore', () => {
+  beforeEach(setup);
+
+  it('persists, restores and clears the session', () => {
+    const store = TestBed.inject(SessionStore);
+    expect(store.signedIn()).toBe(false);
+    store.set({ token: 't', owner: 'me@x.io', expiresAt: Date.now() / 1000 + 60 });
+    expect(TestBed.runInInjectionContext(() => new SessionStore()).session()?.owner).toBe(
+      'me@x.io',
+    );
+    store.clear();
+    expect(browser.session.length).toBe(0);
+    expect(store.signedIn()).toBe(false);
+  });
+
+  it.each([
+    ['expired', JSON.stringify({ token: 't', owner: 'o', expiresAt: 1 })],
+    ['malformed', JSON.stringify({ token: 1 })],
+    ['not json', '{'],
+  ])('ignores a stored session that is %s', (_name, raw) => {
+    browser.session.setItem('gb.session', raw);
+    expect(TestBed.inject(SessionStore).session()).toBeNull();
+  });
+});
+
+describe('OwnerApi', () => {
+  beforeEach(setup);
+  afterEach(() => {
+    http.verify();
+  });
+
+  it('creates a session without sending a bearer', async () => {
+    const api = TestBed.inject(OwnerApi);
+    const done = api.createSession('x.io', 'mastodon-token');
+    const req = http.expectOne('http://api.test/owner/session');
+    expect(req.request.method).toBe('POST');
+    expect(req.request.headers.has('Authorization')).toBe(false);
+    expect(req.request.body).toEqual({ instance: 'x.io', access_token: 'mastodon-token' });
+    req.flush({ session: 's1', owner: 'me@x.io', expires_at: 2_000_000_000 });
+    await done;
+    expect(TestBed.inject(SessionStore).session()).toEqual({
+      token: 's1',
+      owner: 'me@x.io',
+      expiresAt: 2_000_000_000,
+    });
+  });
+
+  it('sends the bearer and hits each account route', async () => {
+    TestBed.inject(SessionStore).set({
+      token: 's1',
+      owner: 'o',
+      expiresAt: Date.now() / 1000 + 60,
+    });
+    const api = TestBed.inject(OwnerApi);
+    const account = { id: 'a/1' };
+    const cases: [Promise<unknown>, string, string, object | null][] = [
+      [api.audit(), 'GET', '/owner/audit', { entries: [] }],
+      [api.listAccounts(), 'GET', '/owner/accounts', { accounts: [] }],
+      [api.updateAccount('a/1', { approver: true }), 'PATCH', '/owner/accounts/a%2F1', { account }],
+      [api.verifyAccount('a/1'), 'POST', '/owner/accounts/a%2F1/verify', { account }],
+      [
+        api.revokeAccount('a/1'),
+        'POST',
+        '/owner/accounts/a%2F1/revoke',
+        { account, revoked_upstream: true },
+      ],
+      [api.purgeAccount('a/1'), 'DELETE', '/owner/accounts/a%2F1', null],
+    ];
+    for (const [promise, method, path, body] of cases) {
+      const req = http.expectOne({ url: `http://api.test${path}`, method });
+      expect(req.request.method).toBe(method);
+      expect(req.request.headers.get('Authorization')).toBe('Bearer s1');
+      req.flush(body);
+      await promise;
+    }
+    const connect = api.connectAccount({
+      instance: 'x.io',
+      access_token: 't',
+      label: 'me',
+      purpose: '',
+      capabilities: [],
+      client_id: 'c',
+      client_secret: 's',
+    });
+    http.expectOne('http://api.test/owner/accounts').flush({ account });
+    expect(await connect).toEqual(account);
+  });
+
+  it('turns Worker errors into ApiError codes', async () => {
+    const api = TestBed.inject(OwnerApi);
+    const done = api.connectAccount({} as never);
+    http
+      .expectOne('http://api.test/owner/accounts')
+      .flush({ error: 'label_taken' }, { status: 409, statusText: 'Conflict' });
+    await expect(done).rejects.toEqual(new ApiError('label_taken', 409));
+
+    const offline = api.listAccounts();
+    http.expectOne('http://api.test/owner/accounts').error(new ProgressEvent('error'));
+    await expect(offline).rejects.toMatchObject({ code: 'network_error' });
+  });
+
+  it('signs out on 401 and goes to sign-in', async () => {
+    const store = TestBed.inject(SessionStore);
+    store.set({ token: 's1', owner: 'o', expiresAt: Date.now() / 1000 + 60 });
+    const router = TestBed.inject(Router);
+    const nav = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+    const done = TestBed.inject(OwnerApi).listAccounts();
+    http
+      .expectOne('http://api.test/owner/accounts')
+      .flush({ error: 'no_session' }, { status: 401, statusText: 'x' });
+    await expect(done).rejects.toBeInstanceOf(ApiError);
+    expect(store.signedIn()).toBe(false);
+    expect(nav).toHaveBeenCalledWith('/sign-in');
+  });
+
+  it('clears the session on sign-out even if the Worker is unreachable', async () => {
+    const store = TestBed.inject(SessionStore);
+    store.set({ token: 's1', owner: 'o', expiresAt: Date.now() / 1000 + 60 });
+    vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    const done = TestBed.inject(OwnerApi).signOut();
+    http.expectOne('http://api.test/owner/session').error(new ProgressEvent('error'));
+    await expect(done).rejects.toBeInstanceOf(ApiError);
+    expect(store.signedIn()).toBe(false);
+  });
+
+  it('rethrows non-HTTP errors untouched', async () => {
+    const api = TestBed.inject(OwnerApi);
+    const boom = new Error('boom');
+    vi.spyOn(TestBed.inject(HttpClient), 'request').mockImplementation(() => {
+      throw boom;
+    });
+    await expect(api.listAccounts()).rejects.toBe(boom);
+  });
+});
+
+describe('MastodonOAuth', () => {
+  beforeEach(setup);
+  afterEach(() => {
+    http.verify();
+  });
+
+  async function startSignIn(oauth: MastodonOAuth): Promise<URL> {
+    const begun = oauth.beginSignIn('127.0.0.1:3101');
+    await tick();
+    const reg = http.expectOne('http://127.0.0.1:3101/api/v1/apps');
+    expect(new URLSearchParams(String(reg.request.body)).get('scopes')).toBe('read:accounts');
+    reg.flush({ client_id: 'cid', client_secret: 'csec' });
+    await begun;
+    return new URL(browser.navigations.at(-1) ?? '');
+  }
+
+  it('registers an app once, then sends the browser to authorize with PKCE', async () => {
+    const oauth = TestBed.inject(MastodonOAuth);
+    const url = await startSignIn(oauth);
+    expect(url.origin + url.pathname).toBe('http://127.0.0.1:3101/oauth/authorize');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      response_type: 'code',
+      client_id: 'cid',
+      redirect_uri: 'http://127.0.0.1:4280/callback',
+      scope: 'read:accounts',
+      code_challenge_method: 'S256',
+      force_login: 'false',
+    });
+    await oauth.beginSignIn('127.0.0.1:3101');
+    expect(browser.navigations).toHaveLength(2);
+  });
+
+  it('completes sign-in: checks state, exchanges the code with the verifier', async () => {
+    const oauth = TestBed.inject(MastodonOAuth);
+    const url = await startSignIn(oauth);
+    const state = url.searchParams.get('state') ?? '';
+    const done = oauth.complete(new URLSearchParams({ code: 'c1', state }));
+    await tick();
+    const token = http.expectOne('http://127.0.0.1:3101/oauth/token');
+    const form = new URLSearchParams(String(token.request.body));
+    expect(form.get('grant_type')).toBe('authorization_code');
+    expect(form.get('code_verifier')).toMatch(/^[A-Za-z0-9_-]{64}$/);
+    expect(await codeChallenge(form.get('code_verifier') ?? '')).toBe(
+      url.searchParams.get('code_challenge'),
+    );
+    token.flush({ access_token: 'at' });
+    expect(await done).toMatchObject({
+      purpose: 'sign-in',
+      accessToken: 'at',
+      instance: { host: '127.0.0.1:3101' },
+    });
+    expect(browser.session.length).toBe(0);
+  });
+
+  it('carries the connect form through the redirect', async () => {
+    const oauth = TestBed.inject(MastodonOAuth);
+    const begun = oauth.beginConnect('127.0.0.1:3101', {
+      label: 'proj',
+      purpose: 'p',
+      capabilities: ['lists'],
+    });
+    await tick();
+    const reg = http.expectOne('http://127.0.0.1:3101/api/v1/apps');
+    expect(new URLSearchParams(String(reg.request.body)).get('scopes')).toBe(
+      scopesFor(['lists']).join(' '),
+    );
+    reg.flush({ client_id: 'cid2', client_secret: 'csec2' });
+    await begun;
+    const url = new URL(browser.navigations[0] ?? '');
+    expect(url.searchParams.get('force_login')).toBe('true');
+    const done = oauth.complete(
+      new URLSearchParams({ code: 'c', state: url.searchParams.get('state') ?? '' }),
+    );
+    await tick();
+    http.expectOne('http://127.0.0.1:3101/oauth/token').flush({ access_token: 'at2' });
+    expect(await done).toMatchObject({
+      purpose: 'connect',
+      accessToken: 'at2',
+      client: { client_id: 'cid2', client_secret: 'csec2' },
+      connect: { label: 'proj', capabilities: ['lists'] },
+    });
+  });
+
+  it.each([
+    ['no pending sign-in', false, { code: 'c', state: 's' }, 'No sign-in is in progress'],
+    ['an instance refusal', true, { error: 'access_denied' }, 'refused: access_denied'],
+    ['a state mismatch', true, { code: 'c', state: 'forged' }, 'State mismatch'],
+    ['a missing code', true, { state: '__STATE__' }, 'no code'],
+  ])('fails on %s', async (_name, begin, params, message) => {
+    const oauth = TestBed.inject(MastodonOAuth);
+    let state = '';
+    if (begin) state = (await startSignIn(oauth)).searchParams.get('state') ?? '';
+    const p = Object.fromEntries(
+      Object.entries(params).map(([k, v]) => [k, v === '__STATE__' ? state : v]),
+    );
+    await expect(oauth.complete(new URLSearchParams(p))).rejects.toThrow(message);
+  });
+
+  it('fails when the app registration was lost or no token comes back', async () => {
+    const oauth = TestBed.inject(MastodonOAuth);
+    let state = (await startSignIn(oauth)).searchParams.get('state') ?? '';
+    browser.local.clear();
+    await expect(oauth.complete(new URLSearchParams({ code: 'c', state }))).rejects.toThrow(
+      'registration was lost',
+    );
+
+    state = (await startSignIn(oauth)).searchParams.get('state') ?? '';
+    const done = oauth.complete(new URLSearchParams({ code: 'c', state }));
+    await tick();
+    http.expectOne('http://127.0.0.1:3101/oauth/token').flush({});
+    await expect(done).rejects.toThrow('no token');
+  });
+
+  it('refuses bad hosts and bad registrations', async () => {
+    const oauth = TestBed.inject(MastodonOAuth);
+    await expect(oauth.beginSignIn('not a host')).rejects.toBeInstanceOf(OAuthError);
+    const begun = oauth.beginSignIn('127.0.0.1:3101');
+    await tick();
+    http.expectOne('http://127.0.0.1:3101/api/v1/apps').flush({ client_id: 1 });
+    await expect(begun).rejects.toThrow('did not register');
+  });
+
+  it('ignores a corrupt cached app and registers again', async () => {
+    browser.local.setItem(
+      'gb.oauth.app|127.0.0.1:3101|read:accounts|http://127.0.0.1:4280/callback',
+      JSON.stringify({ client_id: 5 }),
+    );
+    await startSignIn(TestBed.inject(MastodonOAuth));
+  });
+
+  it('revokes best-effort and never throws', async () => {
+    const oauth = TestBed.inject(MastodonOAuth);
+    const instance = { host: 'x.io', baseUrl: 'https://x.io' };
+    const ok = oauth.revoke(instance, { client_id: 'a', client_secret: 'b' }, 't');
+    http.expectOne('https://x.io/oauth/revoke').flush({});
+    await ok;
+    const failing = oauth.revoke(instance, { client_id: 'a', client_secret: 'b' }, 't');
+    http.expectOne('https://x.io/oauth/revoke').flush('', { status: 500, statusText: 'x' });
+    await expect(failing).resolves.toBeUndefined();
+  });
+
+  it('keeps HttpErrorResponse importable for consumers', () => {
+    expect(new HttpErrorResponse({ status: 0 }).status).toBe(0);
+  });
+});
+
+describe('Browser and config defaults', () => {
+  it('reads and navigates through the injected Location', () => {
+    const assign = vi.fn();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: LOCATION, useValue: { origin: 'http://o.test', search: '?a=1', assign } },
+      ],
+    });
+    const b = TestBed.inject(Browser);
+    expect(b.origin()).toBe('http://o.test');
+    expect(b.search()).toBe('?a=1');
+    b.navigate('https://x.io/oauth/authorize');
+    expect(assign).toHaveBeenCalledWith('https://x.io/oauth/authorize');
+    expect(b.local).toBe(localStorage);
+  });
+
+  it('defaults to the local Worker and the real Location', () => {
+    expect(TestBed.inject(API_BASE)).toBe('http://127.0.0.1:8787');
+    expect(TestBed.inject(ALLOW_HTTP_LOOPBACK)).toBe(true);
+    expect(TestBed.inject(LOCATION)).toBe(location);
+  });
+});

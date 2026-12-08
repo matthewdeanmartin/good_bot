@@ -1,0 +1,155 @@
+import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { OWNER_ID } from '../owner/config';
+import type { Deps } from '../owner/routes';
+import { randomToken, sha256Hex, toB64u } from '../util/b64';
+
+export const connections = ['look', 'secretary', 'courier'] as const;
+const client = 'good_bot_dot';
+const ttl = 900;
+const month = 30 * 86400;
+const originOf = (url: string) => new URL(url).origin;
+
+export function resource(url: string, connection: string): string | null {
+  return connections.some((c) => c === connection) ? originOf(url) + '/mcp/' + connection : null;
+}
+
+function validRequest(env: Env, url: string, p: URLSearchParams): boolean {
+  const callback = p.get('redirect_uri');
+  return (
+    !!callback &&
+    callback === env.MCP_REDIRECT_URI &&
+    URL.canParse(callback) &&
+    (new URL(callback).protocol === 'https:' ||
+      (env.ALLOW_HTTP_LOOPBACK === 'true' &&
+        new URL(callback).protocol === 'http:' &&
+        new URL(callback).hostname === '127.0.0.1')) &&
+    !new URL(callback).hash &&
+    p.get('client_id') === client &&
+    p.get('response_type') === 'code' &&
+    p.get('code_challenge_method') === 'S256' &&
+    /^[A-Za-z0-9_-]{43}$/.test(p.get('code_challenge') ?? '') &&
+    connections.some((c) => resource(url, c) === p.get('resource')) &&
+    [...p.keys()].every((key) => p.getAll(key).length === 1)
+  );
+}
+
+export async function consent(
+  env: Env,
+  url: string,
+  query: string,
+  owner: string,
+  now: number,
+): Promise<Response> {
+  const p = new URLSearchParams(query);
+  if (!validRequest(env, url, p))
+    return Response.json({ error: 'invalid_request' }, { status: 400 });
+  const code = randomToken();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM mcp_grants WHERE expires_at <= ?').bind(now),
+    env.DB.prepare(
+      'INSERT INTO mcp_grants (id,owner,audience,redirect_uri,code_hash,challenge,expires_at,created_at) VALUES (?,?,?,?,?,?,?,?)',
+    ).bind(
+      randomToken(),
+      owner,
+      p.get('resource'),
+      p.get('redirect_uri'),
+      await sha256Hex(code),
+      p.get('code_challenge'),
+      now + 300,
+      now,
+    ),
+  ]);
+  const callback = new URL(env.MCP_REDIRECT_URI);
+  callback.searchParams.set('code', code);
+  if (p.has('state')) callback.searchParams.set('state', p.get('state') ?? '');
+  return Response.json({ redirect: callback.href }, { headers: { 'Cache-Control': 'no-store' } });
+}
+
+export function oauthRoutes(deps: Deps) {
+  const r = new Hono<{ Bindings: Env }>();
+  r.get('/.well-known/oauth-protected-resource/mcp/:connection', (c) => {
+    const audience = resource(c.req.url, c.req.param('connection'));
+    return audience
+      ? c.json({
+          resource: audience,
+          authorization_servers: [originOf(c.req.url)],
+          bearer_methods_supported: ['header'],
+        })
+      : c.json({ error: 'not_found' }, 404);
+  });
+  r.get('/.well-known/oauth-authorization-server', (c) => {
+    const issuer = originOf(c.req.url);
+    return c.json({
+      issuer,
+      authorization_endpoint: issuer + '/oauth/authorize',
+      token_endpoint: issuer + '/oauth/token',
+      response_types_supported: ['code'],
+      grant_types_supported: ['authorization_code', 'refresh_token'],
+      code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: ['none'],
+    });
+  });
+  r.get('/oauth/authorize', (c) => {
+    const url = new URL(c.req.url);
+    if (!validRequest(c.env, url.href, url.searchParams))
+      return c.json({ error: 'invalid_request' }, 400);
+    return c.redirect(c.env.OWNER_UI_ORIGIN + '/authorize' + url.search);
+  });
+  r.use('/oauth/token', bodyLimit({ maxSize: 8192 }));
+  r.post('/oauth/token', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (c.req.header('Content-Type')?.split(';')[0] !== 'application/x-www-form-urlencoded')
+      return c.json({ error: 'invalid_request' }, 400);
+    const p = new URLSearchParams(new TextDecoder().decode(await c.req.arrayBuffer()));
+    const audience = p.get('resource');
+    if (
+      p.get('client_id') !== client ||
+      !connections.some((k) => resource(c.req.url, k) === audience) ||
+      [...p.keys()].some((k) => p.getAll(k).length !== 1)
+    )
+      return c.json({ error: 'invalid_request' }, 400);
+    const access = randomToken(),
+      refresh = randomToken(),
+      now = deps.now();
+    const values = [
+      await sha256Hex(access),
+      now + ttl,
+      await sha256Hex(refresh),
+      now + month,
+      OWNER_ID,
+      audience,
+      now,
+    ];
+    let match: string;
+    if (p.get('grant_type') === 'authorization_code') {
+      const verifier = p.get('code_verifier') ?? '';
+      if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier))
+        return c.json({ error: 'invalid_grant' }, 400);
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+      match = 'code_hash=? AND challenge=? AND redirect_uri=?';
+      values.push(
+        await sha256Hex(p.get('code') ?? ''),
+        toB64u(new Uint8Array(digest)),
+        p.get('redirect_uri'),
+      );
+    } else if (p.get('grant_type') === 'refresh_token') {
+      match = 'refresh_hash=?';
+      values.push(await sha256Hex(p.get('refresh_token') ?? ''));
+    } else return c.json({ error: 'unsupported_grant_type' }, 400);
+    const result = await c.env.DB.prepare(
+      'UPDATE mcp_grants SET code_hash=NULL,access_hash=?,access_until=?,refresh_hash=?,expires_at=? WHERE owner=? AND audience=? AND expires_at>? AND ' +
+        match,
+    )
+      .bind(...values)
+      .run();
+    if (!result.meta.changes) return c.json({ error: 'invalid_grant' }, 400);
+    return c.json({
+      access_token: access,
+      refresh_token: refresh,
+      token_type: 'Bearer',
+      expires_in: ttl,
+    });
+  });
+  return r;
+}

@@ -1,0 +1,14 @@
+# Generated or vendored
+**/node_modules/
+**/package-lock.json
+**/dist/
+**/coverage/
+**/.wrangler/
+**/.angular/
+**/.run/
+worker/worker-configuration.d.ts
+.github/workflows/actions.lock
+
+# Hand-written prose and the review deck: formatting churn without value.
+*.md
+slides/

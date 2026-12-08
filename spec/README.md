@@ -1,0 +1,287 @@
+# good_bot: Dot's Mastodon secretary, behind a policy facade
+
+**Status:** day-0 spec, 2026-12-07. There's no repo yet and no history: this file is
+the current truth. Routines, budgets and memory are in
+[routines-and-budgets.md](routines-and-budgets.md). The threat model and release
+checks are in [../SECURITY.md](../SECURITY.md). The design-review deck is in
+[../slides/index.html](../slides/index.html).
+
+## 1. The problem and the principle
+
+Dot is the owner's OpenAI agent. It runs in the cloud, wakes on its own scheduler
+and uses tools and connectors. Its only Mastodon capability today is an RSS bridge.
+
+**Mastodon has no delegated-authority model.** Its security model assumes one person
+who trusts themselves. Give Dot a token and Dot *is* the owner for every endpoint
+that token covers. So:
+
+> **Dot never logs into Mastodon and never holds a Mastodon token.** Every Mastodon
+> operation goes through good_bot's **policy facade**: *Who are you? Oh, you're
+> Dot. May Dot do this? No: that reply isn't allowlisted.* Anything not explicitly
+> allowed is refused. A well-behaved Dot shouldn't trip these refusals. They exist
+> for when it has been prompt-injected.
+
+## 2. What it is
+
+good_bot is a remote MCP server on Cloudflare that lets Dot work the owner's Mastodon
+accounts as a **secretary**:
+
+| Job | What it means |
+|---|---|
+| 🛡️ **Inbox shield** | Triage mentions, replies and DMs across all owned accounts into needs-you / routine / noise / hostile |
+| 📰 **Feed digest** | "What you missed" from home timelines, lists and bookmarks |
+| 🔭 **Watches and discovery** | Special-interest monitoring (tags, saved searches, key accounts) and finding new accounts worth following, **on Mastodon, through the owned accounts** |
+| 🧠 **People memory** | Who's who, VIPs, time-wasters, open promises, bookmarks with notes. Stored in Cloudflare D1. |
+| 🔀 **Wrong-account check** | "You posted something personal from the project account. Was that intended?" |
+| 🗳️ **Social upkeep** | Dot researches and recommends follow, mute, block, favourite, list and follow-request changes. **The owner approves every one.** |
+| 📮 **Courier** | Dot's own locked-down account, which sends private (`direct`) messages to the owner and to allowlisted contacts |
+
+Plus a minimal **Owner UI** (§7) for the things Mastodon has no machinery for.
+
+## 3. What it isn't
+
+* **No public voice.** No public, unlisted or followers-only posts, replies or boosts
+  from any account. Public-facing LLM engagement is the separate `activist` project.
+* **It never writes as the owner.** The only text good_bot sends is the courier's
+  `direct` messages, written by Dot *as Dot*.
+* **No autolike.** A favourite means "a human saw this", so it's only ever an
+  approved proposal.
+* **Not a web researcher.** Searching and monitoring *Mastodon* is in scope. General
+  research (web search, reading sites) uses Dot's own tools.
+* **Not Dot's other channels.** Phone, email, chat and so on are outside the boundary.
+* **It can't wake Dot.** As far as Dot's documentation shows, there is no webhook,
+  email-in or API by which an outside service can wake a Dot. The one documented
+  event trigger is a Slack channel, which the owner doesn't use. good_bot assumes it
+  can't wake Dot: Dot's scheduler wakes Dot, and good_bot only offers a
+  `next_wake_hint` (routines §5).
+* **Not a Mastodon client.** The owner uses ordinary clients. The Owner UI isn't
+  elk.zone or Phanpy, and it doesn't show timelines.
+* **No automatic writes in v1.** Narrow auto-rules (e.g. a 24 h mute) are a future
+  feature.
+
+## 4. Accounts
+
+| Kind | How many | Role | Writes good_bot may make |
+|---|---|---|---|
+| **Owned accounts** | 1–20 supported and tested; more allowed | The owner's own accounts on any instances | **Only owner-approved proposals:** favourite, follow, unfollow, mute, unmute, block, unblock, follow-request decisions, list changes. **Never statuses.** |
+| **Courier** (optional, 0 or 1) | n/a | Dot's own account on any instance | `direct` messages to `courier_ok` owned accounts and to allowlisted contacts only |
+| **Contacts** | A small allowlist | Accounts Dot may message privately, *as Dot*, grouped into **people** | n/a: they're recipients |
+
+* **Multi-account from day one.** Every table, ref, cursor, grant, budget and tool
+  argument carries an owned-account key. One account is just N=1.
+* **A merged, labelled view.** Results are tagged by account (`[me]`, `[proj]`). Each
+  account has an owner-written **purpose blurb** that drives the wrong-account check
+  and gives Dot context.
+* **Per-account settings** (set in the Owner UI): label, purpose, the **capability set**
+  (read only, plus any of mutes/blocks, favourites, follows, lists), `approver`
+  (whether this account's replies can approve), and `courier_ok`. **`courier_ok=false`
+  is a blacklist:** the courier never follows, messages or links to that account,
+  which keeps it unlinkable (SECURITY.md §4.4).
+* **The owner logs into all owned accounts and the courier with ordinary Mastodon
+  clients.** Dot never does.
+
+## 5. The courier (locked down)
+
+The courier is optional. Without it, Dot reaches the owner through its own native
+channels, and approvals happen in the Owner UI.
+
+| Setting | Value | Why |
+|---|---|---|
+| Credentials | The owner holds the password, 2FA and recovery codes. good_bot holds only an app token, encrypted. Dot holds nothing. | Neither the Worker nor Dot can take the account over. |
+| Bot flag | on | Honesty |
+| Locked | on | No unsolicited followers |
+| Discoverable / indexable | off | It shouldn't be findable |
+| Hide follows and followers | on | Its social graph would link the owner's accounts |
+| Default visibility | direct | Fail closed |
+| Notification policy | Drop everything from accounts it doesn't follow | Strangers can't reach any reader |
+| Follows | `courier_ok` owned accounts plus contacts | **The follow list is the contact allowlist.** The owner edits it in a normal Mastodon client logged into the courier. The courier token can't change it. |
+| Profile text | "Private assistant account operated by an AI agent. Does not answer anyone outside its contacts." | Sets expectations |
+| Token scopes | `read:statuses`, `read:notifications`, `read:follows`, `write:statuses` | No `write:accounts`, `write:follows` or admin |
+
+**Drift check:** weekly, plus at every Owner UI login. If any setting differs, the
+courier is suspended.
+
+**What the courier reads:** replies to its own DMs. Approver replies are used for
+approvals and `stop` (§6) and are never passed to Dot as instructions. **Contacts'
+replies reach Dot** as untrusted items in `shift`, the same as anything else Dot
+reads across the owned accounts. They can never approve, `stop` or add recipients.
+Everything else is ignored.
+
+**Contacts:** handles are pinned to actor URIs and re-resolved before each send. A
+moved or renamed contact is held until the owner re-confirms in the Owner UI.
+Recipients are always keys, and the Worker builds every mention.
+
+**People, not accounts.** In Mastodon, 1 account ≠ 1 person: the owner alone is
+20 accounts. Contacts are grouped into **people** in the Owner UI (one person, many
+handles), and the owner's own person includes every owned account. A contact can also
+be marked **`self`**: an account of the owner's that isn't connected to good_bot.
+
+**Auto-CC:** if any recipient of a `message` belongs to a person other than the
+owner, the Worker adds the owner's **primary** `courier_ok` account as a recipient
+(unless one of the owner's accounts is already there). Messages to the owner's own
+accounts (owned or `self`) are not copied.
+
+## 6. Proposals and approvals
+
+Every write to an owned account is a proposal:
+
+1. Dot calls `propose(account, action, target, reason)`. The facade validates it
+   (the capability is enabled, the target exists, it isn't already done, it's within
+   caps) and stores it with a 7-day expiry. A mute or block of someone who hasn't
+   authored anything the owner received gets the flag **"not seen in your inbox"**.
+2. **Dot decides whether to tell the owner.** If it does, it sends a courier DM
+   with `message(..., proposals=[…])`. The Worker renders that as a numbered list.
+3. The owner **replies to that DM** from an `approver` account:
+
+   | Reply | Effect |
+   |---|---|
+   | `approve` | Approves everything listed in *that* DM |
+   | `approve 2` / `approve 1 3` | Approves only those items |
+   | `reject` | Rejects everything in that DM |
+   | `stop` | Pauses all of good_bot (§7) |
+
+   * The reply must be **threaded to a courier DM that the Worker sent** (checked via
+     `in_reply_to_id` against D1) and come from a **pinned approver actor**.
+   * **A favourite approves nothing.**
+   * **Blocks and follow-request accepts are always sent in their own DM, one item
+     each**, so a plain `approve` can never sweep them in.
+   * Any other reply text is ignored, and matching is case-insensitive.
+4. **Or** the owner approves or rejects in the Owner UI queue, which is always available.
+5. The cron pass re-validates the proposal (the target hasn't moved or been
+   suspended, the action is still allowed and within caps), executes the **stored**
+   action and records a receipt. The result shows up in the next `shift`.
+
+## 7. Owner UI (minimal)
+
+**Why it exists:** some owner actions have no Mastodon equivalent (connecting
+accounts, capability sets, memory edits, the audit log, resume), and Dot must never
+be able to do them.
+
+**Shape:** at first, a small web app the owner runs **on localhost** (`make owner-ui`).
+It talks to the Worker's `/owner/*` API on Cloudflare. A hosted version can come
+later, once the security checks pass.
+
+**Sign-in: "I'm me, because Mastodon says so"**
+
+1. The UI registers itself on one of the owner's instances and runs **OAuth 2 +
+   PKCE** with redirect `http://127.0.0.1:4280/callback` and scope `read:accounts`.
+   After step 2 the UI revokes that token.
+2. The UI sends that token to `/owner/session`. The Worker calls
+   `verify_credentials` on that instance, checks that the actor URI is in
+   **`OWNER_ACTORS`**, issues a short-lived owner session (15 min idle, 8 h max), and
+   **discards the Mastodon token**.
+3. **Bootstrap:** `OWNER_ACTORS` is a Worker secret set with
+   `wrangler secret put` (in the Makefile), so the first owner is proven by Cloudflare
+   access. After that, more approver actors can be added in the UI.
+
+**What it does**
+
+| Area | Actions |
+|---|---|
+| Accounts | Connect an account (PKCE in the UI, with exactly the chosen capability scopes; the token and the app's client credentials go to the Worker, which verifies the app's scopes and stores both encrypted), edit label/purpose/`approver`/`courier_ok` (capabilities need a reconnect), re-verify health, revoke and purge |
+| Courier | Connect, drift report, contacts (read-only view of the courier's follows, with pin status), suspend and resume |
+| Approvals | The proposal queue: approve, reject, details, history |
+| Control | Pause and **resume** (resume is only possible here) |
+| Memory | Browse, search and edit People/posts memory. Edits are saved as `owner` provenance and the bot can never overwrite them. Delete and export. |
+| Audit | Receipts, executed actions, courier sends per recipient, the MCP session log, refusals by the facade (a spike suggests injection) |
+| Quick owner actions | With the owner's *own* signed-in token, directly and unrestricted: unmute, unblock, unfollow, inspect a profile. This is for cleaning up after approvals, not a client. |
+
+## 8. Architecture
+
+```
+Dot (OpenAI cloud) ──MCP/HTTPS, OAuth──▶ ┌── good_bot Worker (Hono) ─────────────┐
+                                          │ facade: who? may you? do it.          │
+Owner UI (localhost) ──/owner API, ──────▶│ cron + Queues: prep pass (no LLM)     │──▶ Mastodon ×N
+   session from Mastodon PKCE             │ D1: accounts, cursors, packets,       │
+                                          │     memory, watches, proposals, audit │
+                                          └───────────────────────────────────────┘
+```
+
+* **Stack:** TypeScript, Hono, the MCP SDK (stateless Streamable HTTP at `/mcp`),
+  D1, Workers Cron and Queues. Reuse mawkingbird_auth patterns (Wrangler envs,
+  binding types, Workers Vitest) and the mawkingbird vault approach to encrypting
+  tokens. The **Owner UI is Angular ≥ 22.2 (22.3 at scaffold)**, served locally with `ng serve`, and tested with `ng test` rather than
+  bare vitest.
+* **Tests:** two or more mastodon_mock origins and at least 3 owned accounts from P0,
+  plus a 20-account fixture. `mastomini.local` is a stretch target via
+  `wrangler dev` on the LAN.
+
+### Connections
+
+| Connection | Tools |
+|---|---|
+| **Look** (read only, via owned accounts, no anonymous egress) | `accounts`, `read`, `thread`, `who`, `search` |
+| **Secretary** (no direct Mastodon writes) | `shift`, `item`, `digest`, `review_my_posts`, `watch`, `watches`, `unwatch`, `discover`, `memory_find`, `memory_note`, `propose`, `proposals` |
+| **Courier** | `message`, `contacts`, `courier_status` |
+
+## 9. Tools
+
+Refs are opaque and scoped to (owner, account, instance, kind). Results are compact
+text plus structured content, fit the budgets, and fence untrusted text.
+
+| Tool | Args | Returns |
+|---|---|---|
+| `accounts()` | n/a | Owned accounts: label, instance, purpose, capabilities, health |
+| `read(source, via?, cursor?)` | `home`, `list:<name>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks` | ≤10 rows, deduped |
+| `thread(ref, via?)` | n/a | Flattened conversation, with owned-account posts marked |
+| `who(ref_or_handle, via?)` | n/a | Profile summary, relationship to each owned account, memory entry, `#nobot` flag |
+| `search(q, kind?, via?)` | n/a | Accounts, tags and posts as that instance sees them. Full-text post search covers only what the instance indexes (opted-in posts). |
+| `shift(ack?)` | n/a | **Call first.** Per-account counts, top items across accounts, watch hits, proposal results, a **memory brief** (VIPs active today, due reminders), `next_wake_hint` |
+| `item(ref)` | n/a | Full detail of one item, including full DM text |
+| `digest(source?, since?)` | n/a | "What you missed", clustered, with refs |
+| `review_my_posts(since?)` | n/a | Wrong-account and tone findings, by account |
+| `watch(kind, value, via?, note?)` / `watches()` / `unwatch(id)` | kind ∈ `tag`, `query`, `account` | Creates or lists watches. Hits arrive in `shift`. ≤ 50 watches. |
+| `discover(seed, via?)` | seed ∈ `vip_boosts`, `thread:<ref>`, `tag:<tag>`, `watch:<id>` | ≤10 candidate accounts with reasons. Already-reviewed and passed candidates are excluded. |
+| `memory_find(q?, tier?, kind?, cursor?)` | n/a | Paged People/posts memory rows, with provenance |
+| `memory_note(ref, fields)` | n/a | Upsert with `bot` provenance. It never overwrites `owner` values. |
+| `propose(account, action, target, reason, duration?)` | see §6 | Proposal ID and whether it's allowed |
+| `proposals(state?)` | n/a | Pending, approved, executed, expired, failed |
+| `message(to, text, about?, proposals?)` | `to` = `owner:<label>` and/or `contact:<label>` keys | Receipt. A `direct` status with Worker-built mentions (plus the auto-CC), URL- and mention-stripped text, links to `about` refs, and numbered proposals (only when every recipient is the owner) |
+| `contacts()` | n/a | Contacts grouped by person (with `self` marked) and `courier_ok` accounts |
+| `courier_status()` | n/a | Health, drift, recent sends, whether it's paused |
+
+**Memory lives in Cloudflare, not in Dot.** It can grow to tens of thousands of rows,
+so D1 is the store of record and every query is paged and bounded. Dot keeps at most
+a short VIP list and whatever pointers it finds useful in its own native memory. The
+`shift` memory brief means it rarely needs more.
+
+## 10. Decisions
+
+| # | Decision |
+|---|---|
+| D1 | Single owner. 20+ accounts, multi-account from day one. |
+| D2 | **The policy facade:** Dot never holds a Mastodon token. Default-deny. |
+| D3 | No public writes from any account. Public engagement belongs to `activist`. |
+| D4 | Nothing is ever written as the owner. No autolike. |
+| D5 | An optional locked-down courier sends `direct` messages to the owner and allowlisted contacts. Its follow list is the allowlist. Strangers get nothing. |
+| D6 | Every owned-account write is a proposal the owner approves. No automatic writes in v1. |
+| D7 | Approval is a reply threaded to the courier DM (`approve`, `approve 2`, `reject`) or the Owner UI. A favourite never approves. Severe actions get a DM of their own. |
+| D8 | Only Dot's scheduler wakes Dot. good_bot assumes it can't, and offers `next_wake_hint`. Daily shift by default. |
+| D9 | A cron prep pass with no LLM precomputes the shift packet. Dot makes the triage judgement. |
+| D10 | Dot may read the full text of DMs sent to the owner. |
+| D11 | Mastodon search and monitoring (watches, discovery) are in scope. Web research uses Dot's own tools. |
+| D12 | Memory lives in D1. Dot keeps only a small VIP list natively. |
+| D13 | A minimal Owner UI, run on localhost against the Cloudflare API, with sign-in by Mastodon PKCE checked against `OWNER_ACTORS`. It is not a client. |
+| D14 | Threat-model baseline: admins are not malicious, compulsion is out of scope, there's no E2E encryption, and IP/app correlation is a known limit. |
+| D15 | `courier_ok=false` is the per-account blacklist. |
+| D16 | Instance-agnostic. P1 = inbox shield. |
+| D17 | Contacts' replies reach Dot as untrusted content (two-way). |
+| D18 | Contacts are grouped into people. A contact can be `self`. The owner is auto-CC'd on any message that goes to someone who isn't the owner. |
+| D19 | The courier drift check runs weekly and at every Owner UI login. |
+| D20 | The Owner UI uses Angular ≥ 22.2. |
+| D21 | **Supported servers: Mastodon 4.x and 5.x.** Connecting an account needs 4.3+, because only 4.3+ reports an app's scopes, and a token whose scopes can't be checked is refused (`scopes_unverifiable`). |
+
+## 11. Phasing
+
+| Phase | Ships | Exit check |
+|---|---|---|
+| **P0 Chassis** | Worker, MCP OAuth, Owner UI sign-in and account connect, Look, formatter, refs, encrypted tokens, mocks (2+ origins, 3+ accounts) | A real Dot reads a thread through two accounts on two instances. Zero writes. |
+| **P1 Shield** | Cron prep, `shift`, `item`, buckets, courier with drift check, `message` to owner, pause/resume | Injection produces triage rows only. 20 accounts fit the budget. `stop` pauses. |
+| **P2 Upkeep + memory** | Proposals, reply approvals, the UI queue, execution, memory and memory brief, contacts | Every forged approval is a no-op. |
+| **P3 Watch + digest** | `watch`, `digest`, `review_my_posts`, bookmark import | Watches replace manual tag-checking. |
+| **P4 Discovery** | `discover` | Owner opt-in |
+| **Future** | Narrow auto-rules, a hosted Owner UI | Learned from months of approvals |
+
+## 12. Roadmap
+
+See [ROADMAP.md](ROADMAP.md) and the sprint files in [sprints/](sprints/).

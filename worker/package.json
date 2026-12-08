@@ -1,0 +1,46 @@
+{
+  "name": "good-bot-worker",
+  "private": true,
+  "type": "module",
+  "description": "good_bot: Dot's Mastodon secretary behind a policy facade (Cloudflare Worker).",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "types:generate": "wrangler types worker-configuration.d.ts --strict-vars=false",
+    "types:check": "wrangler types worker-configuration.d.ts --strict-vars=false --check",
+    "deploy:check": "wrangler deploy --dry-run --env=\"\" --outdir .wrangler/deploy-check",
+    "deploy:check:staging": "wrangler deploy --dry-run --env staging --outdir .wrangler/deploy-check-staging",
+    "check": "npm run types:check && npm run typecheck && npm run lint && npm run test:coverage && npm run deploy:check && npm run deploy:check:staging"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hono": "^4.13.23",
+    "htmlparser2": "^12.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "@vitest/coverage-istanbul": "^4.1.12",
+    "eslint": "^10.16.0",
+    "gpt-tokenizer": "^4.1.2",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.171.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.1": true,
+    "esbuild@0.28.2": true,
+    "workerd@1.20260815.1": true,
+    "workerd@1.20261203.1": true
+  },
+  "engines": {
+    "node": ">=26 <27"
+  }
+}

@@ -1,0 +1,357 @@
+import { describe, expect, inject, it } from 'vitest';
+import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { baseFixture } from '../../src/fixtures.ts';
+import { dumpLocalD1 } from '../../src/worker.ts';
+
+/**
+ * Sprint 02 exit criteria, end to end: the real Worker (wrangler dev, local D1)
+ * against real mastodon_mock servers.
+ */
+const UI = 'http://127.0.0.1:4280';
+const worker = inject('workerUrl');
+const urls = inject('baseUrls');
+const fixture = baseFixture();
+const acct = (key: string) => fixture.accounts.find((a) => a.key === key)!;
+const host = (origin: string) => urls[origin]!.replace('http://', '');
+
+async function owner(method: string, p: string, body?: unknown, session?: string) {
+  const headers: Record<string, string> = { Origin: UI, 'Content-Type': 'application/json' };
+  if (session !== undefined) headers['Authorization'] = `Bearer ${session}`;
+  const init: RequestInit = { method, headers };
+  if (body !== undefined) init.body = JSON.stringify(body);
+  const res = await fetch(`${worker}/owner${p}`, init);
+  const text = await res.text();
+  return {
+    status: res.status,
+    json: (text === '' ? {} : JSON.parse(text)) as Record<string, unknown>,
+  };
+}
+
+/** A real authorization-code + PKCE flow against mastodon_mock, as the Owner UI does it. */
+async function pkceToken(origin: string, username: string, scopes: string) {
+  const base = urls[origin]!;
+  const redirect = `${UI}/callback`;
+  const app = (await (
+    await fetch(`${base}/api/v1/apps`, {
+      method: 'POST',
+      body: new URLSearchParams({ client_name: 'good_bot owner', redirect_uris: redirect, scopes }),
+    })
+  ).json()) as { client_id: string; client_secret: string };
+  const verifier = Buffer.from(crypto.getRandomValues(new Uint8Array(48))).toString('base64url');
+  const challenge = Buffer.from(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
+  ).toString('base64url');
+  const authorize = await fetch(`${base}/oauth/authorize`, {
+    method: 'POST',
+    redirect: 'manual',
+    body: new URLSearchParams({
+      username,
+      client_id: app.client_id,
+      redirect_uri: redirect,
+      scope: scopes,
+      state: 'st',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+    }),
+  });
+  const code = new URL(authorize.headers.get('location') ?? '').searchParams.get('code') ?? '';
+  const token = (await (
+    await fetch(`${base}/oauth/token`, {
+      method: 'POST',
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        client_id: app.client_id,
+        client_secret: app.client_secret,
+        redirect_uri: redirect,
+        code_verifier: verifier,
+        scope: scopes,
+      }),
+    })
+  ).json()) as { access_token: string };
+  return { token: token.access_token, app };
+}
+
+const READ =
+  'read:accounts read:statuses read:notifications read:lists read:follows read:bookmarks read:search read:mutes read:blocks';
+
+describe('sprint 02: owner identity and connecting accounts (real Worker + mocks)', () => {
+  let session = '';
+  const secrets: string[] = [];
+
+  it('refuses a non-owner and an unknown instance, admits the owner', async () => {
+    const stranger = await owner('POST', '/session', {
+      instance: host('a'),
+      access_token: acct('s1').token,
+    });
+    expect(stranger).toMatchObject({ status: 403, json: { error: 'not_owner' } });
+    const fake = await owner('POST', '/session', {
+      instance: 'evil.example',
+      access_token: acct('a1').token,
+    });
+    expect(fake).toMatchObject({ status: 403, json: { error: 'not_owner' } });
+    const noOrigin = await fetch(`${worker}/owner/session`, { method: 'POST', body: '{}' });
+    expect(noOrigin.status).toBe(403);
+
+    const ok = await owner('POST', '/session', {
+      instance: host('a'),
+      access_token: acct('a1').token,
+    });
+    expect(ok).toMatchObject({ status: 201, json: { owner: `me@${host('a')}` } });
+    session = ok.json['session'] as string;
+    secrets.push(session);
+  });
+
+  it('connects 3 accounts across 2 origins', async () => {
+    // Seeded mock tokens have no app, so their scopes can't be checked and the
+    // Worker refuses them (fail closed; filed in mastodon_mock/bugs).
+    const seeded = await owner(
+      'POST',
+      '/accounts',
+      { instance: host('a'), access_token: acct('a1').token, label: 'me', capabilities: [] },
+      session,
+    );
+    expect(seeded).toMatchObject({ status: 400, json: { error: 'scopes_unverifiable' } });
+
+    for (const key of ['a1', 'b1']) {
+      const a = acct(key);
+      const { token, app } = await pkceToken(a.origin, a.username, READ);
+      secrets.push(token, app.client_secret);
+      const res = await owner(
+        'POST',
+        '/accounts',
+        {
+          instance: host(a.origin),
+          access_token: token,
+          label: a.username,
+          capabilities: [],
+          client_id: app.client_id,
+          client_secret: app.client_secret,
+        },
+        session,
+      );
+      expect(res).toMatchObject({ status: 201, json: { account: { health: 'ok' } } });
+    }
+    // A real PKCE token whose app holds exactly the scopes the capabilities need.
+    const scopes = `${READ} write:lists`;
+    const { token, app } = await pkceToken('a', acct('a2').username, scopes);
+    secrets.push(token, app.client_secret);
+    const proj = await owner(
+      'POST',
+      '/accounts',
+      {
+        instance: host('a'),
+        access_token: token,
+        label: 'proj',
+        capabilities: ['lists'],
+        client_id: app.client_id,
+        client_secret: app.client_secret,
+      },
+      session,
+    );
+    expect(proj).toMatchObject({
+      status: 201,
+      json: {
+        account: {
+          health: 'ok',
+          handle: `proj@${host('a')}`,
+          scopes_granted: scopes.split(' ').sort(),
+        },
+      },
+    });
+    const list = await owner('GET', '/accounts', undefined, session);
+    expect((list.json['accounts'] as { label: string }[]).map((a) => a.label)).toEqual([
+      'alt',
+      'me',
+      'proj',
+    ]);
+  });
+
+  async function connectMcp(connection: 'look' | 'secretary') {
+    const redirect = 'https://dot.example/callback';
+    const resource = worker + '/mcp/' + connection;
+    const client_id = 'good_bot_dot';
+    const verifier = Buffer.from(crypto.getRandomValues(new Uint8Array(48))).toString('base64url');
+    const challenge = Buffer.from(
+      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
+    ).toString('base64url');
+    const query = new URLSearchParams({
+      client_id,
+      resource,
+      redirect_uri: redirect,
+      response_type: 'code',
+      code_challenge_method: 'S256',
+      code_challenge: challenge,
+    }).toString();
+    const consent = await owner('POST', '/mcp/consent', { query }, session);
+    expect(consent.status).toBe(200);
+    const code = new URL(String(consent.json['redirect'])).searchParams.get('code')!;
+    const exchange = await fetch(worker + '/oauth/token', {
+      method: 'POST',
+      body: new URLSearchParams({
+        client_id,
+        resource,
+        code,
+        redirect_uri: redirect,
+        grant_type: 'authorization_code',
+        code_verifier: verifier,
+      }),
+    });
+    const token = ((await exchange.json()) as { access_token: string }).access_token;
+    secrets.push(token, code);
+    const client = new McpClient({ name: 'good_bot local acceptance', version: '1' });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(resource), {
+        requestInit: { headers: { Authorization: 'Bearer ' + token } },
+      }),
+    );
+    return client;
+  }
+  it('authorizes Look and reads a thread on each of the two enrolled origins', async () => {
+    const client = await connectMcp('look');
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual([
+      'accounts',
+      'read',
+      'thread',
+      'who',
+      'search',
+    ]);
+    async function read(name: string, args: Record<string, string>) {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError).not.toBe(true);
+      return (
+        result.structuredContent as {
+          rows: { ref: string; via: string; text: { untrusted: string } }[];
+        }
+      ).rows;
+    }
+    for (const key of ['a1', 'b1']) {
+      const a = acct(key),
+        base = urls[a.origin]!;
+      // Fixture setup is outside the Look connection. Its calls only read.
+      const seed = await fetch(base + '/api/v1/statuses', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + a.token },
+        body: new URLSearchParams({
+          status: 'Sprint three on ' + a.username,
+          visibility: 'public',
+        }),
+      });
+      expect(seed.ok).toBe(true);
+      const rows = await read('read', { source: 'local', via: a.username });
+      const root = rows.find((row) =>
+        row.text.untrusted.includes('Sprint three on ' + a.username),
+      )!;
+      const thread = await read('thread', { ref: root.ref });
+      expect(thread).toContainEqual(expect.objectContaining({ via: a.username, ref: root.ref }));
+    }
+    await client.close();
+  });
+
+  it('runs a local scheduled event through Queues and polls both Mastodon origins', async () => {
+    for (const [sender, recipient] of [
+      ['contact_a', 'a1'],
+      ['contact_b', 'b1'],
+    ] as const) {
+      const from = acct(sender),
+        to = acct(recipient);
+      const seed = await fetch(new URL('/api/v1/statuses', urls[from.origin]), {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + from.token },
+        body: new URLSearchParams({
+          status: '@' + to.username + ' prep fixture ' + to.username,
+          visibility: 'direct',
+        }),
+      });
+      expect(seed.ok).toBe(true);
+    }
+    const tick = await fetch(worker + '/cdn-cgi/handler/scheduled');
+    expect(tick.status).toBe(200);
+    await expect
+      .poll(
+        () => {
+          const dump = dumpLocalD1(inject('workerPersistDir'));
+          return (
+            ['me', 'alt'].every((name) => dump.includes('prep fixture ' + name)) &&
+            (dump.match(/"stream":"conversations","position":"[1-9]/g) ?? []).length >= 2
+          );
+        },
+        { timeout: 15000 },
+      )
+      .toBe(true);
+  }, 20000);
+
+  it('resumes a Secretary shift in a fresh MCP client and opens private items on both origins', async () => {
+    const first = await connectMcp('secretary');
+    expect((await first.listTools()).tools.map((t) => t.name)).toEqual(['shift', 'item']);
+    const packet = await first.callTool({ name: 'shift', arguments: {} });
+    expect(JSON.stringify(packet)).not.toContain('prep fixture');
+    await first.close();
+    const resumed = await connectMcp('secretary');
+    try {
+      expect((await resumed.callTool({ name: 'shift', arguments: {} })).structuredContent).toEqual(
+        packet.structuredContent,
+      );
+      const data = packet.structuredContent as {
+        packet_id: string;
+        items: { via: string; ref: string; kind: string }[];
+      };
+      for (const via of ['me', 'alt']) {
+        const dm = data.items.find((row) => row.via === via && row.kind === 'dm')!;
+        const detail = await resumed.callTool({ name: 'item', arguments: { ref: dm.ref } });
+        expect(
+          (detail.structuredContent as { body: { untrusted: string } }).body.untrusted,
+        ).toContain('prep fixture ' + via);
+        expect(detail.structuredContent).toMatchObject({
+          via,
+        });
+      }
+      const next = await resumed.callTool({ name: 'shift', arguments: { ack: data.packet_id } });
+      expect(next.isError).not.toBe(true);
+      expect(next.structuredContent).toHaveProperty('packet_id');
+      expect(next.structuredContent).not.toMatchObject({ packet_id: data.packet_id });
+      const activity = JSON.stringify((await owner('GET', '/audit', undefined, session)).json);
+      expect(activity).toContain('shift.served');
+      expect(activity).toContain('item.read');
+      expect(activity).not.toContain('prep fixture');
+    } finally {
+      await resumed.close();
+    }
+  });
+  it('refuses a token whose app holds more than the capabilities need', async () => {
+    const { token } = await pkceToken('b', acct('contact_b').username, `${READ} write:statuses`);
+    const res = await owner(
+      'POST',
+      '/accounts',
+      { instance: host('b'), access_token: token, label: 'greedy', capabilities: [] },
+      session,
+    );
+    expect(res).toMatchObject({
+      status: 400,
+      json: { error: 'excess_scopes', scopes: ['write:statuses'] },
+    });
+  });
+
+  it('keeps no plaintext token, client secret or session in D1', () => {
+    const dump = dumpLocalD1(inject('workerPersistDir'));
+    expect(dump).toContain('owned_accounts');
+    for (const secret of secrets) expect(dump).not.toContain(secret);
+  });
+
+  it('revokes upstream and purges', async () => {
+    const accounts = (await owner('GET', '/accounts', undefined, session)).json['accounts'] as {
+      id: string;
+      label: string;
+    }[];
+    const proj = accounts.find((a) => a.label === 'proj')!;
+    const revoked = await owner('POST', `/accounts/${proj.id}/revoke`, undefined, session);
+    expect(revoked.json).toMatchObject({ revoked_upstream: true, account: { status: 'revoked' } });
+    const me = accounts.find((a) => a.label === 'me')!;
+    expect((await owner('DELETE', `/accounts/${me.id}`, undefined, session)).status).toBe(204);
+    const after = (await owner('GET', '/accounts', undefined, session)).json['accounts'] as {
+      label: string;
+    }[];
+    expect(after.map((a) => a.label)).toEqual(['alt', 'proj']);
+  });
+});

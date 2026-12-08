@@ -1,0 +1,91 @@
+name: CI
+
+# The same Make targets run locally and here, so the two cannot drift.
+#   check        format, workflow lint, worker, owner-ui, harness (no network beyond installs)
+#   audit        npm audit (high+) on runtime dependencies
+#   integration  the real Worker (wrangler dev) against real mastodon_mock servers via uvx
+#
+# Actions use exact version tags; their commit SHAs are recorded in actions.lock
+# (`make actions-lock-verify`). No job here holds a deploy credential: deploys
+# are manual (`make deploy`) until sprint 13.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  check:
+    name: make check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            worker/package-lock.json
+            owner-ui/package-lock.json
+            harness/package-lock.json
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: '0.13.10'
+          enable-cache: false
+      - run: make install
+      - run: make check
+
+  audit:
+    name: make audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: make audit
+
+  integration:
+    name: make test-integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: |
+            worker/package-lock.json
+            harness/package-lock.json
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: '0.13.10'
+          enable-cache: false
+      # The integration suite runs the real Worker (wrangler dev) against the mocks.
+      - run: cd worker && npm ci
+      - run: cd harness && npm ci
+      - run: make test-integration

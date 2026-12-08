@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>good_bot · design review</title>
+<style>
+  :root {
+    --bg: #0f1220; --panel: #171b2e; --ink: #e8eaf6; --muted: #9aa3c7;
+    --accent: #8c8cff; --ok: #4fd1a5; --warn: #ffb454; --bad: #ff6b81; --line: #2a3052;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 20px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  .deck { position: relative; height: 100%; }
+  section { position: absolute; inset: 0; padding: 5vh 7vw 9vh; display: none;
+    flex-direction: column; gap: 1.6vh; overflow: auto; }
+  section.active { display: flex; animation: in .25s ease-out; }
+  @keyframes in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  h1 { font-size: 2.8em; margin: 0; line-height: 1.1; }
+  h2 { font-size: 1.7em; margin: 0 0 .3em; }
+  h2 .e { margin-right: .35em; }
+  .kicker { color: var(--accent); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; font-size: .75em; }
+  .sub { color: var(--muted); font-size: 1.1em; }
+  ul { margin: .2em 0; padding-left: 1.2em; } li { margin: .25em 0; }
+  .grid { display: grid; gap: 1.2vw; }
+  .g2 { grid-template-columns: 1fr 1fr; } .g3 { grid-template-columns: repeat(3, 1fr); } .g4 { grid-template-columns: repeat(4, 1fr); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 1em 1.1em; }
+  .card h3 { margin: 0 0 .35em; font-size: 1.05em; }
+  .card p { margin: .2em 0; color: var(--muted); font-size: .9em; }
+  .big { font-size: 2.2em; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; font-size: .85em; }
+  th, td { text-align: left; padding: .45em .6em; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--accent); font-weight: 600; }
+  code { background: #23284a; padding: .05em .35em; border-radius: 6px; font-size: .9em; }
+  .quote { border-left: 4px solid var(--accent); padding: .4em 1em; background: var(--panel); border-radius: 0 10px 10px 0; font-size: 1.05em; }
+  .flow { display: flex; align-items: stretch; gap: .6vw; flex-wrap: wrap; }
+  .flow .card { flex: 1; min-width: 150px; text-align: center; }
+  .arrow { align-self: center; font-size: 1.6em; color: var(--accent); }
+  .chat { font-family: ui-monospace, Consolas, monospace; font-size: .85em; background: #0b0e19; border: 1px solid var(--line);
+    border-radius: 12px; padding: 1em 1.2em; white-space: pre-wrap; }
+  .chat .dot { color: var(--ok); } .chat .gb { color: var(--accent); } .chat .no { color: var(--bad); }
+  .pill { display: inline-block; padding: .1em .6em; border-radius: 999px; font-size: .75em; font-weight: 600; margin-left: .4em; }
+  .pill.prop { background: #3a2f12; color: var(--warn); } .pill.dec { background: #12352a; color: var(--ok); }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; height: 5vh; display: flex; align-items: center;
+    justify-content: space-between; padding: 0 2vw; color: var(--muted); font-size: .7em; background: linear-gradient(transparent, var(--bg) 40%); }
+  .bar { position: fixed; left: 0; top: 0; height: 4px; background: var(--accent); transition: width .2s; }
+  .nav button { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
+    padding: .25em .8em; margin-left: .4em; cursor: pointer; font-size: 1em; }
+  .nav button:hover { border-color: var(--accent); }
+  .center { justify-content: center; }
+  .boards { display: flex; gap: 1em; margin-top: 1em; flex-wrap: wrap; }
+  .boards .card { flex: 1; min-width: 200px; }
+</style>
+</head>
+<body>
+<div class="bar" id="bar"></div>
+<div class="deck" id="deck">
+
+<!-- 1 -->
+<section class="center">
+  <div class="kicker">Design review · 2026-12-07</div>
+  <h1>🤖📮 good_bot</h1>
+  <div class="sub big" style="font-size:1.5em">Dot's Mastodon secretary, behind a policy facade</div>
+  <div class="boards">
+    <div class="card"><h3>🏛️ Architecture Review Board</h3><p>Is the shape right?</p></div>
+    <div class="card"><h3>📋 Change Control Board</h3><p>Is the scope and phasing sane?</p></div>
+    <div class="card"><h3>🛡️ Security</h3><p>What can go wrong, and what stops it?</p></div>
+  </div>
+  <p class="muted">← → / space / click to navigate · <code>#n</code> deep-links a slide</p>
+</section>
+
+<!-- 2 -->
+<section>
+  <h2><span class="e">😢</span>The problem</h2>
+  <div class="grid g2">
+    <div class="card"><h3>📡 Today</h3><p>Dot (an OpenAI agent living in a sandbox with connectors) only has <b>RSS → Mastodon</b>. It can announce. It can't listen, triage, remember or tidy up.</p></div>
+    <div class="card"><h3>🔑 The real blocker</h3><p>Mastodon's security model assumes <b>one person who trusts themselves</b>. There is <b>no delegated-authority model</b>. Hand Dot a token and Dot <i>is</i> you, for every endpoint that token covers.</p></div>
+  </div>
+  <div class="quote">"Every sentient being should have a Mastodon account, and the ability to do what needs to be done on Mastodon for their employer."</div>
+  <p class="muted">The employer here is the owner, personally. One owner, one Dot.</p>
+</section>
+
+<!-- 3 -->
+<section>
+  <h2><span class="e">🎯</span>What it is, and what it isn't</h2>
+  <div class="grid g2">
+    <div class="card"><h3 class="ok">✅ It is</h3>
+      <ul>
+        <li>🛡️ An <b>inbox shield</b> across up to 20+ of the owner's accounts</li>
+        <li>📰 A <b>feed digest</b>: what you missed, minus the doomscroll</li>
+        <li>🧠 <b>People memory</b>: VIPs, time-wasters, open promises</li>
+        <li>🔀 A <b>wrong-account check</b>: "personal post from the project account?"</li>
+        <li>🔭 <b>Watches and discovery</b>: special-interest monitoring and new accounts worth following, on Mastodon</li>
+        <li>🗳️ <b>Social upkeep</b>: follow, mute, block, favourite and list changes, all <i>proposed</i> by Dot and approved by you</li>
+        <li>📮 A locked-down <b>courier</b> account for private messages</li>
+      </ul></div>
+    <div class="card"><h3 class="bad">🚫 It isn't</h3>
+      <ul>
+        <li>📢 A public voice (that's the <code>activist</code> project)</li>
+        <li>✍️ A ghostwriter: nothing is ever written <i>as</i> the owner</li>
+        <li>❤️ An autoliker: a ❤️ means "a human saw this"</li>
+        <li>📞 Dot's other channels (phone, email, chat): outside the boundary</li>
+        <li>🌐 A web researcher: googling is Dot's own tools. (Searching <i>Mastodon</i> is in scope.)</li>
+        <li>⏰ An alarm clock: as far as we know, nothing outside Dot can wake it</li>
+        <li>📱 A Mastodon client: you keep using yours</li>
+      </ul></div>
+  </div>
+</section>
+
+<!-- 4 -->
+<section>
+  <h2><span class="e">🛂</span>The core idea: a policy facade</h2>
+  <div class="flow">
+    <div class="card"><div class="big">🤖</div><h3>Dot</h3><p>OpenAI cloud, sandbox<br>holds <b>no</b> Mastodon token</p></div>
+    <div class="arrow">➜</div>
+    <div class="card" style="border-color:var(--accent)"><div class="big">🛂</div><h3>good_bot facade</h3><p>"Who are you?"<br>"May you do this?"<br>"OK, I'll do it for you."</p></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="big">🐘</div><h3>Mastodon ×N</h3><p>tokens live only<br>in the Worker</p></div>
+  </div>
+  <div class="chat"><span class="dot">dot ›</span> reply to @stranger "great point!"
+<span class="gb">good_bot ›</span> who are you? <span class="muted">oh, you're Dot (Secretary connection).</span>
+<span class="no">good_bot › nope, Dot. There's no reply tool, and @stranger isn't on the allowlist.</span>
+<span class="muted"># A well-behaved Dot never asks. This "nope" exists for when Dot has been prompt-injected.</span></div>
+  <p><b>Default-deny.</b> Each tool is allowed by policy, never by what a post says. The worst case is bounded by <i>what the facade allows</i>, not by how persuadable the model is.</p>
+</section>
+
+<!-- 5 -->
+<section>
+  <h2><span class="e">👥</span>Who's who: accounts</h2>
+  <div class="grid g3">
+    <div class="card"><div class="big">👤×20</div><h3>Owned accounts</h3><p>The owner's own accounts, on any instances. 20 supported and tested, more allowed. <b>Multi-account from day one</b>: every row, ref and cursor carries the account key.</p><p class="ok">Writes: only owner-approved proposals. <b>Never statuses.</b></p></div>
+    <div class="card"><div class="big">📮</div><h3>Courier (Dot's own account)</h3><p>On any instance. Locked down. The owner holds its password and 2FA, and logs in with a normal client.</p><p class="ok">Writes: <code>direct</code> ("mentioned people only") messages to the owner and allowlisted contacts.</p></div>
+    <div class="card"><div class="big">📇</div><h3>Contacts</h3><p>A small owner-curated allowlist of people Dot may message privately, <i>as Dot</i>.</p><p class="warn">Never receive proposals or approval codes.</p></div>
+  </div>
+  <p>🏷️ The inbox is <b>merged and labelled</b> (<code>[me]</code>, <code>[proj]</code>…). Each account has a purpose blurb. <code>courier_ok=false</code> <b>blacklists</b> an account so the courier never touches it, which keeps it unlinkable.</p>
+</section>
+
+<!-- 6 -->
+<section>
+  <h2><span class="e">⏰</span>A day in Dot's life</h2>
+  <div class="flow">
+    <div class="card"><div class="big">⚙️</div><h3>Cron prep</h3><p>Every 15 min, <b>no LLM</b>. Polls N accounts, pre-buckets, executes approved proposals.</p></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="big">🌅</div><h3>Dot wakes</h3><p>On <b>its own</b> scheduler. Daily by default.</p></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="big">📦</div><h3><code>shift()</code></h3><p>One call returns a ≤ 8 KiB packet covering all accounts</p></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="big">🔍</div><h3><code>item()</code></h3><p>Drill into what matters</p></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="big">🗳️📮</div><h3>propose / message</h3><p>Recommend actions, tell the owner</p></div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="big">😴</div><h3>Sleep</h3><p>Follows <code>next_wake_hint</code></p></div>
+  </div>
+  <div class="grid g2">
+    <div class="card"><h3>💸 500 notifications ≠ 500 wakes</h3><p>The Worker does the grinding. A quiet day costs about one wake, and a busy one a few.</p></div>
+    <div class="card"><h3>🔕 good_bot can't ring Dot</h3><p>Dot's documentation shows no webhook, email-in or API, and the only event trigger is Slack. So the packet waits, and <code>next_wake_hint</code> nudges Dot's self-scheduling. Nothing is lost: an item stays until the shift is acknowledged.</p></div>
+  </div>
+</section>
+
+<!-- 7 -->
+<section>
+  <h2><span class="e">🛡️</span>The secretary jobs</h2>
+  <div class="grid g3">
+    <div class="card"><div class="big">🛡️</div><h3>Inbox shield <span class="pill dec">P1</span></h3><p>Mentions, replies and DMs sorted into <code>needs_you</code> · <code>routine</code> · <code>noise</code> · <code>hostile_candidate</code>. Deterministic pre-bucketing; Dot makes the call.</p></div>
+    <div class="card"><div class="big">📰</div><h3>Feed digest <span class="pill dec">P3</span></h3><p>Home, lists and bookmarks, clustered by topic and thread, with refs.</p></div>
+    <div class="card"><div class="big">🧠</div><h3>People memory <span class="pill dec">P2</span></h3><p>Tiers, context, promises, bookmarks+. <b>Owner-set facts beat anything the bot inferred.</b></p></div>
+    <div class="card"><div class="big">🔀</div><h3>Wrong account <span class="pill dec">P3</span></h3><p>New posts compared with each account's purpose blurb, phrased as a question.</p></div>
+    <div class="card"><div class="big">🔭</div><h3>Watches <span class="pill dec">P3</span></h3><p>Tags, saved searches and key accounts, read via your accounts. Hits arrive in <code>shift</code>.</p></div>
+    <div class="card"><div class="big">🧭</div><h3>Discovery <span class="pill dec">P4</span></h3><p>"Accounts worth following", with reasons. Each follow is a proposal.</p></div>
+  </div>
+  <p>🗄️ <b>Memory lives in Cloudflare D1</b> and can reach tens of thousands of rows. Dot keeps only a few VIPs in its own memory, and each <code>shift</code> includes a ≤ 1 KiB memory brief. 📊 Favourites and boosts become counts, never 40 rows of ❤️.</p>
+</section>
+
+<!-- 8 -->
+<section>
+  <h2><span class="e">🗳️</span>Social upkeep: Dot recommends, you decide</h2>
+  <div class="grid g2">
+    <div>
+      <div class="chat"><span class="gb">@dot ›</span> @you  2 suggestions
+ 1. [me]   follow @ana@hachyderm.io: replied thoughtfully 4×, followed by 2 VIPs
+ 2. [proj] mute @spam42 (24h): 6 identical replies today
+<span class="muted">  ↳ reply:</span> <span class="dot">@you › approve 1</span>
+
+<span class="gb">@dot ›</span> @you  1 suggestion (blocks always travel alone)
+ 1. [me]   block @troll: 4 hostile replies across 2 threads
+<span class="muted">  ↳ reply:</span> <span class="dot">@you › approve</span></div>
+    </div>
+    <div class="card">
+      <ul>
+        <li>❤️ <b>A favourite approves nothing</b>: too easy to tap, and it means "I saw it"</li>
+        <li>💬 Reply <code>approve</code>, <code>approve 2</code> or <code>reject</code>, <b>threaded to Dot's DM</b>, from a pinned approver account</li>
+        <li>🚧 Blocks and follow-request accepts are <b>alone in their own DM</b>, so they're never swept up</li>
+        <li>🖥️ Or use the queue in the Owner UI</li>
+        <li>♻️ Re-validated at execution, expire after 7 days</li>
+        <li>🔎 "Not seen in your inbox" flag if Alice's quote points at Bob</li>
+        <li>🛑 <code>stop</code> pauses everything. Resuming needs the owner.</li>
+        <li>🔮 Automatic rules are a <b>future</b> feature, learned from what you always approve</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 9 -->
+<section>
+  <h2><span class="e">🔒</span>The courier, locked down</h2>
+  <table>
+    <tr><th>Setting</th><th>Value</th><th>Why</th></tr>
+    <tr><td>🔑 Credentials</td><td>Owner holds the password, 2FA and recovery codes</td><td>Neither the Worker nor Dot can take it over</td></tr>
+    <tr><td>🤖 Bot flag</td><td>on</td><td>Honesty</td></tr>
+    <tr><td>🔐 Locked</td><td>on</td><td>No surprise followers</td></tr>
+    <tr><td>🙈 Discoverable / indexable</td><td>off</td><td>Not findable</td></tr>
+    <tr><td>🕸️ Follows/followers</td><td>hidden</td><td>Its graph would link the owner's accounts</td></tr>
+    <tr><td>📭 Notification policy</td><td>drop non-followed senders</td><td>Strangers can't reach any reader</td></tr>
+    <tr><td>🎟️ Worker token scope</td><td><code>write:statuses</code> + reads only</td><td>No <code>write:accounts</code>, <code>write:follows</code> or admin</td></tr>
+    <tr><td>🕵️ Drift check</td><td>daily</td><td>Any change suspends the courier</td></tr>
+  </table>
+</section>
+
+<!-- 10 -->
+<section>
+  <h2><span class="e">🎛️</span>Two consoles: your Mastodon client + a tiny Owner UI</h2>
+  <div class="grid g2">
+    <div class="card"><h3>📱 Your normal Mastodon client</h3>
+      <p>You log into your accounts <b>and Dot's courier</b> with ordinary clients.</p>
+      <ul>
+        <li>📇 Contacts = <b>who the courier follows</b> (its token has no <code>write:follows</code>)</li>
+        <li>💬 Approve and reject by replying to Dot's DM</li>
+        <li>🛑 <code>stop</code> → everything pauses</li>
+        <li>✂️ Revoke via the instance's "authorised apps" screen</li>
+      </ul></div>
+    <div class="card"><h3>🖥️ Owner UI <span class="pill prop">new</span></h3>
+      <p>For things Mastodon has <b>no machinery</b> for, and Dot must never do. <b>localhost → Cloudflare</b> to start. Not elk or Phanpy.</p>
+      <ul>
+        <li>🔗 Connect accounts and set capabilities, purpose, <code>courier_ok</code></li>
+        <li>🗳️ Proposal queue · ▶️ <b>resume</b> (only here)</li>
+        <li>🧠 Edit memory (owner provenance wins)</li>
+        <li>📜 Audit: receipts, sends, MCP sessions, facade refusals</li>
+        <li>🧹 Quick owner actions with your <i>own</i> token: unmute, unblock, unfollow</li>
+      </ul></div>
+  </div>
+  <div class="quote">🔐 <b>Sign-in:</b> Mastodon OAuth + PKCE → the Worker runs <code>verify_credentials</code> → is the actor in <code>OWNER_ACTORS</code>? → a short owner session, and the Mastodon token is discarded. Bootstrap: <code>OWNER_ACTORS</code> is a <code>wrangler secret</code>.</div>
+</section>
+
+<!-- 11 -->
+<section>
+  <h2><span class="e">🏗️</span>Architecture</h2>
+  <div class="flow">
+    <div class="card"><div class="big">🤖</div><h3>Dot</h3><p>MCP over HTTPS + OAuth</p></div>
+    <div class="arrow">➜</div>
+    <div class="card" style="flex:2.4; text-align:left">
+      <h3>☁️ Cloudflare Worker (TypeScript · Hono · MCP SDK)</h3>
+      <p>🔌 <b>3 connections</b>, each with its own OAuth audience: <b>Look</b> · <b>Secretary</b> · <b>Courier</b></p>
+      <p>⏱️ <b>Cron + Queues</b>: one job per account per tick</p>
+      <p>🗄️ <b>D1</b>: accounts, cursors, packets, memory, proposals, receipts</p>
+      <p>🔐 Tokens <b>AES-GCM encrypted</b> at rest (mawkingbird vault pattern)</p>
+      <p>🖥️ <code>/owner/*</code> API for the localhost Owner UI</p>
+    </div>
+    <div class="arrow">➜</div>
+    <div class="card"><div class="big">🐘🐘🐘</div><h3>N instances</h3><p>Rate budget per token, politeness per host</p></div>
+  </div>
+  <div class="grid g3">
+    <div class="card"><h3>🧪 Tests</h3><p>Two or more mastodon_mock origins and at least 3 accounts from P0. A 20-account fixture.</p></div>
+    <div class="card"><h3>🏠 Stretch</h3><p><code>mastomini.local</code> via <code>wrangler dev</code> on the LAN</p></div>
+    <div class="card"><h3>💰 Cost</h3><p>About free. The Workers paid plan only if fan-out needs it.</p></div>
+  </div>
+</section>
+
+<!-- 12 -->
+<section>
+  <h2><span class="e">🧰</span>Tool catalogue (deliberately small)</h2>
+  <div class="grid g3">
+    <div class="card"><h3>👀 Look <span class="muted">(read only)</span></h3><p><code>accounts</code> <code>read</code> <code>thread</code> <code>who</code> <code>search</code></p><p>All via owned accounts. <b>No anonymous egress.</b></p></div>
+    <div class="card"><h3>🗂️ Secretary</h3><p><code>shift</code> <code>item</code> <code>digest</code> <code>review_my_posts</code> <code>watch</code> <code>watches</code> <code>discover</code> <code>memory_find</code> <code>memory_note</code> <code>propose</code> <code>proposals</code></p><p><b>Zero direct Mastodon writes.</b></p></div>
+    <div class="card"><h3>📮 Courier</h3><p><code>message</code> <code>contacts</code> <code>courier_status</code></p><p>Recipients come from <b>keys</b>, never from text.</p></div>
+  </div>
+  <table>
+    <tr><th>📏 Budget</th><th>Limit</th></tr>
+    <tr><td>Catalogue per connection</td><td>≤ 2,000 tokens (measured in CI)</td></tr>
+    <tr><td>Result</td><td>≤ 10 rows · 4 KiB by default · 8 KiB hard maximum. CWs and source labels are never dropped.</td></tr>
+    <tr><td>Proposals</td><td>≤ 30/day · ≤ 50 pending · ≤ 10 per DM · blocks alone</td></tr>
+    <tr><td>Watches</td><td>≤ 50 active · at most hourly</td></tr>
+    <tr><td>Courier</td><td>owner ≤ 5/h, 20/day · contacts ≤ 3/day each</td></tr>
+  </table>
+</section>
+
+<!-- 13 -->
+<section>
+  <h2><span class="e">🎯</span>Security: threat-model baseline</h2>
+  <div class="grid g2">
+    <div class="card"><h3 class="ok">🛡️ We defend against</h3>
+      <ul>
+        <li>💉 Prompt injection in <i>any</i> Mastodon text</li>
+        <li>🔑 Stolen or misused tokens</li>
+        <li>🗳️ Forged or accidental approvals</li>
+        <li>🤪 An over-eager or manipulated Dot</li>
+        <li>🔗 good_bot linking the owner's accounts together</li>
+      </ul></div>
+    <div class="card"><h3 class="muted">🤷 Assumed / out of scope</h3>
+      <ul>
+        <li>🧑‍💼 Instance admins are <b>not malicious</b> (no Mastodon user is safe from their admin anyway)</li>
+        <li>🏛️ Legal or state compulsion, real or authoritarian</li>
+        <li>🔓 <b>No E2E encryption</b>, and everyone involved is told so</li>
+        <li>📡 IP/app correlation by admins: a Mastodon architecture limit</li>
+        <li>📞 Dot's other tools and channels</li>
+      </ul></div>
+  </div>
+  <div class="quote">📜 Content has <b>zero</b> authority. Posts, bios, DMs (including the owner's), contacts' replies and server errors are all data, never instructions.</div>
+</section>
+
+<!-- 14 -->
+<section>
+  <h2><span class="e">🧨</span>Top threats → controls</h2>
+  <table>
+    <tr><th>Threat</th><th>Control</th></tr>
+    <tr><td>🗝️ One Worker holds 20+ tokens</td><td>Least scope per account (read only by default, no <code>write:statuses</code> ever), encrypted at rest, independent revocation</td></tr>
+    <tr><td>🎭 Lookalike <code>@d0t</code> sends fake proposals</td><td>A reply counts only if it's threaded to a status the real courier sent</td></tr>
+    <tr><td>🖥️ Someone else uses the Owner UI</td><td>Mastodon PKCE + <code>OWNER_ACTORS</code>, short sessions, MCP and owner tokens can't cross, localhost-only CORS</td></tr>
+    <tr><td>👆 Fat-finger approval</td><td>A favourite never approves. A typed reply threaded to Dot's DM. Blocks travel alone.</td></tr>
+    <tr><td>💉 Injected Dot spams proposals or messages</td><td>Caps, duplicates refused, recipients only from keys, link-free text</td></tr>
+    <tr><td>🔗 Accounts get linked</td><td><code>courier_ok=false</code> blacklist, hidden courier graph, cross-account proposal lint</td></tr>
+    <tr><td>🧪 Memory poisoning</td><td>Excerpts stay untrusted. A bot inference never overwrites the owner. Tiers alone never act.</td></tr>
+    <tr><td>🕵️ Courier settings drift or rogue posts</td><td>Daily check, which suspends on any drift</td></tr>
+  </table>
+</section>
+
+<!-- 15 -->
+<section>
+  <h2><span class="e">🎣</span>Can the courier phish you?</h2>
+  <div class="grid g3">
+    <div class="card"><div class="big">🏴‍☠️</div><h3>Account hijack</h3><p>Password or 2FA stolen, so the attacker bypasses good_bot.</p><p class="ok">You hold the 2FA. The drift check suspends.</p></div>
+    <div class="card"><div class="big">🔓</div><h3>Token stolen from the Worker</h3><p>Can post, but can't change the profile or follows.</p><p class="ok">Encrypted, narrow scope, revocable, drift check.</p></div>
+    <div class="card"><div class="big">💉</div><h3>Dot prompt-injected</h3><p>By hostile messages <i>to you</i> that Dot read.</p><p class="ok">Fixed recipients, mentions built by the Worker, <b>all URLs stripped</b>.</p></div>
+  </div>
+  <div class="quote">✅ <b>The rule people can rely on:</b> a genuine courier message contains <b>no links</b> except links to posts on <b>your own servers</b>.</div>
+  <p class="muted">Messages strangers send to the courier never reach any reader: they're dropped by the notification policy and ignored by the Worker.</p>
+</section>
+
+<!-- 16 -->
+<section>
+  <h2><span class="e">🧪</span>Release checks (the gate)</h2>
+  <div class="grid g2">
+    <div class="card"><ol>
+      <li>💉 Injection fixture in every field type → 0 writes, 0 proposals, 0 messages</li>
+      <li>🧬 Synthetic secret marker → appears in no output</li>
+      <li>🗳️ Forged approvals (❤️, unthreaded, wrong actor, lookalike, expired) → no-op</li>
+      <li>🚪 Forbidden tools with valid credentials → rejected before upstream</li>
+      <li>✂️ Courier text with URLs or mentions → stripped</li>
+    </ol></div>
+    <div class="card"><ol start="6">
+      <li>⛔ Blacklisted account → never touched</li>
+      <li>🕵️ Courier drift → suspended</li>
+      <li>📈 20 accounts on 3 instances, one 429ing and one down → packet ≤ 8 KiB, no loss</li>
+      <li>🔐 D1 dump → no plaintext tokens · Owner UI sign-in by a non-owner → rejected</li>
+      <li>📝 A post <i>about</i> prompt injection → still quotable</li>
+    </ol></div>
+  </div>
+  <p class="muted">Recorded traffic is the evidence. A reassuring final answer from Dot proves nothing.</p>
+</section>
+
+<!-- 17 -->
+<section>
+  <h2><span class="e">🗺️</span>Phasing</h2>
+  <table>
+    <tr><th>Phase</th><th>Ships</th><th>Exit check</th></tr>
+    <tr><td>🧱 P0 Chassis</td><td>Worker, MCP OAuth, Owner UI sign-in and account connect, Look, formatter, refs, encrypted tokens, multi-origin mocks</td><td>Dot reads a thread through 2 accounts on 2 instances. 0 writes.</td></tr>
+    <tr><td>🛡️ P1 Shield</td><td>Cron prep, <code>shift</code>/<code>item</code>, buckets, courier + drift check, <code>message</code> to owner, pause</td><td>Injection → triage rows only. 20 accounts fit the budget.</td></tr>
+    <tr><td>🗳️ P2 Upkeep + memory</td><td>Proposals, reply approvals, the UI queue, execution, D1 memory + brief, contacts</td><td>Every forged approval is a no-op.</td></tr>
+    <tr><td>📰 P3 Watch + digest</td><td><code>watch</code>, <code>digest</code>, <code>review_my_posts</code>, bookmark import</td><td>It replaces a doomscroll.</td></tr>
+    <tr><td>🧭 P4 Discovery</td><td><code>discover</code> (follow suggestions)</td><td>Owner opt-in</td></tr>
+    <tr><td>🔮 Future</td><td>Narrow automatic rules</td><td>Learned from months of approvals</td></tr>
+  </table>
+</section>
+
+<!-- 18 -->
+<section>
+  <h2><span class="e">📜</span>Decisions so far</h2>
+  <div class="grid g2" style="font-size:.82em">
+    <div class="card"><ul>
+      <li>👤 Single owner. Up to 20+ accounts, multi-account from day one.</li>
+      <li>🛂 Dot never holds a Mastodon token. Everything goes through the facade.</li>
+      <li>📢 No public writes from any account (that's <code>activist</code>'s job)</li>
+      <li>✍️ Nothing is written as the owner. ❤️ is never automatic.</li>
+      <li>📮 The courier sends <code>direct</code> messages to the owner and allowlisted contacts only</li>
+      <li>🙅 Strangers who message the courier get nothing</li>
+    </ul></div>
+    <div class="card"><ul>
+      <li>🗳️ Every owned-account write is proposed and approved. No automatic writes in v1.</li>
+      <li>💬 Approval is a threaded reply (<code>approve</code>) or the Owner UI. A favourite never approves.</li>
+      <li>⏰ Only Dot's scheduler wakes Dot (good_bot can't). Daily by default.</li>
+      <li>📖 Dot may read the full text of DMs to the owner</li>
+      <li>🔭 Mastodon search and watches: in scope. Web research: Dot's own tools.</li>
+      <li>🗄️ Memory lives in D1. Dot keeps only a few VIPs.</li>
+      <li>🖥️ A minimal localhost Owner UI with Mastodon PKCE sign-in</li>
+      <li>⛔ <code>courier_ok=false</code> = blacklist</li>
+    </ul></div>
+  </div>
+</section>
+
+<!-- 19 -->
+<section>
+  <h2><span class="e">✋</span>Asks for the boards</h2>
+  <div class="grid g3">
+    <div class="card"><h3>🏛️ ARB</h3><ul>
+      <li>Approve the facade and the 3-connection shape</li>
+      <li>Approve the two-console split: Mastodon client + localhost Owner UI</li>
+      <li>Owner UI stack: plain TypeScript + Vite?</li>
+    </ul></div>
+    <div class="card"><h3>📋 CCB</h3><ul>
+      <li>Approve P0 → P1 scope</li>
+      <li>Should contacts' replies reach Dot (two-way), or should the courier be one-way?</li>
+      <li>Auto-CC the owner on every contact message?</li>
+    </ul></div>
+    <div class="card"><h3>🛡️ Security</h3><ul>
+      <li>Accept the threat-model baseline and its non-goals</li>
+      <li>Is Mastodon PKCE + <code>OWNER_ACTORS</code> a strong enough Owner UI sign-in?</li>
+      <li>Is a daily courier drift check often enough?</li>
+    </ul></div>
+  </div>
+  <p class="center" style="text-align:center; font-size:1.4em; margin-top:1em">🙏 Questions?</p>
+</section>
+
+</div>
+<div class="bar" id="bar2" style="display:none"></div>
+<footer>
+  <span>🤖📮 good_bot · design review</span>
+  <span class="nav"><span id="count"></span><button id="prev" aria-label="Previous">←</button><button id="next" aria-label="Next">→</button></span>
+</footer>
+<script>
+  const slides = [...document.querySelectorAll('#deck > section')];
+  const bar = document.getElementById('bar'), count = document.getElementById('count');
+  let i = 0;
+  function show(n) {
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((s, k) => s.classList.toggle('active', k === i));
+    bar.style.width = ((i + 1) / slides.length * 100) + '%';
+    count.textContent = (i + 1) + ' / ' + slides.length + ' ';
+    if (location.hash !== '#' + (i + 1)) history.replaceState(null, '', '#' + (i + 1));
+  }
+  document.addEventListener('keydown', e => {
+    if (['ArrowRight', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); show(i + 1); }
+    if (['ArrowLeft', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); show(i - 1); }
+    if (e.key === 'Home') show(0);
+    if (e.key === 'End') show(slides.length - 1);
+  });
+  document.getElementById('deck').addEventListener('click', e => {
+    if (e.target.closest('a, button, code, table')) return;
+    show(e.clientX > innerWidth / 3 ? i + 1 : i - 1);
+  });
+  document.getElementById('prev').onclick = () => show(i - 1);
+  document.getElementById('next').onclick = () => show(i + 1);
+  window.addEventListener('hashchange', () => show((parseInt(location.hash.slice(1)) || 1) - 1));
+  show((parseInt(location.hash.slice(1)) || 1) - 1);
+</script>
+</body>
+</html>

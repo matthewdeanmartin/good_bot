@@ -1,0 +1,28 @@
+# Changelog
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+### Added
+- Sprint 01 scaffold: a Cloudflare Worker (Hono, D1, `/health` with a schema-version check, production and staging environments).
+- Owner UI shell on Angular 22.3, served on localhost only.
+- Test harness: multi-origin `mastodon_mock` fixtures (base: 3 owned accounts on 2 origins; scale: 20 owned accounts on 3 origins) and an injection corpus covering every untrusted field in SECURITY.md §5.1.
+- Makefile with a target for every command, and the `make check` quality gate.
+- GitHub Actions: CI (check, audit, integration), workflow lint, `actions.lock`, Dependabot.
+- Changelog validation with kaclm (make changelog-check), run in make check and CI.
+- Owner sign-in: the Owner UI signs in with a Mastodon account (OAuth + PKCE); only handles in OWNER_ACTORS or enrolled approver accounts get an owner session.
+- Connect, edit, re-verify, revoke and remove owned accounts from the Owner UI; each account's token holds exactly the scopes of the capabilities chosen for it.
+- make dev writes local dev secrets (worker/.dev.vars) so the Owner UI works against the mock servers out of the box.
+- Connect a read-only Mastodon MCP client with owner-approved OAuth, browse accounts and threads, and revoke its connection in the Owner UI.
+- Prepare the inbox every 15 minutes across owned Mastodon accounts, with read-only polling, triage, backlog tracking and instance backoff.
+- Add Secretary shift packets, resumable inbox detail, and recent activity in the owner Audit page.
+
+### Security
+- Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.
+- Connecting an account is refused when the instance cannot report the token's scopes (Mastodon 4.3+ is needed to connect accounts); good_bot never stores a token it cannot check.
+- The Worker enforces its 256 KiB Mastodon response limit while receiving data and cancels oversized responses.
+
+### Fixed
+- The Worker no longer fails to start under wrangler dev (the entry module exported non-handler values).

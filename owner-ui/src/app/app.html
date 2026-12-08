@@ -1,0 +1,30 @@
+<header>
+  <h1>good_bot · Owner</h1>
+  @if (sessions.session(); as s) {
+    <p class="status" role="status">
+      Signed in as {{ s.owner }}
+      <button type="button" (click)="signOut()">Sign out</button>
+    </p>
+  } @else {
+    <p class="status" role="status">Not signed in.</p>
+  }
+</header>
+@if (sessions.signedIn()) {
+  <nav aria-label="Owner sections">
+    <ul>
+      @for (item of nav; track item.label) {
+        <li>
+          @if (item.path; as path) {
+            <a [routerLink]="path" routerLinkActive="active">{{ item.label }}</a>
+          } @else {
+            <span>{{ item.label }}</span>
+            <small>(sprint {{ item.sprint }})</small>
+          }
+        </li>
+      }
+    </ul>
+  </nav>
+}
+<main>
+  <router-outlet />
+</main>

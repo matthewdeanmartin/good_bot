@@ -1,0 +1,59 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+out-tsc/
+*.tsbuildinfo
+
+# Angular cache
+.angular/
+
+# Cloudflare Wrangler / Miniflare local state
+.wrangler/
+.run/
+
+# Unit test / coverage reports
+coverage/
+.nyc_output/
+*.lcov
+
+# Secrets and local environment
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+.envrc
+*.pem
+*.key
+
+# Logs belong in a dedicated log/ directory, not loose beside source.
+log/
+*.log
+npm-debug.log*
+
+# Python (any helper scripts)
+__pycache__/
+*.py[codz]
+.venv
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# JetBrains project settings are local to each developer.
+.idea/
+
+# Visual Studio Code
+.vscode/
+
+# OS cruft
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor temp files
+*.swp
+*~
+tempCodeRunnerFile.py

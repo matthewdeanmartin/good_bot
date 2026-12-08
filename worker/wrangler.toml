@@ -1,0 +1,90 @@
+name = "good-bot"
+main = "src/index.ts"
+# Capped by the workerd bundled with @cloudflare/vitest-pool-workers, so tests
+# and production share runtime semantics. Raise it together with that package.
+compatibility_date = "2026-08-22"
+
+# good_bot: Dot's Mastodon secretary behind a policy facade. See ../spec/README.md.
+#
+# Environments:
+#   top level      -> production ("good-bot")
+#   [env.staging]  -> staging    ("good-bot-staging")
+# An omitted ENV in the Makefile means production, so the dangerous direction is
+# the one you have to type (same convention as mawkingbird_auth).
+#
+# Top-level keys must stay above the `[[...]]` tables: in TOML every key after a
+# table header belongs to that table.
+workers_dev = true
+
+# No `nodejs_compat`: web-standard APIs only (fetch, crypto.subtle, URL).
+
+[limits]
+cpu_ms = 50
+
+[observability]
+enabled = true
+
+# Invocation logs record full request URLs. OAuth callbacks carry codes in the
+# query string, so they stay off. SECURITY.md §3: no tokens or bodies in logs.
+[observability.logs]
+invocation_logs = false
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[queues.producers]]
+binding = "PREP_QUEUE"
+queue = "good-bot-prep"
+
+[[queues.consumers]]
+queue = "good-bot-prep"
+max_batch_size = 1
+max_batch_timeout = 1
+
+[vars]
+MCP_REDIRECT_URI = "" # Exact callback for the preregistered good_bot_dot client.
+ENVIRONMENT = "production"
+# The only origin allowed to call /owner/* (the localhost Owner UI, README §7).
+OWNER_UI_ORIGIN = "http://127.0.0.1:4280"
+# Dev and tests only: lets the Worker talk to mastodon_mock on 127.0.0.1 over HTTP.
+ALLOW_HTTP_LOOPBACK = "false"
+
+# Secrets (never in this file; `make secrets ENV=...`):
+#   OWNER_ACTORS      owner handles, e.g. "me@mastodon.social, proj@hachyderm.io"
+#   TOKEN_MASTER_KEY  base64 of 32 random bytes; wraps every stored Mastodon token
+
+# The real database_id is pasted in after `make setup-db`. The test pool ignores
+# it and provisions a local SQLite database per test worker.
+[[d1_databases]]
+binding = "DB"
+database_name = "good_bot"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[env.staging]
+name = "good-bot-staging"
+workers_dev = true
+
+[env.staging.triggers]
+crons = ["*/15 * * * *"]
+
+[[env.staging.queues.producers]]
+binding = "PREP_QUEUE"
+queue = "good-bot-prep-staging"
+
+[[env.staging.queues.consumers]]
+queue = "good-bot-prep-staging"
+max_batch_size = 1
+max_batch_timeout = 1
+
+[env.staging.vars]
+MCP_REDIRECT_URI = ""
+ENVIRONMENT = "staging"
+OWNER_UI_ORIGIN = "http://127.0.0.1:4280"
+ALLOW_HTTP_LOOPBACK = "false"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "good_bot_staging"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

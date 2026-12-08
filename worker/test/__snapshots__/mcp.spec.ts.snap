@@ -1,0 +1,218 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `861`;
+
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
+{
+  "tools": [
+    {
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "List owned accounts and labels.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object",
+      },
+      "name": "accounts",
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Read home, bookmarks, local, tag:<tag>, list:<name> or account:<ref>. Use via for an account label.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "pattern": "^\\d{1,40}\\.[A-Za-z0-9_-]{43}$",
+            "type": "string",
+          },
+          "source": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string",
+          },
+          "via": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "type": "string",
+          },
+        },
+        "required": [
+          "source",
+        ],
+        "type": "object",
+      },
+      "name": "read",
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Read a conversation using an account-scoped status ref.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "pattern": "^r_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
+          "via": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "type": "string",
+          },
+        },
+        "required": [
+          "ref",
+        ],
+        "type": "object",
+      },
+      "name": "thread",
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Look up an account ref or handle and its relationships.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "ref_or_handle": {
+            "maxLength": 260,
+            "minLength": 1,
+            "type": "string",
+          },
+          "via": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "type": "string",
+          },
+        },
+        "required": [
+          "ref_or_handle",
+        ],
+        "type": "object",
+      },
+      "name": "who",
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Search the selected instance for accounts, hashtags and indexed statuses.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "accounts",
+              "statuses",
+              "hashtags",
+            ],
+            "type": "string",
+          },
+          "q": {
+            "maxLength": 160,
+            "minLength": 1,
+            "type": "string",
+          },
+          "via": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "type": "string",
+          },
+        },
+        "required": [
+          "q",
+        ],
+        "type": "object",
+      },
+      "name": "search",
+    },
+  ],
+}
+`;
+
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 2`] = `
+{
+  "tools": [
+    {
+      "annotations": {
+        "readOnlyHint": false,
+      },
+      "description": "Resume the current shift. Pass its packet ID as ack to acknowledge delivered items and get the continuation, or as start to begin the next shift.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "account_continuation": {
+            "additionalProperties": false,
+            "properties": {
+              "offset": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer",
+              },
+              "packet": {
+                "pattern": "^p_[A-Za-z0-9_-]{16}$",
+                "type": "string",
+              },
+            },
+            "required": [
+              "packet",
+              "offset",
+            ],
+            "type": "object",
+          },
+          "ack": {
+            "pattern": "^p_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
+          "start": {
+            "pattern": "^p_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "shift",
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Read a triage item and its locally collected thread context. Use next_offset to continue a long body.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "maximum": 262144,
+            "minimum": 0,
+            "type": "integer",
+          },
+          "ref": {
+            "pattern": "^i_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
+        },
+        "required": [
+          "ref",
+        ],
+        "type": "object",
+      },
+      "name": "item",
+    },
+  ],
+}
+`;
+
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 3`] = `
+{
+  "tools": [],
+}
+`;

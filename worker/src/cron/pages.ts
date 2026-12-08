@@ -1,0 +1,99 @@
+import { UpstreamError } from '../mastodon/client';
+import { object } from '../mcp/format';
+import { randomToken } from '../util/b64';
+import { historyRules, id, project, RULE_VERSION } from './triage';
+import type { Stream } from './triage';
+
+export interface Job {
+  owner: string;
+  account: string;
+  tick: number;
+}
+export interface Cursor {
+  position: string;
+  revision: number;
+  tick: number;
+  pages: number;
+  backlog: number;
+}
+const live =
+  "EXISTS (SELECT 1 FROM owned_accounts a WHERE a.owner=?1 AND a.id=?2 AND a.status='active') AND NOT EXISTS (SELECT 1 FROM owner_control WHERE owner=?1 AND paused=1)";
+export async function loadCursor(db: D1Database, j: Job, stream: Stream) {
+  await db
+    .prepare('INSERT OR IGNORE INTO cursors(owner,account,stream) SELECT ?1,?2,?3 WHERE ' + live)
+    .bind(j.owner, j.account, stream)
+    .run();
+  return db
+    .prepare(
+      'SELECT position,revision,tick,pages,backlog FROM cursors WHERE owner=?1 AND account=?2 AND stream=?3 AND ' +
+        live,
+    )
+    .bind(j.owner, j.account, stream)
+    .first<Cursor>();
+}
+function newer(a: string, b: string) {
+  return a.length > b.length || (a.length === b.length && a > b);
+}
+export async function commitPage(
+  db: D1Database,
+  j: Job,
+  stream: Stream,
+  previous: Cursor,
+  raw: unknown,
+  link: string,
+  ownedId: string,
+  now: number,
+) {
+  if (!Array.isArray(raw) || raw.length > 40) throw new UpstreamError('bad_response');
+  const entries: unknown[] = raw;
+  let position = previous.position;
+  const seen = new Set<string>();
+  const items = [];
+  for (const entry of [...entries].reverse()) {
+    const remote = id(object(entry)['id']);
+    if (seen.has(remote)) continue;
+    seen.add(remote);
+    if (stream === 'notifications') {
+      if (!newer(remote, previous.position)) continue;
+      if (newer(remote, position)) position = remote;
+    }
+    const item = project(entry, stream, ownedId, j.tick, now);
+    if (item) items.push({ ...item, ref: 'i_' + randomToken(12) });
+  }
+  if (stream === 'conversations' && entries.length) {
+    // Conversation IDs identify threads. The API's pagination key is separate.
+    const href = /<([^>]+)>;\s*rel="prev"/i.exec(link)?.[1];
+    if (!href || !URL.canParse(href)) throw new UpstreamError('bad_response');
+    position = id(new URL(href).searchParams.get('min_id'));
+    if (!newer(position, previous.position)) throw new UpstreamError('bad_response');
+  }
+  const more = entries.length === 40;
+  if (more && position === previous.position) throw new UpstreamError('bad_response');
+  const guard = 'owner=?1 AND account=?2 AND stream=?3 AND revision=?4 AND ' + live;
+  const match = [j.owner, j.account, stream, previous.revision];
+  const result = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO items(owner,account,event_key,ref,bucket,kind,sender_id,status_id,visibility,cw,snippet,body,received_at,count,rule_version,parent_id,review)
+      SELECT ?1,?2,value->>'key',value->>'ref',value->>'bucket',value->>'kind',value->>'sender',value->>'status',
+      value->>'visibility',value->>'cw',value->>'snippet',value->>'body',value->>'received',1,?6,value->>'parent',value->>'review' FROM json_each(?5)
+      WHERE EXISTS (SELECT 1 FROM cursors WHERE ` +
+          guard +
+          `)
+      ON CONFLICT(owner,account,event_key) DO UPDATE SET
+        count=CASE WHEN items.acked_at IS NULL THEN items.count+1 ELSE 1 END, acked_at=NULL, acked_shift=NULL
+        WHERE items.kind IN ('favourite','reblog')`,
+      )
+      .bind(...match, JSON.stringify(items), RULE_VERSION),
+    db
+      .prepare(historyRules)
+      .bind(j.owner, j.account, JSON.stringify(items.map((item) => item.ref))),
+    db
+      .prepare(
+        'UPDATE cursors SET position=?5,revision=revision+1,pages=CASE WHEN tick=?6 THEN pages+1 ELSE 1 END,tick=?6,backlog=?7 WHERE ' +
+          guard,
+      )
+      .bind(...match, position, j.tick, Number(more)),
+  ]);
+  return !!result[2]?.meta.changes && more;
+}

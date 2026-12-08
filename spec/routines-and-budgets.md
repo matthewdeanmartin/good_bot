@@ -1,0 +1,157 @@
+# Routines and budgets
+
+See [README.md](README.md) for the product and [../SECURITY.md](../SECURITY.md) for the
+threat model.
+
+## 1. Budgets
+
+Bytes and tokens are measured separately: emoji, URLs and non-English text tokenize
+unevenly. Every budget is checked in CI against a snapshot of the real MCP discovery
+response and real results.
+
+| Surface | Budget |
+|---|---|
+| Tool catalogue per connection (names, descriptions, schemas, annotations) | ≤ 2,000 tokens. Measure the combination too when the owner enables more than one connection. |
+| Default result | ≤ 10 rows, ≤ 4 KiB serialized, including the structured copy and the text copy |
+| Hard maximum result | 8 KiB. Drop whole rows, never a content warning, source label or truncation notice. |
+| `shift` packet | ≤ 8 KiB with 20 accounts. Measured with a 20-account fixture. |
+| Calls per normal shift | `shift` + a handful of `item`s. Dot should never page through raw notifications. |
+| Courier sends | To owner accounts: ≤ 5/hour, ≤ 20/day. To contacts: ≤ 3/day per contact and ≤ 10/day in total by default (configurable per contact). ≤ 1 status per `message` call, with ≤ 5 recipients. |
+| Proposals | ≤ 50 pending. ≤ 30 new per day. ≤ 10 per courier DM. Blocks and follow-request accepts: 1 per DM. |
+| Watches | ≤ 50 active. Each runs at most hourly. ≤ 5 hits per watch per packet (the rest are counted). |
+| Memory queries | Paged, ≤ 10 rows per page. A `shift` memory brief of ≤ 1 KiB. |
+| Executions | ≤ 20 approved actions per account per tick, spread out to respect instance rate limits |
+
+## 2. Cron prep pass (no LLM)
+
+Runs every 15 minutes by default (configurable). One job per owned account goes
+through Queues, so one slow instance can't stall the others.
+
+Per account:
+
+1. **Poll** notifications (mentions, replies, follows, follow requests, favourites
+   and boosts of own posts) and conversations, from the stored cursor. At most 3
+   pages of 40 per tick. Leftovers carry over to the next tick and are flagged as a
+   backlog in the packet.
+2. **Commit** page by page: deduplicated rows and the cursor are written in one D1
+   transaction. The cursor moves only after the page is stored. IDs are treated as
+   strings.
+3. **Pre-bucket** with deterministic rules (§3).
+4. **Execute approved proposals** for this account: re-validate, execute the stored
+   action, record a receipt (README §5).
+5. If a courier exists: **poll the courier's notifications** for replies threaded to
+   its own sent DMs. `approve` / `approve N…` / `reject` / `stop` are accepted only
+   from pinned approver actors (README §6). Replies from contacts become untrusted
+   items for the next packet (README §5).
+6. **Run watches** that are due (§8). New hits go into the next packet.
+7. **Daily:** check token health. **Weekly** (and at every Owner UI login): check
+   courier settings drift.
+
+**Packet assembly** happens lazily on `shift()`. It reads every account's rows since
+the last acknowledged shift, ranks them across accounts and sizes the result to
+budget. A shift is acknowledged when Dot calls `shift(ack=<packet_id>)` or starts the
+next shift with `shift(start=<previous_packet_id>)`. A bare `shift()` resumes the open packet.
+Only delivered items are acknowledged. Retrying an acknowledgement returns the current packet.
+
+Fan-out arithmetic: 20 accounts × (≤3 notification pages + 1 conversations page + ≤2
+executions) is about 120 upstream requests per tick. Each Queue consumer handles one
+account, so the per-invocation subrequest limits are about one account, not the
+whole fleet.
+
+## 3. Triage buckets (pre-bucketing)
+
+| Bucket | Deterministic signals (examples) |
+|---|---|
+| `needs_you` | Author is a VIP or peer in People memory. A direct question to the owner in a thread the owner started. A DM from a followed account. A reply to an open commitment. |
+| `routine` | Favourites and boosts (aggregated as counts, never one row each). New followers. Replies from known accounts that aren't questions. |
+| `noise` | Bot-flagged authors. Repeated identical text across senders. Mentions in big threads where the owner was only CC'd. |
+| `hostile_candidate` | The author is a time-waster or do-not-engage in memory. Several messages from one sender within an hour. Owner-configured keyword lists. |
+
+These buckets are only **suggestions** for Dot. Dot reads `item`s and makes the
+judgement (D11). A bucket never triggers a write. The most it leads to is Dot
+calling `propose`.
+
+## 4. Recommendations: mute, block, follow (all proposals)
+
+Dot handles all of these the same way: it researches, recommends, and the owner
+approves (D20).
+
+* **Research inputs:** `who` (profile, relationship to each owned account, history
+  in memory), the thread in question, and the pre-bucket signals.
+* **The proposal carries the reasoning**, e.g. "block @x on [me]: 4 hostile replies
+  in 2 threads since Tuesday; not followed by any of your accounts; already muted
+  on [proj]." The reason is Dot's own words. Quoted abuse is never included.
+* The actor is derived from the authored event, never from text: if Alice quotes
+  Bob, that's evidence about Alice, not Bob. The Worker checks `propose` for mute
+  and block: if the target hasn't authored anything the owned account received,
+  the proposal is still allowed but carries a visible flag, **"not seen in your
+  inbox"**, so the owner knows it rests on someone else's word.
+* **Mutes** default to 24 h unless Dot proposes otherwise. **Blocks** are
+  indefinite and number-only to approve (README §5).
+* Existing manual mutes and blocks are never altered by an execution.
+
+**Future (not v1):** narrow, owner-enabled automatic rules, e.g. "same sender, ≥3
+directly addressed messages in 1 h matching a pattern → 24 h mute". Candidates come
+from rules the owner has consistently approved as proposals.
+
+## 5. `next_wake_hint`
+
+`shift` ends with a hint for a Dot that wakes itself:
+
+| State | Hint |
+|---|---|
+| Nothing pending, quiet trend | "next: 24h" (the default daily cadence) |
+| `needs_you` items arrived since the packet was built, or are arriving fast | "next: 2–6h", scaled by count |
+| A backlog is carrying over | "next: 1h" |
+| Proposals approved but not yet executed | "next: after the next cron tick" |
+
+It's only a hint. good_bot never wakes Dot.
+
+## 6. Other routines
+
+| Routine | Tool | Notes |
+|---|---|---|
+| New-follower review | inside `shift` (`routine` bucket) | Rule-based reasons to look closer (repeated solicitation text, link host mismatch). An empty bio, a new account or a low follower count are *not* signals of abuse. |
+| Feed digest | `digest` | Home, lists and bookmarks since the last digest. Clustered by topic and thread, with refs to cite. |
+| Wrong-account check | `review_my_posts` | Compares each new own post with that account's purpose blurb and the other accounts' blurbs. Phrased as a question, deduplicated per post version. Excludes the courier's own DMs. |
+| Bookmark import | cron, daily | Mastodon bookmarks → `memory_posts` with state `reference`. Import only. |
+
+## 7. Retention
+
+| Data | Kept |
+|---|---|
+| Notification rows (including others' DM text) | Until the shift is acknowledged + 7 days, then only metadata (ids, bucket, sender ref) is kept, for 30 days |
+| Packets | 7 days |
+| Proposals and receipts | 90 days |
+| People and post memory | Until the owner deletes them (Owner UI). Stored excerpts are capped at 280 chars and always untrusted. |
+| Watch hits | 30 days, then counts only |
+| Owner UI sessions and audit log | 90 days |
+| Courier message text | Not stored in D1, only the status ID, the recipients and a digest. The text lives on the courier's instance. |
+| Removed account | All rows purged on removal |
+
+## 8. Watches and discovery
+
+* **A watch** is `tag`, `query` or `account`, read through a chosen owned account
+  (`via`). Each run uses its own cursor. The results are deduped against everything
+  already shown, then pre-scored: author in memory? already followed? language?
+  bot-flagged?
+* **Search coverage depends on the instance.** Hashtags and accounts are reliable.
+  Full-text post search covers only posts the instance has indexed (usually ones
+  whose authors opted in). `watch` reports which `via` it used and when coverage
+  is partial.
+* **Discovery** mines seeds (boosts by VIP accounts, thread participants, tag and
+  watch authors) and returns ≤ 10 candidates with reasons. Candidates that were
+  passed, followed or blocked are excluded, using memory. Suggestions only: each
+  follow is a proposal.
+
+## 9. Memory at scale
+
+* D1 is the store of record: people, posts, watches, commitments. It's expected to
+  reach tens of thousands of rows.
+* **Dot's native memory is deliberately small:** a short VIP list and whatever
+  pointers Dot decides are useful. Everything else is looked up with `memory_find`.
+* **The memory brief** in each `shift`: VIPs who were active since the last shift, due
+  `remind_at` items, open commitments touched by new activity. ≤ 1 KiB.
+* Indexes cover (owner, account, actor URI), tier, tags, and `remind_at`. Text search
+  uses D1 FTS5 over owner notes and summaries, never over untrusted excerpts used as
+  instructions.

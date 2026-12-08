@@ -1,0 +1,25 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Secretary shifts > measures a 20-account shift containing 0 events 1`] = `
+{
+  "bytes": 1004,
+  "shiftWithDetails": 346,
+  "tokens": 346,
+}
+`;
+
+exports[`Secretary shifts > measures a 20-account shift containing 5 events 1`] = `
+{
+  "bytes": 3478,
+  "shiftWithDetails": 1228,
+  "tokens": 1034,
+}
+`;
+
+exports[`Secretary shifts > measures a 20-account shift containing 160 events 1`] = `
+{
+  "bytes": 4194,
+  "shiftWithDetails": 1904,
+  "tokens": 1322,
+}
+`;

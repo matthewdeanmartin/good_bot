@@ -1,0 +1,146 @@
+import { mastodonRead, UpstreamError, verifyCredentials } from '../mastodon/client';
+import { parseInstance } from '../mastodon/instance';
+import { credentials } from '../owner/accounts';
+import { readOwnerConfig } from '../owner/config';
+import type { Deps } from '../owner/routes';
+import { Backoff, rateWindow, recordFailure, recordWindow, reserve } from './budget';
+import { commitPage, loadCursor } from './pages';
+import type { Job } from './pages';
+import { notificationTypes } from './triage';
+
+const day = 86400;
+export async function enqueueTick(
+  db: D1Database,
+  send: (jobs: Job[]) => Promise<unknown>,
+  tick: number,
+) {
+  await db.batch([
+    db.prepare('DELETE FROM shift_packets WHERE created_at<=?').bind(tick - 7 * day),
+    db.prepare('DELETE FROM items WHERE acked_at<=?').bind(tick - 37 * day),
+    db
+      .prepare(
+        'UPDATE items SET body=NULL,snippet=NULL,cw=NULL WHERE acked_at<=? AND body IS NOT NULL',
+      )
+      .bind(tick - 7 * day),
+    db.prepare(
+      'DELETE FROM poll_hosts WHERE NOT EXISTS(SELECT 1 FROM owned_accounts a WHERE a.owner=poll_hosts.owner AND a.instance=poll_hosts.instance)',
+    ),
+  ]);
+  const accounts = await db
+    .prepare(
+      `SELECT owner,id AS account FROM owned_accounts a WHERE status='active'
+    AND NOT EXISTS(SELECT 1 FROM owner_control WHERE owner=a.owner AND paused=1) ORDER BY id`,
+    )
+    .all<{ owner: string; account: string }>();
+  for (let i = 0; i < accounts.results.length; i += 100)
+    await send(accounts.results.slice(i, i + 100).map((a) => ({ ...a, tick })));
+}
+export async function poll(env: Env, j: Job, deps: Deps) {
+  const db = env.DB;
+  const ownedId = await db
+    .prepare(
+      `SELECT account_id FROM owned_accounts a WHERE owner=? AND id=? AND status='active'
+    AND NOT EXISTS(SELECT 1 FROM owner_control WHERE owner=a.owner AND paused=1)`,
+    )
+    .bind(j.owner, j.account)
+    .first<string>('account_id');
+  if (!ownedId) return;
+  const config = await readOwnerConfig(env);
+  if (!config) throw new Error('poll_unconfigured');
+  const creds = await credentials(db, config.masterKey, j.owner, j.account);
+  if (!creds) return;
+  const instance = parseInstance(creds.row.instance, config.allowHttpLoopback);
+  if (!instance) throw new Error('invalid_enrolled_instance');
+  await db
+    .prepare(
+      'INSERT OR IGNORE INTO account_health(owner,account) SELECT owner,id FROM owned_accounts WHERE owner=? AND id=?',
+    )
+    .bind(j.owner, j.account)
+    .run();
+  const retry = await db
+    .prepare('SELECT retry_at FROM account_health WHERE owner=? AND account=?')
+    .bind(j.owner, j.account)
+    .first<number>('retry_at');
+  if (retry !== null && retry > deps.now()) return;
+  let retryAt = 0,
+    polled = false;
+  const request = async <T>(read: (headers: (h: Headers) => void) => Promise<T>) => {
+    const now = deps.now();
+    await reserve(db, j, instance.host, now);
+    let headers = new Headers();
+    retryAt = 0;
+    const value = await read((h) => {
+      headers = h;
+      const retry = h.get('Retry-After') ?? '';
+      const seconds = /^\d+$/.test(retry) ? Number(retry) : Date.parse(retry) / 1000 - now;
+      if (Number.isFinite(seconds) && seconds > 0)
+        retryAt = Math.min(253402300799, now + Math.ceil(seconds));
+      const window = rateWindow(h, now);
+      if (window?.remaining === 0) retryAt = Math.max(retryAt, window.reset);
+    });
+    await recordWindow(db, j, rateWindow(headers, now));
+    return { value, headers };
+  };
+  try {
+    const now = deps.now();
+    if (creds.row.health === 'identity_changed' || (creds.row.last_verified_at ?? 0) <= now - day) {
+      const { value } = await request((h) =>
+        verifyCredentials(deps.fetch, instance.baseUrl, creds.token, h),
+      );
+      if (
+        value.id !== ownedId ||
+        (value.username + '@' + instance.host).toLowerCase() !== creds.row.handle
+      )
+        throw new Backoff('identity_changed', now + day);
+      await db
+        .prepare(
+          "UPDATE owned_accounts SET last_verified_at=? WHERE owner=? AND id=? AND status='active'",
+        )
+        .bind(now, j.owner, j.account)
+        .run();
+    }
+    for (const stream of ['notifications', 'conversations'] as const) {
+      const limit = stream === 'notifications' ? 3 : 1;
+      for (let page = 0; page < limit; page++) {
+        const state = await loadCursor(db, j, stream);
+        if (
+          !state ||
+          state.tick > j.tick ||
+          (state.tick === j.tick && (!state.backlog || state.pages >= limit))
+        )
+          break;
+        const received = deps.now();
+        const params = new URLSearchParams({ limit: '40', min_id: state.position });
+        if (stream === 'notifications')
+          for (const kind of notificationTypes) params.append('types[]', kind);
+        const { value: raw, headers } = await request((h) =>
+          mastodonRead(deps.fetch, instance.baseUrl, creds.token, '/api/v1/' + stream, params, h),
+        );
+        polled = true;
+        if (
+          !(await commitPage(
+            db,
+            j,
+            stream,
+            state,
+            raw,
+            headers.get('Link') ?? '',
+            ownedId,
+            received,
+          ))
+        )
+          break;
+      }
+    }
+    if (polled)
+      await db
+        .prepare(
+          "UPDATE owned_accounts SET health='ok' WHERE owner=?1 AND id=?2 AND status='active' AND NOT EXISTS(SELECT 1 FROM account_health WHERE owner=?1 AND account=?2 AND retry_at>?3)",
+        )
+        .bind(j.owner, j.account, deps.now())
+        .run();
+  } catch (error) {
+    if (!(error instanceof UpstreamError || error instanceof Backoff)) throw error;
+    await recordFailure(db, j, instance.host, error, deps.now(), retryAt);
+  }
+}
