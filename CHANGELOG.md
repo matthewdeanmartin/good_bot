@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Connect a read-only Mastodon MCP client with owner-approved OAuth, browse accounts and threads, and revoke its connection in the Owner UI.
 - Prepare the inbox every 15 minutes across owned Mastodon accounts, with read-only polling, triage, backlog tracking and instance backoff.
 - Add Secretary shift packets, resumable inbox detail, and recent activity in the owner Audit page.
+- Send and reply to direct messages through a pinned, owner-controlled courier with emergency pause and local HTTPS administration.
+- Read Cloudflare deployment help at /help without signing in, with separate staging and production commands.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.
@@ -26,3 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The Worker no longer fails to start under wrangler dev (the entry module exported non-handler values).
+
+### Changed
+- Remember HTTPS owner sessions across tabs and browser restarts for up to 30 days, with a seven-day idle timeout.
+- Discover MCP tools before connecting, with OAuth challenges for every protected call and discovery activity in Audit.

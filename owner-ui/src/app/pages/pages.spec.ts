@@ -5,6 +5,7 @@ import { MastodonOAuth, OAuthError } from '../core/mastodon-oauth.service';
 import type { Account } from '../core/owner-api.service';
 import { ApiError, OwnerApi } from '../core/owner-api.service';
 import { FakeBrowser } from '../testing/fake-browser';
+import { CourierPage } from './courier';
 import { AccountsPage } from './accounts';
 import { AuditPage } from './audit';
 import { ConnectionsPage } from './connections';
@@ -61,6 +62,47 @@ beforeEach(() => {
 
 const text = (el: HTMLElement) => el.textContent.replace(/\s+/g, ' ').trim();
 
+it('reviews pinned actors, controls pause and starts courier OAuth', async () => {
+  const state = {
+    paused: true,
+    ready: false,
+    pins: 'hash',
+    contacts: [
+      {
+        key: '1',
+        handle: 'me@example.org',
+        uri: 'https://example.org/users/me',
+        self: true,
+        approver: true,
+      },
+    ],
+  };
+  const command = vi.fn().mockResolvedValue(state);
+  api['courier'] = command;
+  oauth['beginCourier'] = vi.fn().mockRejectedValue(new Error());
+  const f = TestBed.createComponent(CourierPage);
+  await f.whenStable();
+  const el = f.nativeElement as HTMLElement;
+  const click = async (label: string) => {
+    Array.from(el.querySelectorAll('button'))
+      .find((b) => b.textContent.includes(label))!
+      .click();
+    await f.whenStable();
+  };
+  expect(text(el)).toContain('me@example.org');
+  el.querySelector('select')!.value = '1';
+  await click('Confirm');
+  expect(command).toHaveBeenCalledWith({ pins: 'hash', primary: '1' });
+  await click('Pause all');
+  expect(command).toHaveBeenCalledWith({ paused: true });
+  await click('Resume');
+  expect(command).toHaveBeenCalledWith({ paused: false });
+  await click('Connect bot');
+  expect(text(el)).toContain('Could not start');
+  command.mockRejectedValue(new Error());
+  await click('Check again');
+  expect(text(el)).toContain('Could not verify');
+});
 describe('Audit', () => {
   it('displays activities and refreshes after an error', async () => {
     api['audit'] = vi

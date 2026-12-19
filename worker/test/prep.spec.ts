@@ -50,7 +50,7 @@ const mention = (n: number) => ({
 });
 async function seed(scale = false) {
   const fixture = scale ? scaleFixture() : baseFixture();
-  const master = await importMasterKey(env.TOKEN_MASTER_KEY!);
+  const master = await importMasterKey(env.TOKEN_MASTER_KEY);
   const jobs: Job[] = [];
   for (const [i, a] of fixture.accounts.filter((a) => a.role === 'owned').entries()) {
     const host = a.origin + '.example';

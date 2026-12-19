@@ -25,11 +25,12 @@ interface Pending {
   verifier: string;
   host: string;
   scopes: string;
-  purpose: 'sign-in' | 'connect';
+  purpose: 'sign-in' | 'connect' | 'courier';
   connect?: ConnectForm;
 }
 
 export type Completed =
+  | { purpose: 'courier'; instance: Instance; accessToken: string; client: AppCredentials }
   | { purpose: 'sign-in'; instance: Instance; accessToken: string; client: AppCredentials }
   | {
       purpose: 'connect';
@@ -57,6 +58,14 @@ export class MastodonOAuth {
 
   redirectUri(): string {
     return `${this.browser.origin()}/callback`;
+  }
+
+  async beginCourier(host: string): Promise<void> {
+    await this.begin(
+      host,
+      ['read:accounts', 'read:follows', 'read:notifications', 'read:statuses', 'write:statuses'],
+      'courier',
+    );
   }
 
   async beginSignIn(host: string): Promise<void> {
@@ -107,6 +116,8 @@ export class MastodonOAuth {
         connect: pending.connect,
       };
     }
+    if (pending.purpose === 'courier')
+      return { purpose: 'courier', instance, accessToken: token.access_token, client };
     return { purpose: 'sign-in', instance, accessToken: token.access_token, client };
   }
 

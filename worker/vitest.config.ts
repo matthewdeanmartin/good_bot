@@ -12,6 +12,7 @@ export default defineConfig({
         d1Databases: { DB: 'good-bot-test' },
         bindings: {
           // Test-only owner config. The key is a fixed dummy; never reuse it.
+          OWNER_UI_ORIGIN: 'http://127.0.0.1:4280',
           OWNER_ACTORS: 'me@social.example, alt@other.example',
           TOKEN_MASTER_KEY: 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc',
           TEST_MIGRATIONS: await readD1Migrations(path.join(import.meta.dirname, 'migrations')),

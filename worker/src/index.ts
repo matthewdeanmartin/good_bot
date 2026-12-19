@@ -1,3 +1,4 @@
+import { tickCourier } from './courier';
 import { app } from './app';
 import { enqueueTick, poll } from './cron/prep';
 import type { Job } from './cron/pages';
@@ -9,6 +10,10 @@ import type { Job } from './cron/pages';
 export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledController, env: Env) {
+    await tickCourier(env, {
+      fetch: (url, init) => fetch(url, init),
+      now: () => Math.floor(event.scheduledTime / 1000),
+    });
     await enqueueTick(
       env.DB,
       (jobs) => env.PREP_QUEUE.sendBatch(jobs.map((body) => ({ body }))),

@@ -1,13 +1,41 @@
 import { TestBed } from '@angular/core/testing';
+import { RouterTestingHarness } from '@angular/router/testing';
 import type { UrlTree } from '@angular/router';
 import { Router, provideRouter } from '@angular/router';
 import { App } from './app';
-import { signedIn } from './app.routes';
+import { signedIn, routes } from './app.routes';
 import { Browser } from './core/browser';
 import { OwnerApi } from './core/owner-api.service';
 import { SessionStore } from './core/session.store';
 import { FakeBrowser } from './testing/fake-browser';
 
+it('opens deployment help without a session or a Worker', async () => {
+  TestBed.configureTestingModule({ providers: [provideRouter(routes)] });
+  const harness = await RouterTestingHarness.create('/help');
+  const page = harness.routeNativeElement!;
+  expect(page.querySelector('h2')?.textContent).toContain('Cloudflare');
+  expect(page.textContent).toContain('make deploy ENV=staging');
+  expect(page.textContent).toContain('OWNER_ACTORS');
+  expect(page.querySelector('a')?.getAttribute('href')).toBe('/');
+  const [staging, production] = page.querySelectorAll('input');
+  production!.click();
+  harness.detectChanges();
+  expect(page.textContent).toContain('[[d1_databases]]');
+  expect(page.textContent).not.toContain('make deploy ENV=staging');
+  expect(
+    [...page.querySelectorAll('pre')].some((p) => p.textContent.trim() === 'make deploy'),
+  ).toBe(true);
+  staging!.click();
+  harness.detectChanges();
+  expect(page.textContent).toContain('[[env.staging.d1_databases]]');
+});
+it('protects and lazy-loads courier controls', async () => {
+  for (const path of ['courier', 'control', 'accounts', 'sign-in']) {
+    const route = routes.find((r) => r.path === path)!;
+    if (path !== 'sign-in') expect(route.canActivate).toEqual([signedIn]);
+    expect(await route.loadComponent!()).toBeDefined();
+  }
+});
 describe('App shell', () => {
   let signOut: ReturnType<typeof vi.fn>;
 
@@ -34,6 +62,7 @@ describe('App shell', () => {
     expect(el.querySelector('h1')?.textContent).toContain('good_bot · Owner');
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Not signed in');
     expect(el.querySelector('nav')).toBeNull();
+    expect(el.querySelector('header a')?.getAttribute('href')).toBe('/help');
   });
 
   it('shows the owner, the navigation, and signs out', async () => {
@@ -45,18 +74,11 @@ describe('App shell', () => {
     const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     const el = await render();
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Signed in as me@x.io');
+    expect(el.querySelector('header a')?.getAttribute('href')).toBe('/help');
     const labels = Array.from(el.querySelectorAll('nav li > a, nav li > span')).map((n) =>
       n.textContent.trim(),
     );
-    expect(labels).toEqual([
-      'Accounts',
-      'Dot connections',
-      'Courier',
-      'Approvals',
-      'Memory',
-      'Audit',
-      'Control',
-    ]);
+    expect(labels).toEqual(['Accounts', 'Dot connections', 'Courier', 'Audit', 'Control']);
     expect(el.querySelector('nav a')?.getAttribute('href')).toBe('/accounts');
     el.querySelector<HTMLButtonElement>('header button')!.click();
     await new Promise((r) => setTimeout(r, 0));

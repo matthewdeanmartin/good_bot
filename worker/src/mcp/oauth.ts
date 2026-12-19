@@ -1,3 +1,4 @@
+import { audit } from '../audit';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { OWNER_ID } from '../owner/config';
@@ -90,6 +91,18 @@ export function oauthRoutes(deps: Deps) {
       token_endpoint_auth_methods_supported: ['none'],
     });
   });
+  r.use('/oauth/*', async (c, next) => {
+    await next();
+    const action = c.req.path === '/oauth/token' ? 'oauth.token' : 'oauth.authorize';
+    if (c.res.status >= 400)
+      await audit(c.env.DB, deps.now(), {
+        owner: OWNER_ID,
+        actor: 'oauth',
+        action,
+        outcome: 'denied',
+        detail: 'http_' + String(c.res.status),
+      });
+  });
   r.get('/oauth/authorize', (c) => {
     const url = new URL(c.req.url);
     if (!validRequest(c.env, url.href, url.searchParams))
@@ -144,6 +157,14 @@ export function oauthRoutes(deps: Deps) {
       .bind(...values)
       .run();
     if (!result.meta.changes) return c.json({ error: 'invalid_grant' }, 400);
+    const connection = connections.find((k) => resource(c.req.url, k) === audience);
+    await audit(c.env.DB, now, {
+      owner: OWNER_ID,
+      actor: 'mcp:' + String(connection),
+      action: 'oauth.token',
+      outcome: 'ok',
+      detail: p.get('grant_type') === 'refresh_token' ? 'refresh' : 'authorized',
+    });
     return c.json({
       access_token: access,
       refresh_token: refresh,

@@ -32,7 +32,7 @@ export interface MastodonAccount {
 const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 256 * 1024;
 
-async function call(
+export async function call(
   fetchFn: Fetch,
   url: string,
   init: RequestInit = {},

@@ -9,6 +9,63 @@ are you, may you, and then I'll do it for you*.
 - **Plan:** [spec/ROADMAP.md](spec/ROADMAP.md) and [spec/sprints/](spec/sprints/)
 - **Design-review deck:** [slides/index.html](slides/index.html)
 
+## Local HTTPS admin
+
+Open [Cloudflare deployment help](https://goodbot.local/help) before or after
+sign-in. The guide shows the current API origin and commands for each environment.
+
+The Owner UI runs at https://goodbot.local on 127.0.0.2 so another loopback
+site can keep 127.0.0.1:443. The Worker also runs locally until you choose
+a remote origin.
+
+1. In an administrator Git Bash on Windows, run `make site-host` once.
+   This appends the loopback mapping only if the name is unused. Without
+   this mapping, https://127.0.0.2 works for local administration. The MCP
+   authorization redirect still needs the named origin.
+2. With the local mkcert CA trusted, run `make site-cert` and `make site-build`.
+   Run `make site` to serve the build. Rebuild after UI changes.
+3. Run `make dev-vars` and set `OWNER_ACTORS` in the ignored
+   `worker/.dev.vars` to your own handle (user@instance). The generated
+   default is a mock identity. Never use the mock identity with real credentials.
+   Keep the generated key private. Set `MCP_REDIRECT_URI` to the exact
+   callback of the intended MCP client.
+4. In another terminal run `make site-api`. Sign in, connect your accounts
+   with optional permissions off, then set **Courier may DM** and **Approver**
+   for the primary owner. Local data stays in the local Worker database.
+   Cloudflare has a separate database and requires separate enrollment.
+
+The HTTPS site remembers your owner login across tabs and restarts for up to
+30 days, with a 7-day inactivity limit. Sign out on shared browsers. The
+development server (`make owner-ui`) still uses per-tab sessions. A change to
+Worker session lifetimes applies to new logins after Worker deployment.
+The HTTPS build lives in `.run/owner-ui`, separate from test builds.
+
+## Private correspondence
+
+Use a dedicated locked Mastodon bot with hidden follows, indexing and discovery
+off, direct default visibility and notifications from non-followed accounts set
+to drop. Follow only approved contacts and the owner accounts enabled for
+Courier. Sign into the bot on its instance before starting **Connect bot**
+in the Courier page. Verify every handle and actor URI, choose the primary
+owner and confirm the list. Follow changes require another review.
+
+Authorize `/mcp/courier` separately from Look and Secretary. Use `contacts`
+for recipient keys and `inbox` for recent reply refs. Call
+`message({to, text, request})` or `reply({ref, text, request})` with a new
+12–80 character request ID (letters, digits, underscores and hyphens).
+Reuse the ID on retries. An uncertain result stays reserved. Check the
+courier's sent posts before considering a new request.
+
+Each direct message targets one approved account. Messages to contacts also
+copy the primary owner. Mentions and links in supplied text are filtered.
+A threaded `stop` from an approver pauses activity. Resume in Control.
+Disconnect removes the stored bot token. Also revoke its app in Mastodon.
+
+Courier currently supports up to 30 follows, and reads the latest 40 mention
+notifications. Use the UI pause for immediate shutdown. A stop outside that
+window may be missed. Direct messages are visible to server administrators.
+Real-instance behavior and agent interoperability still need qualification.
+
 ## Layout
 
 | Path | What |
@@ -48,7 +105,13 @@ Run `make mocks`, `make dev` and `make owner-ui` in separate terminals.
 Connect the client to `http://127.0.0.1:8787/mcp/look` with public client ID
 `good_bot_dot`, S256 PKCE, and the endpoint URL as the OAuth resource.
 Sign in and authorize in the localhost Owner UI. Its **Dot connections** page
-lists grants, request counts and revocation controls.
+lists grants, authenticated request counts and revocation controls.
+
+The public tool list contains static schemas only. After a metadata change,
+refresh the plugin in ChatGPT. In Audit, look for `mcp.initialize` and
+`mcp.tools.list`. Anonymous discovery leaves the grant counter unchanged.
+An authenticated `mcp.tools.call` with target `accounts` and outcome `ok`
+confirms the read-only connection works.
 
 Authorize `/mcp/secretary` the same way. Call `shift({})` to read the current
 packet. After processing it, call `shift({ack: packet_id})` to get the next one.
@@ -57,9 +120,29 @@ text and thread context. If a shift returns `account_continuation`, pass that fi
 back to `shift` to read more account counts before acknowledging. When `item` returns `next_offset`, pass that value as
 `offset` with the same ref. The owner can review accesses on the Audit page.
 
+## First read-only staging deployment
+
+Use an authenticated Wrangler session for the intended Cloudflare account.
+Keep `ENV=staging` on every cloud command here. Omitting it selects production.
+
+1. Run `make setup-db ENV=staging`. Copy the returned database ID into
+   `[[env.staging.d1_databases]]` in `worker/wrangler.toml`. Set
+   `MCP_REDIRECT_URI` under `[env.staging.vars]` to the agent's exact HTTPS
+   OAuth callback. Leave HTTP loopback disabled on the Worker.
+2. Run `make setup-queue ENV=staging` once.
+3. Generate a dedicated key with `make master-key` in a private terminal.
+   Save it in a password manager. Run `make secrets ENV=staging` and provide
+   `OWNER_ACTORS` (your sign-in handle, e.g. `me@example.org`) and
+   `TOKEN_MASTER_KEY` at the prompts. Replacing the key makes existing
+   encrypted credentials unreadable.
+4. Run `make deploy ENV=staging` to check, migrate and deploy. Check
+   `/health` on the returned origin, then start the UI below. Sign in,
+   enroll disposable accounts and authorize `/mcp/look`. Test search and
+   thread reads on both instances, then revoke access and verify it stops.
+
 For an existing remote Worker, set its exact callback in its environment and
-start the localhost UI with `make owner-ui WORKER_ORIGIN=https://your-worker.example`.
-The Worker origin is supplied by the owner at startup.
+run `make site-build WORKER_ORIGIN=https://your-worker.example` followed by
+`make site`. The local API process is unnecessary in this configuration.
 
 ## Quality gates (`make check`)
 

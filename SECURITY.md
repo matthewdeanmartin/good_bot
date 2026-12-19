@@ -1,5 +1,15 @@
 # good_bot security
 
+The correspondence release uses https://goodbot.local as its exact owner
+origin. Local mock mode also accepts https://127.0.0.2 when configured for
+that named origin. Keep the admin server and Worker dev server on loopback.
+Only the dedicated Courier can send. Both message and reply require a current
+owner-confirmed follow set and fresh actor lookups. Reply targets come from
+direct mentions threaded to recorded sends. Worker-supplied mentions include
+the primary owner for external contacts. Missing drift evidence blocks sends.
+One request reserves one delivery before network I/O. Check the sent timeline
+when a delivery has an uncertain outcome. See README for polling limits.
+
 **Status:** day-0 requirements. Controls marked **Worker** are enforced in code.
 Controls marked **Dot** rely on the Dot integration instruction (§2) and can't be
 enforced by good_bot. Verification needs a running Worker and a connected Dot.
@@ -178,6 +188,12 @@ connections the routine needs.
 
 ### 4.9 MCP OAuth token theft (on the Dot side)
 
+Clients may initialize and list static tool descriptions without credentials.
+Tool calls without a token receive only an OAuth challenge. Invalid credentials
+are rejected even on discovery. The audit trail records fixed event types,
+connection names and known tool names. Do not log client-supplied names,
+arguments, OAuth query parameters, headers or response bodies.
+
 A stolen MCP token gives the thief whatever its connection allows: reads of all
 owned accounts, proposals, courier messages. Controls: short-lived access tokens
 with refresh, the audience bound per connection, an owner-subject check,
@@ -192,8 +208,8 @@ The Owner UI can do everything Dot can't, so it is the highest-value target.
 |---|---|
 | Someone else signs in | **Worker:** a session is issued only if `verify_credentials` on the token's instance returns an actor URI in `OWNER_ACTORS`. `OWNER_ACTORS` starts as a Worker secret (Cloudflare access = bootstrap proof). The instance host is taken from the owner's pinned accounts, not from the request, so a fake instance can't vouch for a fake actor. |
 | The Mastodon login token is kept or leaked | The Worker discards it after verification and never logs it. The UI keeps it in memory only, for quick owner actions. |
-| Session theft | Short-lived sessions (15 min idle, 8 h max), bound to the `/owner` audience. **Dot's MCP tokens are rejected on `/owner/*`, and owner sessions are rejected on `/mcp`.** |
-| CSRF / another local page calls the API | The session is a bearer token held by the UI, not a cookie. `/owner/*` sends no CORS headers except for the configured localhost origin, and checks `Origin` on every request. |
+| Session theft | Owner sessions (7 days idle, 30 days maximum) require continued owner or active approver status and are bound to the `/owner` audience. **Dot's MCP tokens are rejected on `/owner/*`, and owner sessions are rejected on `/mcp`.** |
+| CSRF / another local page calls the API | The loopback HTTPS server stores the bearer in a host-only Secure, HttpOnly, SameSite=Strict cookie per Worker. It accepts only same-origin browser requests with the configured API header, requires the exact Origin on mutations and sends the bearer only to the build-selected Worker. Angular dev mode uses tab storage. `/owner/*` sends no CORS headers except for the configured localhost origin, and checks `Origin` on every request. |
 | A malicious local process on the owner's machine | Out of scope: that process already has the owner's Mastodon sessions. Documented. |
 | Dot reaches the Owner UI through its own browser | The UI runs on the owner's localhost, which Dot's cloud browser can't reach. Sign-in also needs the owner's Mastodon login, so a hosted UI later would still need the owner's credentials. |
 | Memory edits from the UI get overwritten by Dot | UI edits carry `owner` provenance, and a `bot` write never overwrites it. |

@@ -1,5 +1,8 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+  background: #f3f6f8;
+  color: #183245;
+  line-height: 1.55;
   font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
 }
 
@@ -18,5 +21,123 @@ nav ul {
 }
 
 .status {
-  opacity: 0.8;
+  color: #496474;
+}
+header,
+nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+h1 {
+  font-size: 1.25rem;
+  letter-spacing: -0.04em;
+}
+h2 {
+  margin-top: 0;
+  font-size: 1.7rem;
+  letter-spacing: -0.035em;
+}
+h3 {
+  margin: 1.6rem 0 0.5rem;
+}
+main {
+  background: white;
+  border: 1px solid #dce4e9;
+  border-radius: 1rem;
+  padding: clamp(1rem, 4vw, 2.25rem);
+  margin-top: 1rem;
+  overflow: auto;
+}
+p {
+  max-width: 65ch;
+}
+a {
+  color: #11625f;
+  text-underline-offset: 0.3em;
+}
+nav a {
+  text-decoration: none;
+  font-weight: 600;
+  padding: 0.5rem 0.25rem;
+}
+nav .active {
+  border-bottom: 3px solid #137b72;
+}
+button,
+input,
+select {
+  font: inherit;
+  padding: 0.54rem 0.85rem;
+  border: 1px solid #aebfca;
+  border-radius: 0.45rem;
+  margin: 0.35rem 0.35rem 0.35rem 0;
+}
+button {
+  cursor: pointer;
+  background: #11635e;
+  color: white;
+  border-color: #11635e;
+  font-weight: 600;
+}
+button:hover {
+  background: #154642;
+}
+button:disabled {
+  cursor: default;
+  background: #dce4e9;
+  border-color: #dce4e9;
+  color: #526571;
+}
+label {
+  display: block;
+  font-weight: 500;
+}
+fieldset {
+  border: 1px solid #dce4e9;
+  margin: 1rem 0;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.92rem;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.6rem;
+  border-bottom: 1px solid #dce4e9;
+}
+caption {
+  text-align: left;
+  font-weight: 600;
+}
+[role='alert'] {
+  color: #9a2834;
+}
+app-sign-in {
+  display: block;
+  max-width: 32rem;
+  margin: 2rem auto;
+}
+app-sign-in input {
+  box-sizing: border-box;
+  width: 100%;
+}
+app-courier > button:first-of-type {
+  background: #902338;
+  border-color: #902338;
+}
+@media (max-width: 600px) {
+  body {
+    padding: 0.6rem;
+  }
+  header {
+    gap: 0;
+  }
+  nav ul {
+    gap: 0.65rem;
+  }
 }

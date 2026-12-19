@@ -20,10 +20,16 @@ declare module 'vitest' {
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
   const runDir = path.join(import.meta.dirname, '..', '..', '.run');
   const running: RunningMocks[] = [];
-  for (const fixture of [baseFixture(), scaleFixture()]) {
-    const problems = validateFixture(fixture);
-    if (problems.length > 0) throw new Error(problems.join('\n'));
-    running.push(await startMocks(fixture, { runDir }));
+  const port = Number(process.env['SCALE_PORT'] ?? 3111);
+  try {
+    for (const fixture of [baseFixture(), scaleFixture(port)]) {
+      const problems = validateFixture(fixture);
+      if (problems.length > 0) throw new Error(problems.join('\n'));
+      running.push(await startMocks(fixture, { runDir }));
+    }
+  } catch (err) {
+    await Promise.all(running.map((m) => m.stop()));
+    throw err;
   }
   const [base, scale] = running;
   project.provide('baseUrls', { ...base!.urls });
@@ -41,6 +47,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
           'base64',
         ),
         ALLOW_HTTP_LOOPBACK: 'true',
+        OWNER_UI_ORIGIN: 'http://127.0.0.1:4280',
         MCP_REDIRECT_URI: 'https://dot.example/callback',
       },
     });

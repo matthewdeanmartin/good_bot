@@ -3,7 +3,8 @@
   "version": 1,
   "cli": {
     "packageManager": "npm",
-    "schematicCollections": ["angular-eslint"]
+    "schematicCollections": ["angular-eslint"],
+    "analytics": "0b701293-f0ab-4614-a81b-4f2ae7c8a7b9"
   },
   "newProjectRoot": "projects",
   "projects": {
@@ -29,6 +30,7 @@
           },
           "configurations": {
             "production": {
+              "optimization": { "styles": { "inlineCritical": false } },
               "budgets": [
                 {
                   "type": "initial",

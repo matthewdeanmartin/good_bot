@@ -96,7 +96,7 @@ channels, and approvals happen in the Owner UI.
 | Notification policy | Drop everything from accounts it doesn't follow | Strangers can't reach any reader |
 | Follows | `courier_ok` owned accounts plus contacts | **The follow list is the contact allowlist.** The owner edits it in a normal Mastodon client logged into the courier. The courier token can't change it. |
 | Profile text | "Private assistant account operated by an AI agent. Does not answer anyone outside its contacts." | Sets expectations |
-| Token scopes | `read:statuses`, `read:notifications`, `read:follows`, `write:statuses` | No `write:accounts`, `write:follows` or admin |
+| Token scopes | `read:accounts`, `read:statuses`, `read:notifications`, `read:follows`, `write:statuses` | No `write:accounts`, `write:follows` or admin |
 
 **Drift check:** weekly, plus at every Owner UI login. If any setting differs, the
 courier is suspended.
@@ -168,8 +168,10 @@ later, once the security checks pass.
    After step 2 the UI revokes that token.
 2. The UI sends that token to `/owner/session`. The Worker calls
    `verify_credentials` on that instance, checks that the actor URI is in
-   **`OWNER_ACTORS`**, issues a short-lived owner session (15 min idle, 8 h max), and
+   **`OWNER_ACTORS`**, issues an owner session (7 days idle, 30 days maximum), and
    **discards the Mastodon token**.
+   The HTTPS site keeps the session across browser restarts using a Worker-specific
+   HttpOnly cookie. The development server keeps credentials in the current tab.
 3. **Bootstrap:** `OWNER_ACTORS` is a Worker secret set with
    `wrangler secret put` (in the Makefile), so the first owner is proven by Cloudflare
    access. After that, more approver actors can be added in the UI.
@@ -212,7 +214,7 @@ Owner UI (localhost) ──/owner API, ──────▶│ cron + Queues: p
 |---|---|
 | **Look** (read only, via owned accounts, no anonymous egress) | `accounts`, `read`, `thread`, `who`, `search` |
 | **Secretary** (no direct Mastodon writes) | `shift`, `item`, `digest`, `review_my_posts`, `watch`, `watches`, `unwatch`, `discover`, `memory_find`, `memory_note`, `propose`, `proposals` |
-| **Courier** | `message`, `contacts`, `courier_status` |
+| **Courier** | `message`, `contacts`, `courier_status`, `inbox`, `reply` |
 
 ## 9. Tools
 
@@ -267,9 +269,12 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D16 | Instance-agnostic. P1 = inbox shield. |
 | D17 | Contacts' replies reach Dot as untrusted content (two-way). |
 | D18 | Contacts are grouped into people. A contact can be `self`. The owner is auto-CC'd on any message that goes to someone who isn't the owner. |
-| D19 | The courier drift check runs weekly and at every Owner UI login. |
+| D19 | Check Courier at every tick, owner login and before sends. Drift suspends sending until owner confirmation. |
+| D22 | The correspondence release uses the local HTTPS UI at https://goodbot.local. The dev server also supports the original loopback address. |
+| D23 | Initial Courier supports one explicit target plus mandatory owner copies. Only enrolled accounts count as self. Use `inbox` and `reply(ref,text,request)` for direct replies, and `message(to,text,request)` for new messages. Rich links, person grouping and proposal attachments are future work. |
 | D20 | The Owner UI uses Angular ≥ 22.2. |
 | D21 | **Supported servers: Mastodon 4.x and 5.x.** Connecting an account needs 4.3+, because only 4.3+ reports an app's scopes, and a token whose scopes can't be checked is refused (`scopes_unverifiable`). |
+| D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing
 

@@ -45,6 +45,11 @@ SECRETS := OWNER_ACTORS TOKEN_MASTER_KEY
 
 .PHONY: help
 help:
+	@echo "    make cf-login / cf-whoami   Sign in to Wrangler or check the Cloudflare account"
+	@echo "    make site-build / site / site-api   Build, serve goodbot.local and run its local Worker"
+	@echo "    make test-site         Test the local HTTPS session proxy"
+	@echo "    make site-host         Map goodbot.local on Windows (administrator Git Bash)"
+	@echo "    make site-cert         Issue local mkcert certificate for goodbot.local"
 	@echo "good_bot targets (add ENV=staging to act on staging)"
 	@echo ""
 	@echo "  Quality gates"
@@ -56,7 +61,7 @@ help:
 	@echo "    make test              Unit tests in every package"
 	@echo "    make coverage          Unit tests with coverage thresholds"
 	@echo "    make worker-snapshots  Refresh Worker catalogue and budget snapshots"
-	@echo "    make test-integration  Real Worker + real mastodon_mock servers, end to end (needs uv)"
+	@echo "    make test-integration  Worker + mastodon_mock (needs uv, SCALE_PORT=3111 by default)"
 	@echo "    make audit             npm audit (high+) on runtime dependencies"
 	@echo "    make changelog-check   Validate CHANGELOG.md with kaclm (needs uv)"
 	@echo "    make changelog-add TYPE=added MSG=\"...\"  Add an [Unreleased] entry"
@@ -98,7 +103,7 @@ install:
 # --- quality gates ---------------------------------------------------------
 
 .PHONY: check
-check: fmt-check changelog-check lint-actions check-worker check-owner-ui check-harness
+check: test-site fmt-check changelog-check lint-actions check-worker check-owner-ui check-harness
 	@echo "make check: all gates passed"
 
 .PHONY: check-worker check-owner-ui check-harness
@@ -168,7 +173,7 @@ changelog-add:
 # then sign in as me@127.0.0.1:3101 (token tok_a_me). Override with DEV_OWNER=...
 DEV_OWNER ?= me@127.0.0.1:3101
 dev: dev-vars d1-migrate-local
-	cd $(WORKER) && npx wrangler dev --ip 127.0.0.1 --port 8787
+	cd $(WORKER) && npx wrangler dev --ip 127.0.0.1 --port 8787 --var OWNER_UI_ORIGIN:http://127.0.0.1:4280
 dev-vars:
 	@if [ -f $(WORKER)/.dev.vars ]; then echo "dev-vars: keeping existing $(WORKER)/.dev.vars"; else 	  { echo "OWNER_ACTORS=$(DEV_OWNER)"; 	    echo "TOKEN_MASTER_KEY=$$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")"; 	    echo "ALLOW_HTTP_LOOPBACK=true"; } > $(WORKER)/.dev.vars; 	  echo "dev-vars: wrote $(WORKER)/.dev.vars for owner $(DEV_OWNER)"; fi
 master-key:
@@ -176,6 +181,23 @@ master-key:
 # Pass a trusted Worker origin explicitly when serving the UI for staging.
 WORKER_ORIGIN ?= http://127.0.0.1:8787
 export WORKER_ORIGIN
+.PHONY: site-build site site-cert site-api site-host
+site-host:
+	@node scripts/site-host.mjs
+site-cert:
+	mkdir -p .run
+	mkcert -cert-file .run/site.pem -key-file .run/site.key goodbot.local 127.0.0.2
+.PHONY: test-site
+test-site:
+	node --test scripts/owner-proxy.test.mjs
+site-build:
+	cd $(UI) && npx ng build --output-path ../.run/owner-ui --define "GOOD_BOT_API=$$(node -p 'JSON.stringify(new URL(process.env.WORKER_ORIGIN).origin)')"
+	node -e "require('node:fs').writeFileSync('.run/owner-ui/api-origin',new URL(process.env.WORKER_ORIGIN).origin)"
+site:
+	node scripts/site.mjs
+SITE_ORIGIN ?= https://goodbot.local
+site-api: dev-vars d1-migrate-local
+	cd $(WORKER) && npx wrangler dev --ip 127.0.0.1 --port 8787 --var OWNER_UI_ORIGIN:$(SITE_ORIGIN)
 owner-ui:
 	cd $(UI) && npx ng serve --define "GOOD_BOT_API=$$(node -p 'JSON.stringify(new URL(process.env.WORKER_ORIGIN).origin)')"
 mocks:
@@ -195,7 +217,11 @@ clean:
 
 # --- Cloudflare ------------------------------------------------------------
 
-.PHONY: deploy-check setup-db d1-migrate secrets secrets-list deploy tail
+.PHONY: cf-login cf-whoami deploy-check setup-db d1-migrate secrets secrets-list deploy tail
+cf-login:
+	cd $(WORKER) && npx wrangler login
+cf-whoami:
+	cd $(WORKER) && npx wrangler whoami
 deploy-check:
 	cd $(WORKER) && npm run deploy:check && npm run deploy:check:staging
 .PHONY: setup-queue poll-local

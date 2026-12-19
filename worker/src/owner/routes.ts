@@ -1,3 +1,5 @@
+import { manage } from '../courier';
+import { Refusal } from '../mcp/format';
 import { Hono } from 'hono';
 import { consent } from '../mcp/oauth';
 import { audit, recentAudit } from '../audit';
@@ -73,10 +75,14 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
     return undefined;
   });
 
-  // CORS for exactly one origin. Anything else (a missing Origin, another site,
-  // a non-browser client) is refused before any handler runs.
+  // Only local development accepts the direct HTTPS loopback fallback.
   r.use('*', async (c, next) => {
-    const origin = c.var.config.uiOrigin;
+    const origin =
+      c.var.config.allowHttpLoopback &&
+      c.var.config.uiOrigin === 'https://goodbot.local' &&
+      c.req.header('Origin') === 'https://127.0.0.2'
+        ? 'https://127.0.0.2'
+        : c.var.config.uiOrigin;
     if (c.req.header('Origin') !== origin) return fail(403, 'bad_origin');
     if (c.req.method === 'OPTIONS') {
       return new Response(null, {
@@ -105,6 +111,13 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
     const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
     const session = token === '' ? null : await loadSession(c.env.DB, token, deps.now());
     if (session === null) return fail(401, 'no_session');
+    if (
+      !c.var.config.ownerHandles.has(session.handle) &&
+      !(await approverHandles(c.env.DB, session.owner)).some((a) => a.handle === session.handle)
+    ) {
+      await deleteSession(c.env.DB, token);
+      return fail(401, 'no_session');
+    }
     c.set('session', session);
     c.set('token', token);
     await next();
@@ -174,6 +187,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
       return fail(403, 'not_owner');
     }
     // The Mastodon token proved identity; it is not kept.
+    await manage(c.env, deps);
     const session = await createSession(c.env.DB, OWNER_ID, handle, now);
     await audit(c.env.DB, now, {
       owner: OWNER_ID,
@@ -404,5 +418,13 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
     return c.json({ entries: await recentAudit(c.env.DB, OWNER_ID, limit) });
   });
 
+  r.get('/courier', async (c) => c.json(await manage(c.env, deps)));
+  r.post('/courier', async (c) => {
+    try {
+      return c.json(await manage(c.env, deps, await jsonBody(c.req.raw)));
+    } catch (err) {
+      return fail(400, err instanceof Refusal ? err.message : 'verification_failed');
+    }
+  });
   return r;
 }

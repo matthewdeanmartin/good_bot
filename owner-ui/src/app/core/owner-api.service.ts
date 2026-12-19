@@ -50,6 +50,15 @@ export interface ConnectRequest {
 export type AccountPatch = Partial<Pick<Account, 'label' | 'purpose' | 'approver' | 'courier_ok'>>;
 
 /** An error from the Worker, carrying its fixed error code. */
+export interface CourierState {
+  paused: boolean;
+  ready: boolean;
+  account?: string;
+  error?: string;
+  primary?: string;
+  pins?: string;
+  contacts: { key: string; handle: string; uri: string; self: boolean; approver: boolean }[];
+}
 export class ApiError extends Error {
   constructor(
     readonly code: string,
@@ -59,7 +68,7 @@ export class ApiError extends Error {
   }
 }
 
-/** Typed client for the Worker's `/owner/*` API. A 401 signs the owner out. */
+/** Typed client for the Worker's `/owner/*` API. Only a rejected owner session signs the owner out. */
 @Injectable({ providedIn: 'root' })
 export class OwnerApi {
   private readonly http = inject(HttpClient);
@@ -90,6 +99,9 @@ export class OwnerApi {
     return this.send('DELETE', '/owner/mcp/grants/' + encodeURIComponent(id));
   }
 
+  courier(command?: object) {
+    return this.send<CourierState>(command ? 'POST' : 'GET', '/owner/courier', command);
+  }
   async signOut(): Promise<void> {
     try {
       await this.send('DELETE', '/owner/session');
@@ -136,10 +148,15 @@ export class OwnerApi {
   private async send<T>(method: string, path: string, body?: unknown, auth = true): Promise<T> {
     let headers = new HttpHeaders({ 'Content-Type': 'application/json' });
     const session = this.sessions.session();
-    if (auth && session !== null) headers = headers.set('Authorization', `Bearer ${session.token}`);
+    if (this.sessions.proxied) headers = headers.set('X-Good-Bot-API', this.base);
+    else if (auth && session?.token)
+      headers = headers.set('Authorization', `Bearer ${session.token}`);
     try {
       return await firstValueFrom(
-        this.http.request<T>(method, `${this.base}${path}`, { body, headers }),
+        this.http.request<T>(method, this.sessions.proxied ? path : `${this.base}${path}`, {
+          body,
+          headers,
+        }),
       );
     } catch (err) {
       if (err instanceof HttpErrorResponse) {
@@ -148,7 +165,12 @@ export class OwnerApi {
           typeof code === 'string' ? code : 'network_error',
           err.status,
         );
-        if (err.status === 401 && auth) {
+        if (
+          err.status === 401 &&
+          auth &&
+          code === 'no_session' &&
+          this.sessions.session() === session
+        ) {
           this.sessions.clear();
           await this.router.navigateByUrl('/sign-in');
         }

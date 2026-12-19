@@ -25,11 +25,9 @@ export class App {
   protected readonly nav: readonly NavItem[] = [
     { label: 'Accounts', path: '/accounts', sprint: 2 },
     { label: 'Dot connections', path: '/connections', sprint: 3 },
-    { label: 'Courier', sprint: 6 },
-    { label: 'Approvals', sprint: 7 },
-    { label: 'Memory', sprint: 9 },
+    { label: 'Courier', path: '/courier', sprint: 6 },
     { label: 'Audit', path: '/audit', sprint: 5 },
-    { label: 'Control', sprint: 6 },
+    { label: 'Control', path: '/control', sprint: 6 },
   ];
 
   async signOut(): Promise<void> {

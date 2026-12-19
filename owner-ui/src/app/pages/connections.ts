@@ -18,6 +18,10 @@ import { SessionStore } from '../core/session.store';
       <button type="button" (click)="cancel()">Cancel</button>
     } @else {
       <h2>Dot connections</h2>
+      <p>
+        Counts include authenticated requests only. Check Audit for anonymous tool discovery, calls
+        and refusals.
+      </p>
       @for (grant of grants(); track grant.id) {
         <p>
           {{ grant.audience }} · {{ grant.calls }} requests · Authorized

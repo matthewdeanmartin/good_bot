@@ -95,7 +95,7 @@ describe('SessionStore', () => {
     ['malformed', JSON.stringify({ token: 1 })],
     ['not json', '{'],
   ])('ignores a stored session that is %s', (_name, raw) => {
-    browser.session.setItem('gb.session', raw);
+    browser.session.setItem('gb.session.http://api.test', raw);
     expect(TestBed.inject(SessionStore).session()).toBeNull();
   });
 });
@@ -104,6 +104,32 @@ describe('OwnerApi', () => {
   beforeEach(setup);
   afterEach(() => {
     http.verify();
+  });
+
+  it('shares only metadata across HTTPS tabs and clears it on sign-out', async () => {
+    vi.spyOn(browser, 'origin').mockReturnValue('https://goodbot.local');
+    const api = TestBed.inject(OwnerApi);
+    const done = api.createSession('x.io', 'mastodon-token');
+    const login = http.expectOne('/owner/session');
+    expect(login.request.headers.get('X-Good-Bot-API')).toBe('http://api.test');
+    login.flush({ owner: 'me', expires_at: Date.now() / 1000 + 600 });
+    await done;
+    browser.session.clear();
+    const other = TestBed.runInInjectionContext(() => new SessionStore());
+    expect(other.session()?.owner).toBe('me');
+    const key = 'gb.session.http://api.test';
+    expect(browser.local.getItem(key)).not.toContain('token');
+    const list = api.listAccounts();
+    const req = http.expectOne('/owner/accounts');
+    expect(req.request.headers.has('Authorization')).toBe(false);
+    req.flush({ error: 'upstream_unauthorized' }, { status: 401, statusText: 'revoked' });
+    await expect(list).rejects.toBeInstanceOf(ApiError);
+    expect(TestBed.inject(SessionStore).signedIn()).toBe(true);
+    const out = api.signOut();
+    http.expectOne('/owner/session').flush(null);
+    await out;
+    window.dispatchEvent(new StorageEvent('storage', { key }));
+    expect(other.signedIn()).toBe(false);
   });
 
   it('creates a session without sending a bearer', async () => {
@@ -132,6 +158,8 @@ describe('OwnerApi', () => {
     const account = { id: 'a/1' };
     const cases: [Promise<unknown>, string, string, object | null][] = [
       [api.audit(), 'GET', '/owner/audit', { entries: [] }],
+      [api.courier(), 'GET', '/owner/courier', { paused: false }],
+      [api.courier({ paused: true }), 'POST', '/owner/courier', { paused: true }],
       [api.listAccounts(), 'GET', '/owner/accounts', { accounts: [] }],
       [api.updateAccount('a/1', { approver: true }), 'PATCH', '/owner/accounts/a%2F1', { account }],
       [api.verifyAccount('a/1'), 'POST', '/owner/accounts/a%2F1/verify', { account }],
@@ -216,6 +244,22 @@ describe('MastodonOAuth', () => {
     http.verify();
   });
 
+  it('requests dedicated courier permissions with PKCE', async () => {
+    const oauth = TestBed.inject(MastodonOAuth);
+    const begun = oauth.beginCourier('social.example');
+    await tick();
+    const reg = http.expectOne('https://social.example/api/v1/apps');
+    expect(new URLSearchParams(String(reg.request.body)).get('scopes')).toBe(
+      'read:accounts read:follows read:notifications read:statuses write:statuses',
+    );
+    reg.flush({ client_id: 'cid', client_secret: 'sec' });
+    await begun;
+    const params = new URL(browser.navigations.at(-1)!).searchParams;
+    params.set('code', 'abc');
+    const completed = oauth.complete(params);
+    http.expectOne('https://social.example/oauth/token').flush({ access_token: 'token' });
+    expect(await completed).toMatchObject({ purpose: 'courier', accessToken: 'token' });
+  });
   async function startSignIn(oauth: MastodonOAuth): Promise<URL> {
     const begun = oauth.beginSignIn('127.0.0.1:3101');
     await tick();

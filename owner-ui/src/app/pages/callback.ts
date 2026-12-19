@@ -47,6 +47,16 @@ export class CallbackPage implements OnInit {
     const params = new URLSearchParams(this.browser.search());
     try {
       const done = await this.oauth.complete(params);
+      if (done.purpose === 'courier') {
+        try {
+          await this.api.courier({ instance: done.instance.host, access_token: done.accessToken });
+        } catch (err) {
+          await this.oauth.revoke(done.instance, done.client, done.accessToken);
+          throw err;
+        }
+        await this.router.navigateByUrl('/courier');
+        return;
+      }
       if (done.purpose === 'sign-in') {
         await this.api.createSession(done.instance.host, done.accessToken);
         await this.oauth.revoke(done.instance, done.client, done.accessToken);

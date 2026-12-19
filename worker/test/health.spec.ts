@@ -25,7 +25,7 @@ describe('/health', () => {
       service: SERVICE,
       version: VERSION,
       environment: 'production',
-      schema: 5,
+      schema: 6,
     });
   });
 
@@ -70,7 +70,7 @@ describe('unknown routes', () => {
 
 describe('readSchemaVersion', () => {
   it('reads the latest applied version', async () => {
-    expect(await readSchemaVersion(env.DB)).toBe(5);
+    expect(await readSchemaVersion(env.DB)).toBe(6);
   });
 
   it('returns null for an empty bookkeeping table', async () => {

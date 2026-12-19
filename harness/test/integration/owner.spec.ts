@@ -208,7 +208,27 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     );
     return client;
   }
-  it('authorizes Look and reads a thread on each of the two enrolled origins', async () => {
+  it('lets a fresh MCP client discover Look but challenges account access', async () => {
+    const client = new McpClient({ name: 'discovery', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(worker + '/mcp/look')));
+    try {
+      const tools = await client.listTools();
+      expect(tools.tools.map((t) => t.name)).toEqual([
+        'accounts',
+        'read',
+        'thread',
+        'who',
+        'search',
+      ]);
+      const result = await client.callTool({ name: 'accounts', arguments: {} });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toBeUndefined();
+      expect(result._meta?.['mcp/www_authenticate']).toBeDefined();
+    } finally {
+      await client.close();
+    }
+  });
+  it('authorizes Look, searches accounts and reads a thread on both enrolled origins', async () => {
     const client = await connectMcp('look');
     expect((await client.listTools()).tools.map((t) => t.name)).toEqual([
       'accounts',
@@ -229,6 +249,14 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     for (const key of ['a1', 'b1']) {
       const a = acct(key),
         base = urls[a.origin]!;
+      const matches = await read('search', { q: a.username, kind: 'accounts', via: a.username });
+      expect(matches).toContainEqual(
+        expect.objectContaining({
+          via: a.username,
+          instance: host(a.origin),
+          handle: { untrusted: a.username },
+        }),
+      );
       // Fixture setup is outside the Look connection. Its calls only read.
       const seed = await fetch(base + '/api/v1/statuses', {
         method: 'POST',

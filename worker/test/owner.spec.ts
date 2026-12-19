@@ -242,6 +242,8 @@ describe('POST /owner/session', () => {
 
   it('expires sessions after the idle window and the hard maximum', async () => {
     await c.signIn();
+    c.clock += 86400;
+    expect((await c.call('GET', '/owner/session')).status).toBe(200);
     c.clock += IDLE_SECONDS - 1;
     expect((await c.call('GET', '/owner/session')).status).toBe(200);
     c.clock += IDLE_SECONDS;
@@ -277,6 +279,7 @@ describe('POST /owner/session', () => {
     await c.call('PATCH', `/owner/accounts/${id}`, { approver: true });
     await viaSide.signIn('tok_side', 'third.example');
     await c.call('POST', `/owner/accounts/${id}/revoke`);
+    expect((await viaSide.call('GET', '/owner/session')).status).toBe(401);
     const after = new Client();
     expect(
       (

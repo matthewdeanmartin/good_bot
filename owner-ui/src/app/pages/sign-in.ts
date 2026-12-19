@@ -12,6 +12,10 @@ import { MastodonOAuth } from '../core/mastodon-oauth.service';
     <p>
       Sign in with one of your own Mastodon accounts. Only accounts listed as owners can sign in.
     </p>
+    <p>
+      On goodbot.local this browser stays signed in across tabs and restarts. Sign out when using a
+      shared device.
+    </p>
     <form [formGroup]="form" (ngSubmit)="submit()">
       <label for="instance">Your instance</label>
       <input

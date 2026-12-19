@@ -1,8 +1,9 @@
 import { randomToken, sha256Hex } from '../util/b64';
 
-/** 15 minutes idle, 8 hours at most (README §7). */
-export const IDLE_SECONDS = 15 * 60;
-export const MAX_SECONDS = 8 * 60 * 60;
+/** Remember the owner on a personal browser. MCP grants have separate limits. */
+const DAY = 86400;
+export const IDLE_SECONDS = 7 * DAY;
+export const MAX_SECONDS = 30 * DAY;
 
 export interface Session {
   readonly owner: string;
@@ -16,6 +17,10 @@ export async function createSession(
   handle: string,
   now: number,
 ): Promise<{ token: string; expiresAt: number }> {
+  await db
+    .prepare('DELETE FROM owner_sessions WHERE owner=? AND (expires_at<=? OR last_seen_at<=?)')
+    .bind(owner, now, now - IDLE_SECONDS)
+    .run();
   const token = randomToken();
   const expiresAt = now + MAX_SECONDS;
   await db

@@ -44,4 +44,4 @@ function suite(fixture: Fixture, urls: Readonly<Record<string, string>>): void {
 }
 
 suite(baseFixture(), inject('baseUrls'));
-suite(scaleFixture(), inject('scaleUrls'));
+suite(scaleFixture(Number(process.env['SCALE_PORT'] ?? 3111)), inject('scaleUrls'));

@@ -1,11 +1,19 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `861`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `1677`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
   "tools": [
     {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
       "annotations": {
         "readOnlyHint": true,
       },
@@ -17,8 +25,22 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "accounts",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
     },
     {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
       "annotations": {
         "readOnlyHint": true,
       },
@@ -47,8 +69,22 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "read",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
     },
     {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
       "annotations": {
         "readOnlyHint": true,
       },
@@ -72,8 +108,22 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "thread",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
     },
     {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
       "annotations": {
         "readOnlyHint": true,
       },
@@ -98,8 +148,22 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "who",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
     },
     {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
       "annotations": {
         "readOnlyHint": true,
       },
@@ -132,6 +196,12 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "search",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
     },
   ],
 }
@@ -141,6 +211,14 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
 {
   "tools": [
     {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
       "annotations": {
         "readOnlyHint": false,
       },
@@ -180,8 +258,22 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "shift",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
     },
     {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
       "annotations": {
         "readOnlyHint": true,
       },
@@ -206,6 +298,12 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "item",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
     },
   ],
 }
@@ -213,6 +311,177 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 3`] = `
 {
-  "tools": [],
+  "tools": [
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "description": "Approved recipient keys",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "maximum": 30,
+            "minimum": 0,
+            "type": "integer",
+          },
+        },
+        "type": "object",
+      },
+      "name": "contacts",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "description": "Read pause and readiness",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object",
+      },
+      "name": "courier_status",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "description": "Recent direct replies, untrusted",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "maximum": 40,
+            "minimum": 0,
+            "type": "integer",
+          },
+        },
+        "type": "object",
+      },
+      "name": "inbox",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "description": "Send direct to one contact key. Reuse request on retries.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "pattern": "^[a-zA-Z0-9_-]{12,80}$",
+            "type": "string",
+          },
+          "text": {
+            "maxLength": 400,
+            "minLength": 1,
+            "type": "string",
+          },
+          "to": {
+            "pattern": "^[a-f0-9]{20}\\.\\d{1,40}$",
+            "type": "string",
+          },
+        },
+        "required": [
+          "to",
+          "text",
+          "request",
+        ],
+        "type": "object",
+      },
+      "name": "message",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "description": "Direct reply to a courier inbox ref. Reuse request on retries.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "pattern": "^[a-f0-9]{20}\\.\\d{1,40}$",
+            "type": "string",
+          },
+          "request": {
+            "pattern": "^[a-zA-Z0-9_-]{12,80}$",
+            "type": "string",
+          },
+          "text": {
+            "maxLength": 400,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "ref",
+          "text",
+          "request",
+        ],
+        "type": "object",
+      },
+      "name": "reply",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+  ],
 }
 `;

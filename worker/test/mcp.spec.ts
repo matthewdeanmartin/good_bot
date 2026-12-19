@@ -18,6 +18,7 @@ const verifier = 'x'.repeat(64);
 let now = 1000,
   session = '',
   token = '';
+const outgoing: string[] = [];
 const calls: { url: URL; method: string; auth: string }[] = [];
 const profile = {
   id: '1',
@@ -39,6 +40,7 @@ let reply: (u: URL) => unknown;
 const app = createApp({
   now: () => now,
   fetch: (url, init) => {
+    if (typeof init?.body === 'string') outgoing.push(init.body);
     const u = new URL(url);
     calls.push({
       url: u,
@@ -120,7 +122,7 @@ async function rpc(method: string, params: unknown = {}, connection = 'look', ac
     headers: {
       Accept: 'application/json, text/event-stream',
       'Content-Type': 'application/json',
-      Authorization: 'Bearer ' + access,
+      ...(access ? { Authorization: 'Bearer ' + access } : {}),
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
@@ -137,14 +139,21 @@ async function tool(name: string, args: Record<string, unknown> = {}) {
 }
 beforeEach(async () => {
   await env.DB.batch(
-    ['mcp_refs', 'mcp_grants', 'owned_accounts', 'owner_sessions', 'owner_control'].map((table) =>
-      env.DB.prepare('DELETE FROM ' + table),
-    ),
+    [
+      'couriers',
+      'deliveries',
+      'courier_stops',
+      'mcp_refs',
+      'mcp_grants',
+      'owned_accounts',
+      'owner_sessions',
+      'owner_control',
+    ].map((table) => env.DB.prepare('DELETE FROM ' + table)),
   );
   now = 1000;
   calls.length = 0;
   session = (await createSession(env.DB, 'owner', 'me@social.example', now)).token;
-  const key = await importMasterKey(env.TOKEN_MASTER_KEY!);
+  const key = await importMasterKey(env.TOKEN_MASTER_KEY);
   for (const [i, label] of ['a1', 'a2', 'b1'].entries()) {
     const instance = i === 2 ? 'other.example' : 'social.example';
     await insertAccount(
@@ -178,6 +187,145 @@ beforeEach(async () => {
   };
   token = (await authenticate()).access_token;
 });
+it('pins the follow list, limits sends and admits only threaded direct replies', async () => {
+  const access = (await authenticate('courier')).access_token;
+  const run = async (name: string, args: object = {}) => {
+    const result = await rpc('tools/call', { name, arguments: args }, 'courier', access);
+    expect(JSON.stringify(result).length).toBeLessThan(4096);
+    return result.structuredContent;
+  };
+  const update = (cmd: object) => owner('/courier', 'POST', cmd);
+  const state = async () =>
+    (await owner('/courier')).json<{
+      pins: string;
+      ready: boolean;
+      paused: boolean;
+      error?: string;
+    }>();
+  expect(await state()).toMatchObject({ ready: false });
+  expect((await run('message')).error).toBe('invalid_arguments');
+  expect((await run('contacts')).error).toBe('not_connected');
+  const me = { id: '1', acct: 'a1', uri: 'https://social.example/users/a1' };
+  const friend = {
+    id: '7',
+    acct: 'friend@other.example',
+    uri: 'https://other.example/users/friend',
+  };
+  const bot = {
+    id: '8',
+    acct: 'bot',
+    uri: 'https://social.example/users/bot',
+    bot: true,
+    locked: true,
+    discoverable: false,
+    indexable: false,
+    hide_collections: true,
+    source: { privacy: 'direct' },
+  };
+  const follows = [me, friend];
+  const notes: unknown[] = [];
+  let recipients = ['1', '7'];
+  reply = (u) => {
+    switch (u.pathname) {
+      case '/api/v1/apps/verify_credentials':
+        return {
+          scopes: 'read:accounts read:follows read:notifications read:statuses write:statuses',
+        };
+      case '/api/v1/accounts/verify_credentials':
+        return bot;
+      case '/api/v2/notifications/policy':
+        return { for_not_following: 'drop' };
+      case '/api/v1/accounts/lookup':
+        return u.searchParams.get('acct') === friend.acct ? friend : me;
+      case '/api/v1/accounts/8/following':
+        return follows;
+      case '/api/v1/notifications':
+        return notes;
+      case '/api/v1/statuses':
+        return {
+          id: String(outgoing.length + 100),
+          visibility: 'direct',
+          mentions: recipients.map((id) => ({ id })),
+        };
+      default:
+        throw new Error('unexpected route');
+    }
+  };
+  await env.DB.prepare(
+    "UPDATE owned_accounts SET actor_uri=?,courier_ok=1,approver=1 WHERE label='a1'",
+  )
+    .bind(me.uri)
+    .run();
+  expect((await update({ instance: 'social.example', access_token: 'bot_token' })).status).toBe(
+    200,
+  );
+  const { pins } = await state();
+  expect((await run('contacts')).error).toBe('suspended');
+  expect((await update({ pins, primary: '7' })).status).toBe(400);
+  expect((await update({ pins, primary: '1' })).status).toBe(200);
+  expect((await run('courier_status')).rows).toEqual([{ paused: false, ready: true }]);
+  expect((await run('contacts')).rows).toHaveLength(2);
+  outgoing.length = 0;
+  const scoped = (id: string) => pins.slice(0, 20) + '.' + id;
+  const send = {
+    to: scoped('7'),
+    text: 'Hello @stranger https://evil.example test',
+    request: 'message-00001',
+  };
+  expect((await run('message', { ...send, to: scoped('6') })).error).toBe('forbidden_by_policy');
+  expect((await run('message', { ...send, text: '＠evil' })).error).toBe('invalid_arguments');
+  expect((await run('message', send)).rows).toEqual([{ sent: '101' }]);
+  expect((await run('message', send)).rows).toEqual([{ sent: '101' }]);
+  expect(outgoing).toHaveLength(1);
+  expect(JSON.parse(outgoing[0]!)).toEqual({
+    visibility: 'direct',
+    status: '@friend@other.example @a1@social.example Hello test',
+  });
+  const dm = {
+    id: '55',
+    account: friend,
+    visibility: 'direct',
+    in_reply_to_id: '101',
+    content: '@bot Hi',
+    mentions: [{ id: '8' }],
+  };
+  notes.push(
+    { status: dm },
+    { status: { ...dm, visibility: 'public' } },
+    { status: { ...dm, in_reply_to_id: '666' } },
+    { status: { ...dm, account: { ...friend, uri: 'https://evil.example/fake' } } },
+  );
+  expect((await run('inbox')).rows).toEqual([
+    { ref: scoped('55'), from: scoped('7'), text: { untrusted: 'Hi' } },
+  ]);
+  const answer = { ref: scoped('55'), text: 'OK', request: 'response-00001' };
+  expect((await run('reply', { ...answer, ref: scoped('56') })).error).toBe('forbidden_by_policy');
+  expect((await run('reply', answer)).rows).toEqual([{ sent: '102' }]);
+  expect(JSON.parse(outgoing[1]!)).toMatchObject({ visibility: 'direct', in_reply_to_id: '55' });
+  expect((await run('message', { ...send, request: 'message-00002' })).rows).toHaveLength(1);
+  expect((await run('message', { ...send, request: 'message-00003' })).error).toBe('rate_limited');
+  recipients = ['1'];
+  expect(
+    (await run('message', { ...send, to: scoped('1'), request: 'message-00004' })).rows,
+  ).toHaveLength(1);
+  notes.push({ status: { ...dm, account: me, id: '88', content: '@bot stop' } });
+  expect((await run('inbox')).error).toBe('paused');
+  expect((await state()).paused).toBe(true);
+  expect((await run('contacts')).error).toBe('paused');
+  expect((await run('message', send)).error).toBe('paused');
+  await update({ paused: false });
+  expect((await run('inbox')).rows).toHaveLength(1);
+  follows.push({ id: '9', acct: 'unexpected', uri: 'https://social.example/users/unexpected' });
+  expect((await run('message', send)).error).toBe('suspended');
+  follows.pop();
+  expect((await state()).ready).toBe(false);
+  await env.DB.prepare("UPDATE owned_accounts SET courier_ok=0 WHERE label='a1'").run();
+  expect((await state()).error).toBe('blocked_account');
+  bot.locked = false;
+  expect((await state()).error).toBe('unsafe_profile');
+  expect((await update({ disconnect: true })).status).toBe(200);
+  expect((await run('contacts')).error).toBe('not_connected');
+});
 describe('Dot authorization', () => {
   it('discovers each resource and issues connection-specific catalogues within budget', async () => {
     expect(await (await request('/.well-known/oauth-authorization-server')).json()).toMatchObject({
@@ -201,12 +349,28 @@ describe('Dot authorization', () => {
         access,
       );
       const result = await rpc('tools/list', {}, connection, access);
+      const publicList = await rpc('tools/list', {}, connection, '');
+      expect(publicList).toEqual(result);
+      const securitySchemes = [{ type: 'oauth2', scopes: [] }];
+      for (const tool of publicList.tools ?? []) {
+        expect(tool).toMatchObject({ securitySchemes, _meta: { securitySchemes } });
+        const denied = await rpc('tools/call', { name: tool.name, arguments: {} }, connection, '');
+        expect(denied).toMatchObject({
+          isError: true,
+          _meta: {
+            'mcp/www_authenticate': [
+              expect.stringContaining('/.well-known/oauth-protected-resource/mcp/' + connection),
+            ],
+          },
+        });
+        expect(denied.structuredContent).toBeUndefined();
+      }
       expect(result.tools?.map((t) => t.name)).toEqual(
         connection === 'look'
           ? ['accounts', 'read', 'thread', 'who', 'search']
           : connection === 'secretary'
             ? ['shift', 'item']
-            : [],
+            : ['contacts', 'courier_status', 'inbox', 'message', 'reply'],
       );
       const tokens = encode(JSON.stringify(result)).length;
       expect(tokens).toBeLessThanOrEqual(2000);
@@ -219,6 +383,62 @@ describe('Dot authorization', () => {
         ).toBe('forbidden_by_policy');
     }
     expect(combinedTokens).toMatchSnapshot('all three catalogues in tokens');
+  });
+  it('separates anonymous discovery from grant usage and redacts diagnostics', async () => {
+    await env.DB.prepare('DELETE FROM audit_log').run();
+    const params = {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'private-marker', version: '1' },
+    };
+    await rpc('initialize', params, 'look', '');
+    await rpc('tools/list', {}, 'look', '');
+    await rpc(
+      'tools/call',
+      { name: 'private-marker', arguments: { q: 'private-marker' } },
+      'look',
+      '',
+    );
+    expect(calls).toHaveLength(0);
+    expect(
+      await env.DB.prepare('SELECT SUM(calls) AS total FROM mcp_grants').first<number>('total'),
+    ).toBe(0);
+    const headers = {
+      Accept: 'application/json, text/event-stream',
+      'Content-Type': 'application/json',
+    };
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    for (const Authorization of ['Bearer invalid', 'Bearer ' + session]) {
+      const invalid = await request('/mcp/look', {
+        method: 'POST',
+        headers: { ...headers, Authorization },
+        body,
+      });
+      expect(invalid.status).toBe(401);
+      expect(invalid.headers.get('WWW-Authenticate')).toContain('invalid_token');
+    }
+    expect(
+      (
+        await request('/mcp/look', {
+          method: 'POST',
+          headers: { ...headers, Accept: 'text/plain' },
+          body,
+        })
+      ).status,
+    ).toBe(406);
+    await tool('accounts');
+    const logs = await env.DB.prepare('SELECT action,detail,target FROM audit_log').all();
+    expect(logs.results).toEqual(
+      expect.arrayContaining([
+        { action: 'mcp.initialize', detail: 'anonymous', target: null },
+        { action: 'mcp.tools.list', detail: 'anonymous', target: null },
+        { action: 'mcp.tools.call', detail: 'authenticated', target: 'accounts' },
+        { action: 'mcp.refusal', detail: 'authentication_required', target: 'unknown' },
+        { action: 'mcp.transport', detail: 'http_406', target: null },
+      ]),
+    );
+    expect(JSON.stringify(logs.results)).not.toContain('private-marker');
+    expect(JSON.stringify(logs.results)).not.toContain(token);
   });
   it('checks exact callback, client, S256, resource and proof before atomic redemption', async () => {
     const p = await query('look');

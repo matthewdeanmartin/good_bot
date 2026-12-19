@@ -41,11 +41,14 @@ queue = "good-bot-prep"
 max_batch_size = 1
 max_batch_timeout = 1
 
+[secrets]
+required = ["OWNER_ACTORS", "TOKEN_MASTER_KEY"]
+
 [vars]
 MCP_REDIRECT_URI = "" # Exact callback for the preregistered good_bot_dot client.
 ENVIRONMENT = "production"
 # The only origin allowed to call /owner/* (the localhost Owner UI, README §7).
-OWNER_UI_ORIGIN = "http://127.0.0.1:4280"
+OWNER_UI_ORIGIN = "https://goodbot.local"
 # Dev and tests only: lets the Worker talk to mastodon_mock on 127.0.0.1 over HTTP.
 ALLOW_HTTP_LOOPBACK = "false"
 
@@ -64,6 +67,7 @@ migrations_dir = "migrations"
 [env.staging]
 name = "good-bot-staging"
 workers_dev = true
+preview_urls = false
 
 [env.staging.triggers]
 crons = ["*/15 * * * *"]
@@ -77,14 +81,17 @@ queue = "good-bot-prep-staging"
 max_batch_size = 1
 max_batch_timeout = 1
 
+[env.staging.secrets]
+required = ["OWNER_ACTORS", "TOKEN_MASTER_KEY"]
+
 [env.staging.vars]
-MCP_REDIRECT_URI = ""
+MCP_REDIRECT_URI = "https://chatgpt.com/connector/oauth/4ekooS3GkRFI"
 ENVIRONMENT = "staging"
-OWNER_UI_ORIGIN = "http://127.0.0.1:4280"
+OWNER_UI_ORIGIN = "https://goodbot.local"
 ALLOW_HTTP_LOOPBACK = "false"
 
 [[env.staging.d1_databases]]
 binding = "DB"
 database_name = "good_bot_staging"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "5ef8c4f5-87b9-4008-a0ed-571b0a42312b"
 migrations_dir = "migrations"

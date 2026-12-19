@@ -125,7 +125,7 @@ export async function look(
   const config = await readOwnerConfig(env);
   if (!config) throw new Refusal('instance_unavailable');
   const { allowHttpLoopback, masterKey } = config;
-  const key = env.TOKEN_MASTER_KEY ?? '';
+  const key = env.TOKEN_MASTER_KEY;
   async function reader(a: (typeof accounts)[number]) {
     const instance = parseInstance(a.instance, allowHttpLoopback);
     const creds = await credentials(env.DB, masterKey, owner, a.id);
