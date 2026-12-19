@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, inject, it } from 'vitest';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -212,6 +213,12 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     const client = new McpClient({ name: 'discovery', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(worker + '/mcp/look')));
     try {
+      const uri = 'skill://good-bot/good-bot-reader/SKILL.md';
+      const file = new URL('../../../.agents/skills/good-bot-reader/SKILL.md', import.meta.url);
+      expect((await client.listResources()).resources.map((r) => r.uri)).toEqual([uri]);
+      expect((await client.readResource({ uri })).contents).toEqual([
+        { uri, mimeType: 'text/markdown', text: readFileSync(file, 'utf8') },
+      ]);
       const tools = await client.listTools();
       expect(tools.tools.map((t) => t.name)).toEqual([
         'accounts',

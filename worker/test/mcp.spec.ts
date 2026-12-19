@@ -6,7 +6,8 @@ import { scopesFor } from '../src/capabilities';
 import { importMasterKey } from '../src/crypto/vault';
 import { insertAccount } from '../src/owner/accounts';
 import { createSession } from '../src/owner/sessions';
-import { toB64u } from '../src/util/b64';
+import { sha256Hex, toB64u } from '../src/util/b64';
+import reader from '../../.agents/skills/good-bot-reader/SKILL.md';
 import { visible } from '../src/mcp/format';
 import corpus from '../../harness/corpus/injection.json';
 
@@ -116,7 +117,12 @@ interface Result {
   content: { text: string }[];
   isError?: boolean;
 }
-async function rpc(method: string, params: unknown = {}, connection = 'look', access = token) {
+async function rpcEnvelope(
+  method: string,
+  params: unknown = {},
+  connection = 'look',
+  access = token,
+) {
   const response = await request('/mcp/' + connection, {
     method: 'POST',
     headers: {
@@ -127,7 +133,10 @@ async function rpc(method: string, params: unknown = {}, connection = 'look', ac
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
   expect(response.status).toBe(200);
-  const json = await response.json<{ result: Result }>();
+  return response.json<{ result: Result }>();
+}
+async function rpc(method: string, params: unknown = {}, connection = 'look', access = token) {
+  const json = await rpcEnvelope(method, params, connection, access);
   expect(json).toHaveProperty('result');
   return json.result;
 }
@@ -327,6 +336,61 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
   expect((await run('contacts')).error).toBe('not_connected');
 });
 describe('Dot authorization', () => {
+  it('serves a verifiable static reader skill only on Look, without a Mastodon request', async () => {
+    const uri = 'skill://good-bot/good-bot-reader/SKILL.md';
+    const capabilities = { resources: {}, extensions: { 'io.modelcontextprotocol/skills': {} } };
+    const init = {
+      protocolVersion: '2025-11-25',
+      clientInfo: { name: 'reader', version: '1' },
+      capabilities: {},
+    };
+    const initialized = await rpc('initialize', init, 'look', '');
+    expect(initialized).toMatchObject({ capabilities });
+    expect(initialized).toHaveProperty('instructions', expect.stringContaining(uri));
+    const discovery = await rpc('server/discover', {}, 'look', '');
+    expect(discovery).toMatchObject({ capabilities });
+    expect(discovery).toHaveProperty(
+      'supportedVersions',
+      expect.arrayContaining([init.protocolVersion]),
+    );
+    const manifest = {
+      uri,
+      frontmatter: {
+        name: 'good-bot-reader',
+        description: reader.split('\n')[2]!.slice('description: '.length).trim(),
+      },
+      resources: [
+        {
+          uri,
+          size: new TextEncoder().encode(reader).byteLength,
+          digest: 'sha256:' + (await sha256Hex(reader)),
+        },
+      ],
+    };
+    expect(await rpc('skills/list', {}, 'look', '')).toMatchObject({
+      resultType: 'complete',
+      skills: [manifest],
+    });
+    expect(await rpc('skills/get', { uri })).toMatchObject({ skill: manifest });
+    expect(await rpc('resources/list')).toMatchObject({
+      resources: [{ uri, mimeType: 'text/markdown' }],
+    });
+    expect(await rpc('resources/templates/list')).toMatchObject({ resourceTemplates: [] });
+    expect(await rpc('resources/read', { uri }, 'look', '')).toMatchObject({
+      contents: [{ uri, text: reader }],
+    });
+    for (const method of ['resources/read', 'skills/get']) {
+      expect(
+        await rpcEnvelope(method, { uri: 'skill://good-bot/good-bot-contributor/SKILL.md' }),
+      ).toMatchObject({ error: { code: -32602 } });
+      for (const connection of ['secretary', 'courier']) {
+        expect(await rpcEnvelope(method, { uri }, connection, '')).toMatchObject({
+          error: { code: -32601 },
+        });
+      }
+    }
+    expect(calls).toHaveLength(0);
+  });
   it('discovers each resource and issues connection-specific catalogues within budget', async () => {
     expect(await (await request('/.well-known/oauth-authorization-server')).json()).toMatchObject({
       issuer: origin,

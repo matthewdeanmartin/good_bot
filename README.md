@@ -94,6 +94,27 @@ conversations and saves triage results in local D1. The Accounts page and the
 Look `accounts` tool show polling health. `make test-integration` exercises this
 path with disposable accounts on two local instances.
 
+## Agent skills
+
+- [Good Bot reader](.agents/skills/good-bot-reader/SKILL.md) guides a Look
+  session. Try “Catch me up on my Mastodon home feed, one item per author.
+  Stop after one page and tell me if there's more.”
+- [Good Bot contributor](.agents/skills/good-bot-contributor/SKILL.md) helps
+  coding agents trace the Worker, owner UI and test harness. It stays in the repo.
+
+Look bundles the reader verbatim. A client can use `skills/list` and
+`skills/get` to inspect the manifest, or `resources/list` and `resources/read`
+to fetch `skill://good-bot/good-bot-reader/SKILL.md` as Markdown. Only the
+static guide is public. Reading Mastodon still requires an authorized connection.
+
+The [MCP Skills extension](https://skills.extensions.modelcontextprotocol.io/)
+leaves skill activation to the client. The Worker uses the protocol versions
+supported by its pinned SDK. Clients that only consume server instructions get
+the short digest guidance. To bundle the workflow in an
+[OpenAI plugin](https://developers.openai.com/plugins/concepts/skills), include
+the reader directory under the plugin's skills path. Connecting a server URL
+alone doesn't put files in a plugin archive.
+
 ## Try the Look connection locally
 
 `make test-integration` runs the Worker, mock instances and an MCP client with

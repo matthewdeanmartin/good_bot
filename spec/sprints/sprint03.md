@@ -86,6 +86,16 @@ The real Dot summary, tool-call trace and staging instance versions are pending
 a separately provisioned environment. Record the actual client version, both
 instance versions and observed traffic when that qualification takes place.
 
+## Reader skill discovery
+
+Look exposes the static good-bot-reader SKILL.md through MCP resources and the
+io.modelcontextprotocol/skills list and get methods. Both initialize and
+server/discover advertise the capability on Look. Keep the SDK's existing
+protocol versions. Include the UTF-8 size and SHA-256 of the exact resource
+in the manifest. Accept only the bundled reader URI. Discovery requires no
+Mastodon calls, credentials or dynamic file access. Keep contributor guidance
+out of MCP. All tool execution still requires the matching grant.
+
 ## Security checks introduced
 
 SECURITY.md §5.1 (read paths), §5.2 (markers in read results), §5.4 (direct calls)

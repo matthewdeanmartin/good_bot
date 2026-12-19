@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add Secretary shift packets, resumable inbox detail, and recent activity in the owner Audit page.
 - Send and reply to direct messages through a pinned, owner-controlled courier with emergency pause and local HTTPS administration.
 - Read Cloudflare deployment help at /help without signing in, with separate staging and production commands.
+- Add contributor and Mastodon reader skills and serve the reader through Look MCP discovery.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.

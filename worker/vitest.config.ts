@@ -1,9 +1,18 @@
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-pool-workers';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   plugins: [
+    {
+      name: 'worker-skill-text',
+      load(id) {
+        if (id.endsWith('/SKILL.md'))
+          return 'export default ' + JSON.stringify(readFileSync(id, 'utf8'));
+        return null;
+      },
+    },
     cloudflareTest(async () => ({
       wrangler: { configPath: './wrangler.toml' },
       // The D1 id in wrangler.toml is a placeholder; the pool provisions a
