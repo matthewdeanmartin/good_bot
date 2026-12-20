@@ -3,7 +3,7 @@ import { audit } from './audit';
 import { open, seal } from './crypto/vault';
 import { appScopes, call, mastodonRead } from './mastodon/client';
 import { parseInstance } from './mastodon/instance';
-import { Refusal, packet, fenced, visible } from './mcp/format';
+import { Refusal, packet, fenced, visible, size, object } from './mcp/format';
 import { OWNER_ID as owner, readOwnerConfig } from './owner/config';
 import type { Deps } from './owner/routes';
 import { sha256Hex } from './util/b64';
@@ -25,9 +25,78 @@ const profile = actor.extend({
   discoverable: z.literal(false),
   indexable: z.literal(false),
   hide_collections: z.literal(true),
-  source: z.object({ privacy: z.literal('direct') }),
+  // Stock Mastodon only offers followers-only as its most restrictive default.
+  // Delivery below always supplies and verifies direct visibility independently.
+  source: z.object({ privacy: z.enum(['private', 'direct']) }),
 });
+class CourierProfileError extends Refusal {
+  constructor(
+    readonly checks: string[],
+    readonly handle: string,
+  ) {
+    super(
+      checks.length === 1 && checks[0] === 'notifications'
+        ? 'unsafe_notifications'
+        : 'unsafe_profile',
+    );
+  }
+}
+interface FollowTarget {
+  handle: string;
+  uri: string;
+}
+class MissingFollow extends Refusal {
+  constructor(
+    readonly handle: string,
+    readonly targets: FollowTarget[],
+  ) {
+    super('missing_follow');
+  }
+}
+
+// Only an explicit owner status request gets relationship details. A stale or
+// missing follow list must never enable messaging, even if the lookup succeeds.
+async function followDetails(env: Env, deps: Deps, bot: Bot, problem: MissingFollow) {
+  const config = await readOwnerConfig(env);
+  requirePolicy(config);
+  const token = await open(config.masterKey, bot.account, bot.secret);
+  const get = (path: string, params: Record<string, string>) =>
+    mastodonRead(
+      deps.fetch,
+      'https://' + bot.host,
+      token,
+      '/api/v1/accounts/' + path,
+      new URLSearchParams(params),
+    );
+  const results = [];
+  // Bound lookups on accounts with many links. The remaining names still appear.
+  for (const [i, target] of problem.targets.entries()) {
+    let status = 'unknown';
+    if (i < 5) {
+      try {
+        const local = actor.parse(await get('lookup', { acct: target.handle }));
+        const address = local.acct.includes('@') ? local.acct : local.acct + '@' + bot.host;
+        if (local.uri !== target.uri || address.toLowerCase() !== target.handle)
+          status = 'mismatch';
+        else {
+          const [rel] = z
+            .array(z.object({ id, following: z.boolean(), requested: z.boolean() }))
+            .parse(await get('relationships', { 'id[]': local.id }));
+          if (rel?.id === local.id)
+            status = rel.following ? 'syncing' : rel.requested ? 'pending' : 'missing';
+        }
+      } catch {
+        // A remote account might not yet be known to the bot's server.
+        status = 'unknown';
+      }
+    }
+    results.push({ ...target, status });
+  }
+  return { handle: problem.handle, missing: results };
+}
 const scopes = 'read:accounts read:follows read:notifications read:statuses write:statuses';
+const moderationScopes =
+  'read:accounts read:follows read:notifications read:search read:statuses write:mutes write:statuses';
 interface Bot {
   account: string;
   host: string;
@@ -58,23 +127,26 @@ async function control(db: D1Database, now: number, value: boolean, actorName: s
 function requirePolicy(condition: unknown, reason = 'forbidden_by_policy'): asserts condition {
   if (!condition) throw new Refusal(reason);
 }
-async function inspect(db: D1Database, deps: Deps, host: string, token: string) {
+async function identify(
+  db: D1Database,
+  deps: Deps,
+  host: string,
+  token: string,
+  owners: ReadonlySet<string>,
+) {
   const base = 'https://' + host;
   const get = (path: string, params: Record<string, string> = {}) =>
     mastodonRead(deps.fetch, base, token, '/api/' + path, new URLSearchParams(params));
   const granted = await appScopes(deps.fetch, base, token);
-  requirePolicy(granted?.sort().join(' ') === scopes, 'courier_scopes');
-  const me = profile.safeParse(await get('v1/accounts/verify_credentials'));
-  requirePolicy(me.success && !me.data.acct.includes('@'), 'unsafe_profile');
-  const policy = z
-    .object({ for_not_following: z.literal('drop') })
-    .safeParse(await get('v2/notifications/policy'));
-  requirePolicy(policy.success, 'unsafe_notifications');
+  const actual = granted?.sort().join(' ');
+  const moderation = actual === moderationScopes;
+  requirePolicy(moderation || actual === scopes, 'courier_scopes');
+  const raw = await get('v1/accounts/verify_credentials');
+  const me = actor.safeParse(raw);
+  requirePolicy(me.success && !me.data.acct.includes('@'), 'invalid_courier_identity');
+  const handle = me.data.acct.toLowerCase() + '@' + host;
+  requirePolicy(!owners.has(handle), 'owned_courier');
   const account = me.data.id + '@' + host;
-  const followed = z
-    .array(actor)
-    .max(30)
-    .parse(await get('v1/accounts/' + me.data.id + '/following', { limit: '40' }));
   const owned = (
     await db
       .prepare(
@@ -95,6 +167,41 @@ async function inspect(db: D1Database, deps: Deps, host: string, token: string) 
     ),
     'owned_courier',
   );
+
+  return { raw, me, owned, account, handle, get, base, moderation };
+}
+
+async function inspect(
+  db: D1Database,
+  deps: Deps,
+  host: string,
+  token: string,
+  owners: ReadonlySet<string>,
+) {
+  const { raw, me, owned, account, handle, get, base, moderation } = await identify(
+    db,
+    deps,
+    host,
+    token,
+    owners,
+  );
+  const verified = profile.safeParse(raw);
+  const checks = new Set<string>();
+  if (!verified.success) {
+    // Identity already passed. Return only fixed setting keys, never profile values.
+    for (const { path } of verified.error.issues) {
+      checks.add(path[0] === 'source' ? 'privacy' : String(path[0]));
+    }
+  }
+  const policy = z
+    .object({ for_not_following: z.literal('drop') })
+    .safeParse(await get('v2/notifications/policy'));
+  if (!policy.success) checks.add('notifications');
+  if (checks.size) throw new CourierProfileError([...checks], handle);
+  const followed = z
+    .array(actor)
+    .max(30)
+    .parse(await get('v1/accounts/' + me.data.id + '/following', { limit: '40' }));
   const contacts = followed
     .map((a) => {
       const handle = (a.acct.includes('@') ? a.acct : a.acct + '@' + host).toLowerCase();
@@ -110,17 +217,31 @@ async function inspect(db: D1Database, deps: Deps, host: string, token: string) 
       return { key: a.id, handle, uri: a.uri, self: !!local, approver: !!local?.approver };
     })
     .sort((a, b) => a.key.localeCompare(b.key));
-  requirePolicy(
-    owned.every(
-      (o) =>
-        !o.courier_ok ||
-        o.status !== 'active' ||
-        contacts.some((c) => c.self && c.uri === o.actor_uri),
-    ),
-    'missing_follow',
+  const missing = owned.filter(
+    (o) =>
+      o.courier_ok &&
+      o.status === 'active' &&
+      !contacts.some((c) => c.self && c.uri === o.actor_uri),
   );
+  if (missing.length)
+    throw new MissingFollow(
+      handle,
+      missing.map((o) => ({ handle: o.handle, uri: o.actor_uri })),
+    );
   const pins = await sha256Hex(JSON.stringify([account, me.data.uri, contacts]));
-  return { account, contacts, pins, get, base, token, botId: me.data.id };
+  return {
+    account,
+    contacts,
+    pins,
+    get,
+    base,
+    token,
+    botId: me.data.id,
+    handle,
+    moderation,
+    owners,
+    owned,
+  };
 }
 async function review(env: Env, deps: Deps, bot: Bot) {
   const config = await readOwnerConfig(env);
@@ -130,6 +251,7 @@ async function review(env: Env, deps: Deps, bot: Bot) {
     deps,
     bot.host,
     await open(config.masterKey, bot.account, bot.secret),
+    config.ownerHandles,
   );
   requirePolicy(live.account === bot.account);
   if (live.pins === bot.pins) return { ...live, ready: !bot.suspended };
@@ -138,11 +260,12 @@ async function review(env: Env, deps: Deps, bot: Bot) {
 const enroll = z.strictObject({ instance: z.string(), access_token: z.string().min(1).max(4096) });
 const change = z.union([
   enroll,
+  enroll.extend({ upgrade: z.literal(true) }),
   z.strictObject({ disconnect: z.literal(true) }),
   z.strictObject({ paused: z.boolean() }),
   z.strictObject({ pins: z.string(), primary: id }),
 ]);
-export async function manage(env: Env, deps: Deps, input?: unknown) {
+export async function manage(env: Env, deps: Deps, input?: unknown, showFollows = false) {
   const db = env.DB;
   if (input !== undefined) {
     const cmd = change.parse(input);
@@ -156,20 +279,47 @@ export async function manage(env: Env, deps: Deps, input?: unknown) {
         outcome: 'ok',
       });
     } else if ('instance' in cmd) {
-      requirePolicy(!(await load(db)), 'already_connected');
+      const previous = await load(db);
+      const upgrade = 'upgrade' in cmd;
+      if (!upgrade) requirePolicy(!previous, 'already_connected');
       const instance = parseInstance(cmd.instance, false),
         config = await readOwnerConfig(env);
       requirePolicy(instance && config);
-      const live = await inspect(db, deps, instance.host, cmd.access_token);
-      await db
-        .prepare('INSERT INTO couriers(owner,account,host,secret) VALUES(?,?,?,?)')
-        .bind(
+      // A verified dedicated identity can be saved for setup. New rows start
+      // suspended, with no approved recipients. Activation still runs full review.
+      const live = await identify(db, deps, instance.host, cmd.access_token, config.ownerHandles);
+      if (upgrade) {
+        requirePolicy(previous?.account === live.account, 'wrong_courier');
+        requirePolicy(live.moderation, 'courier_scopes');
+        const changed = await db
+          .prepare('UPDATE couriers SET secret=? WHERE owner=? AND account=? AND secret=?')
+          .bind(
+            await seal(config.masterKey, live.account, cmd.access_token),
+            owner,
+            live.account,
+            previous.secret,
+          )
+          .run();
+        requirePolicy(changed.meta.changes, 'wrong_courier');
+        await audit(db, deps.now(), {
           owner,
-          live.account,
-          instance.host,
-          await seal(config.masterKey, live.account, cmd.access_token),
-        )
-        .run();
+          actor: 'owner',
+          action: 'courier.permissions',
+          outcome: 'ok',
+          detail: 'search_mutes',
+        });
+      } else {
+        requirePolicy(!live.moderation, 'courier_scopes');
+        await db
+          .prepare('INSERT INTO couriers(owner,account,host,secret) VALUES(?,?,?,?)')
+          .bind(
+            owner,
+            live.account,
+            instance.host,
+            await seal(config.masterKey, live.account, cmd.access_token),
+          )
+          .run();
+      }
     } else {
       const bot = await load(db);
       requirePolicy(bot);
@@ -190,8 +340,17 @@ export async function manage(env: Env, deps: Deps, input?: unknown) {
     stop = await paused(db);
   if (!bot) return { paused: stop, ready: false, contacts: [] };
   try {
-    const { contacts, pins, ready } = await checked(env, deps, bot);
-    return { paused: stop, account: bot.account, contacts, pins, ready, primary: bot.primary_id };
+    const { contacts, pins, ready, handle, moderation } = await checked(env, deps, bot);
+    return {
+      paused: stop,
+      account: bot.account,
+      handle,
+      contacts,
+      pins,
+      ready,
+      primary: bot.primary_id,
+      moderation,
+    };
   } catch (err) {
     return {
       paused: stop,
@@ -199,6 +358,10 @@ export async function manage(env: Env, deps: Deps, input?: unknown) {
       ready: false,
       contacts: [],
       error: err instanceof Refusal ? err.message : 'verification_failed',
+      ...(showFollows && err instanceof MissingFollow
+        ? await followDetails(env, deps, bot, err)
+        : {}),
+      ...(err instanceof CourierProfileError ? { checks: err.checks, handle: err.handle } : {}),
     };
   }
 }
@@ -285,11 +448,24 @@ const schemas = {
   inbox: z.strictObject({ offset: z.number().int().min(0).max(40).optional() }),
   message: z.strictObject({ to: ref, text, request }),
   reply: z.strictObject({ ref, text, request }),
+  courier_search: z.strictObject({ q: z.string().trim().min(1).max(160) }),
+  courier_mute: z.strictObject({
+    handle: z
+      .string()
+      .max(260)
+      .regex(/^@?[a-z0-9_]+@[a-z0-9.-]+$/i),
+    muted: z.boolean(),
+  }),
 };
 export const courierCatalogue = Object.entries(schemas).map(([name, schema]) => ({
   name,
-  inputSchema: { ...z.toJSONSchema(schema), type: 'object' as const },
+  inputSchema: { ...z.toJSONSchema(schema, { target: 'openapi-3.0' }), type: 'object' as const },
+  ...(name === 'courier_search' || name === 'courier_mute'
+    ? { annotations: { readOnlyHint: name === 'courier_search' } }
+    : {}),
   description: {
+    courier_search: 'Search public posts as the courier, excluding muted authors.',
+    courier_mute: 'Courier only. Mute a spam handle (user@host) or set muted=false to undo.',
     contacts: 'Approved recipient keys',
     courier_status: 'Read pause and readiness',
     inbox: 'Recent direct replies, untrusted',
@@ -303,12 +479,28 @@ export async function courier(env: Env, deps: Deps, name: string, args: unknown)
   requirePolicy(parsed.success, 'invalid_arguments');
   const db = env.DB,
     bot = await load(db);
-  if (name === 'courier_status')
-    return packet([{ paused: await paused(db), ready: (await manage(env, deps)).ready }]);
+  if (name === 'courier_status') {
+    const state = await manage(env, deps);
+    return packet([
+      {
+        paused: state.paused,
+        ready: state.ready,
+        moderation: 'moderation' in state && state.moderation,
+      },
+    ]);
+  }
   requirePolicy(!(await paused(db)), 'paused');
   requirePolicy(bot, 'not_connected');
   const live = await checked(env, deps, bot);
   requirePolicy(live.ready, 'suspended');
+  if ('q' in parsed.data || 'muted' in parsed.data) {
+    requirePolicy(live.moderation, 'courier_upgrade_required');
+    const command =
+      'q' in parsed.data
+        ? { q: parsed.data.q }
+        : { handle: parsed.data.handle, muted: parsed.data.muted };
+    return moderate(env, deps, bot, live, command);
+  }
   const scoped = (value: string) => live.pins.slice(0, 20) + '.' + value;
   const offset = ('offset' in parsed.data ? parsed.data.offset : 0) ?? 0;
   if (name === 'contacts')
@@ -433,4 +625,109 @@ export async function courier(env: Env, deps: Deps, name: string, args: unknown)
       outcome: 'sent',
     });
   return packet([{ sent: sent.id }]);
+}
+
+// Only the dedicated, reviewed courier token ever reaches these endpoints.
+async function moderate(
+  env: Env,
+  deps: Deps,
+  bot: Bot,
+  live: Live,
+  cmd: { q: string } | { handle: string; muted: boolean },
+) {
+  const qualify = (acct: string) =>
+    (acct.includes('@') ? acct : acct + '@' + bot.host).toLowerCase();
+  const via = live.handle;
+  if ('q' in cmd) {
+    const result = object(
+      await live.get('v2/search', { q: cmd.q, type: 'statuses', resolve: 'false', limit: '10' }),
+    );
+    const statuses = z
+      .array(z.unknown())
+      .max(10)
+      .parse(result['statuses'])
+      .map(object)
+      .filter((s) => s['visibility'] === 'public' && !s['reblog']);
+    const authors = statuses.map((s) => actor.parse(s['account']));
+    const ids = new Set(authors.map((a) => a.id));
+    const params = new URLSearchParams();
+    for (const remote of ids) params.append('id[]', remote);
+    const relationships = ids.size
+      ? z
+          .array(z.object({ id, muting: z.boolean() }))
+          .parse(
+            await mastodonRead(
+              deps.fetch,
+              live.base,
+              live.token,
+              '/api/v1/accounts/relationships',
+              params,
+            ),
+          )
+      : [];
+    const rows: Record<string, unknown>[] = [];
+    let filtered = 0,
+      truncated = false;
+    for (const [index, author] of authors.entries()) {
+      const rel = relationships.find((r) => r.id === author.id);
+      requirePolicy(rel, 'relationship_unavailable');
+      if (rel.muting) {
+        filtered++;
+        continue;
+      }
+      const post = statuses[index];
+      const row = {
+        via,
+        handle: fenced(qualify(author.acct), 200),
+        cw: fenced(post?.['spoiler_text'], 64),
+        text: fenced(post?.['content'], 200),
+      };
+      if (size(packet([...rows, row])) > 3800) {
+        truncated = true;
+        break;
+      }
+      rows.push(row);
+    }
+    return packet(rows, truncated, undefined, undefined, { via, filtered });
+  }
+  const handle = cmd.handle.replace(/^@/, '').toLowerCase();
+  const target = actor.parse(await live.get('v1/accounts/lookup', { acct: handle }));
+  requirePolicy(qualify(target.acct) === handle, 'identity_changed');
+  requirePolicy(
+    target.id !== live.botId &&
+      !live.owners.has(handle) &&
+      !live.contacts.some(
+        (c) => c.key === target.id || c.uri === target.uri || c.handle === handle,
+      ) &&
+      !live.owned.some((o) => o.actor_uri === target.uri || o.handle === handle),
+    'protected_account',
+  );
+  const action = cmd.muted ? 'mute' : 'unmute';
+  requirePolicy(
+    await env.DB.prepare(
+      'SELECT 1 FROM couriers WHERE owner=?1 AND account=?2 AND secret=?3 AND pins=?4 AND suspended=0 AND NOT EXISTS(SELECT 1 FROM owner_control WHERE owner=?1 AND paused=1)',
+    )
+      .bind(owner, bot.account, bot.secret, live.pins)
+      .first(),
+    'suspended',
+  );
+  const response = await call(
+    deps.fetch,
+    live.base + '/api/v1/accounts/' + target.id + '/' + action,
+    {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + live.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(cmd.muted ? { notifications: true } : {}),
+    },
+  );
+  const rel = object(response);
+  requirePolicy(rel['id'] === target.id && rel['muting'] === cmd.muted, 'mute_unconfirmed');
+  await audit(env.DB, deps.now(), {
+    owner,
+    actor: 'mcp:look',
+    action: 'courier.' + action,
+    target: handle,
+    outcome: 'ok',
+  });
+  return packet([{ via, handle: fenced(handle, 260), muted: cmd.muted }]);
 }

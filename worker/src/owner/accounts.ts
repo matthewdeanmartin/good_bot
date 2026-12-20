@@ -140,10 +140,20 @@ export async function getAccount(
   return r === null ? null : view(r);
 }
 
-export async function listAccounts(db: D1Database, owner: string): Promise<AccountView[]> {
+export async function listAccounts(
+  db: D1Database,
+  owner: string,
+  after?: string,
+): Promise<AccountView[]> {
+  // The owner UI requests the full list. Look requests a bounded window by
+  // unique label, with one extra row to detect another page.
   const { results } = await db
-    .prepare(`SELECT * FROM owned_accounts WHERE owner = ?1 ORDER BY label`)
-    .bind(owner)
+    .prepare(
+      `SELECT id,label,handle,instance,purpose,capabilities,scopes_granted,
+      approver,courier_ok,secondary_attention,discovery,status,health,created_at,last_verified_at
+      FROM owned_accounts WHERE owner = ?1 AND label > ?2 ORDER BY label LIMIT ?3`,
+    )
+    .bind(owner, after ?? '', after === undefined ? -1 : 11)
     .all<Row>();
   return results.map(view);
 }

@@ -3,11 +3,13 @@ import { audit } from '../audit';
 import { Refusal, size } from './format';
 import { accountPage, result, shift } from './shift';
 
+import { followSchema } from './follow-review';
 import { attentionSchema, decisionSchema } from './attention';
 const packetId = z.string().regex(/^p_[A-Za-z0-9_-]{16}$/);
 const schemas = {
   attention: attentionSchema,
   review_decision: decisionSchema,
+  follow_review: followSchema,
   shift: z.strictObject({
     ack: packetId.optional(),
     start: packetId.optional(),
@@ -25,6 +27,8 @@ const descriptions = {
     'Check opted-in secondary accounts for meaningful unread DMs and replies. After-marker replies are review only.',
   review_decision:
     'Record an explicit candidate pass or a surfaced attention item as seen, or restore it. Only changes Good Bot.',
+  follow_review:
+    'Review interactions. status or next across accounts or via label (3/day total). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).',
   shift:
     'Resume the current shift. Pass its packet ID as ack to acknowledge delivered items and get the continuation, or as start to begin the next shift.',
   item: 'Read a triage item and its locally collected thread context. Use next_offset to continue a long body.',
@@ -32,7 +36,15 @@ const descriptions = {
 export const secretaryCatalogue = Object.entries(schemas).map(([name, schema]) => ({
   name,
   description: descriptions[name as keyof typeof schemas],
-  inputSchema: { ...z.toJSONSchema(schema), type: 'object' as const },
+  inputSchema: {
+    ...z.toJSONSchema(schema, {
+      target: 'openapi-3.0',
+      override: ({ jsonSchema }) => {
+        if (jsonSchema.format === 'date-time') delete jsonSchema.pattern;
+      },
+    }),
+    type: 'object' as const,
+  },
   annotations: { readOnlyHint: name === 'item' || name === 'attention' },
 }));
 

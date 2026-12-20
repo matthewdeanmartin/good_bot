@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
+import { commitPage, loadCursor } from '../src/cron/pages';
 import { createApp } from '../src/app';
 import { scopesFor } from '../src/capabilities';
 import { importMasterKey } from '../src/crypto/vault';
@@ -235,8 +236,14 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
     discoverable: false,
     indexable: false,
     hide_collections: true,
-    source: { privacy: 'direct' },
+    source: { privacy: 'private' },
   };
+  let enhanced = false,
+    muted = false;
+  const spam = { id: '90', acct: 'spam@remote.example', uri: 'https://remote.example/users/spam' };
+  let policy = 'accept';
+  let requested = false,
+    following = false;
   const follows = [me, friend];
   const notes: unknown[] = [];
   let recipients = ['1', '7'];
@@ -244,14 +251,25 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
     switch (u.pathname) {
       case '/api/v1/apps/verify_credentials':
         return {
-          scopes: 'read:accounts read:follows read:notifications read:statuses write:statuses',
+          scopes: enhanced
+            ? 'read:accounts read:follows read:notifications read:search read:statuses write:mutes write:statuses'
+            : 'read:accounts read:follows read:notifications read:statuses write:statuses',
         };
       case '/api/v1/accounts/verify_credentials':
         return bot;
       case '/api/v2/notifications/policy':
-        return { for_not_following: 'drop' };
+        return { for_not_following: policy };
+      case '/api/v2/search':
+        return { statuses: [{ ...post, account: spam }] };
+      case '/api/v1/accounts/90/mute':
+      case '/api/v1/accounts/90/unmute':
+        muted = u.pathname.endsWith('/mute');
+        return { id: '90', muting: muted };
       case '/api/v1/accounts/lookup':
+        if (u.searchParams.get('acct') === spam.acct) return spam;
         return u.searchParams.get('acct') === friend.acct ? friend : me;
+      case '/api/v1/accounts/relationships':
+        return [{ id: u.searchParams.get('id[]'), following, requested, muting: muted }];
       case '/api/v1/accounts/8/following':
         return follows;
       case '/api/v1/notifications':
@@ -271,14 +289,112 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
   )
     .bind(me.uri)
     .run();
-  expect((await update({ instance: 'social.example', access_token: 'bot_token' })).status).toBe(
-    200,
-  );
+  const enrollBot = () => update({ instance: 'social.example', access_token: 'bot_token' });
+  bot.acct = 'a1';
+  expect(await (await enrollBot()).json()).toEqual({ error: 'owned_courier' });
+  bot.acct = 'bot';
+  Object.assign(bot, {
+    locked: false,
+    bot: false,
+    discoverable: true,
+    indexable: true,
+    hide_collections: false,
+  });
+  bot.source.privacy = 'public';
+  const setup = await enrollBot();
+  expect(setup.status).toBe(200);
+  expect(await setup.json()).toMatchObject({
+    account: '8@social.example',
+    handle: 'bot@social.example',
+    ready: false,
+    contacts: [],
+    error: 'unsafe_profile',
+    checks: [
+      'bot',
+      'locked',
+      'discoverable',
+      'indexable',
+      'hide_collections',
+      'privacy',
+      'notifications',
+    ],
+  });
+  expect((await update({ pins: 'invalid', primary: '1' })).status).toBe(400);
+  expect((await run('contacts')).error).toBe('unsafe_profile');
+  Object.assign(bot, {
+    bot: true,
+    locked: true,
+    discoverable: false,
+    indexable: false,
+    hide_collections: true,
+  });
+  bot.source.privacy = 'unlisted';
+  expect(await state()).toMatchObject({ ready: false, checks: ['privacy', 'notifications'] });
+  bot.source.privacy = 'private';
+  expect(await state()).toMatchObject({
+    ready: false,
+    error: 'unsafe_notifications',
+    checks: ['notifications'],
+  });
+  policy = 'drop';
+  follows.shift();
+  expect(await state()).toMatchObject({
+    ready: false,
+    error: 'missing_follow',
+    handle: 'bot@social.example',
+    missing: [{ handle: 'a1@social.example', uri: me.uri, status: 'missing' }],
+  });
+  requested = true;
+  expect(await state()).toMatchObject({ missing: [{ status: 'pending' }] });
+  expect(JSON.stringify(await run('contacts'))).not.toContain(me.acct + '@');
+  following = true;
+  expect(await state()).toMatchObject({ ready: false, missing: [{ status: 'syncing' }] });
+  follows.unshift(me);
   const { pins } = await state();
   expect((await run('contacts')).error).toBe('suspended');
   expect((await update({ pins, primary: '7' })).status).toBe(400);
   expect((await update({ pins, primary: '1' })).status).toBe(200);
-  expect((await run('courier_status')).rows).toEqual([{ paused: false, ready: true }]);
+  expect((await run('courier_status')).rows).toEqual([
+    { paused: false, ready: true, moderation: false },
+  ]);
+  const mute = { handle: spam.acct, muted: true };
+  expect((await tool('courier_mute', mute)).error).toBe('role_required');
+  expect((await run('courier_mute', mute)).error).toBe('forbidden_by_policy');
+  await env.DB.prepare("UPDATE mcp_grants SET role='courier' WHERE audience=?")
+    .bind(audience('look'))
+    .run();
+  expect((await tool('courier_mute', mute)).error).toBe('courier_upgrade_required');
+  enhanced = true;
+  const upgrade = { upgrade: true, instance: 'social.example', access_token: 'new_bot' };
+  bot.id = '99';
+  expect((await update(upgrade)).status).toBe(400);
+  bot.id = '8';
+  expect((await update(upgrade)).status).toBe(200);
+  expect((await state()).ready).toBe(true);
+  const query = { q: 'hello' };
+  expect((await tool('courier_search', query)).rows).toHaveLength(1);
+  expect((await tool('courier_mute', { ...mute, via: 'a1' })).error).toBe('invalid_arguments');
+  expect((await tool('courier_mute', { ...mute, handle: 'a1@social.example' })).error).toBe(
+    'protected_account',
+  );
+  expect((await tool('courier_mute', { ...mute, handle: friend.acct })).error).toBe(
+    'protected_account',
+  );
+  expect((await tool('courier_mute', mute)).rows[0]).toMatchObject({
+    via: 'bot@social.example',
+    muted: true,
+  });
+  expect((await tool('courier_search', query)).rows).toHaveLength(0);
+  expect((await tool('search', { ...query, via: 'a1', kind: 'statuses' })).rows).toHaveLength(1);
+  expect((await tool('courier_mute', { ...mute, muted: false })).rows[0]).toMatchObject({
+    muted: false,
+  });
+  expect((await tool('courier_search', query)).rows).toHaveLength(1);
+  expect(calls.filter((c) => c.method === 'POST').map((c) => [c.url.pathname, c.auth])).toEqual([
+    ['/api/v1/accounts/90/mute', 'Bearer new_bot'],
+    ['/api/v1/accounts/90/unmute', 'Bearer new_bot'],
+  ]);
+
   expect((await run('contacts')).rows).toHaveLength(2);
   outgoing.length = 0;
   const scoped = (id: string) => pins.slice(0, 20) + '.' + id;
@@ -336,10 +452,163 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
   expect((await state()).ready).toBe(false);
   await env.DB.prepare("UPDATE owned_accounts SET courier_ok=0 WHERE label='a1'").run();
   expect((await state()).error).toBe('blocked_account');
+  bot.source.privacy = 'direct';
+  expect((await state()).error).toBe('blocked_account');
   bot.locked = false;
-  expect((await state()).error).toBe('unsafe_profile');
+  expect(await state()).toMatchObject({ error: 'unsafe_profile', checks: ['locked'] });
   expect((await update({ disconnect: true })).status).toBe(200);
   expect((await run('contacts')).error).toBe('not_connected');
+});
+describe('Follow review', () => {
+  const run = (action: string, args: Record<string, unknown> = {}) =>
+    tool('follow_review', { via: 'a1', action, ...args });
+  async function init() {
+    await env.DB.prepare("UPDATE mcp_grants SET role='secretary' WHERE audience=?")
+      .bind(audience('look'))
+      .run();
+    await env.DB.prepare("UPDATE owned_accounts SET discovery=1 WHERE label IN ('a1','b1')").run();
+    reply = (u) => {
+      if (u.pathname.endsWith('/relationships'))
+        return u.searchParams.getAll('id[]').map((id) => ({
+          id,
+          following: id === '12',
+          requested: id === '13',
+          muting: id === '14',
+          blocking: id === '15',
+          blocked_by: id === '16',
+          followed_by: id === '18',
+        }));
+      const id = u.pathname.split('/')[4] ?? '0';
+      const account = { id, acct: 'user' + id, note: id === '17' ? '#noai' : 'Open source' };
+      return u.pathname.endsWith('/statuses')
+        ? [
+            { ...post, account },
+            { ...post, account, visibility: 'private', content: 'not for review' },
+          ]
+        : account;
+    };
+  }
+  async function ingest(via: string, events: [number, string][], first = 100) {
+    const account = await env.DB.prepare('SELECT id FROM owned_accounts WHERE label=?')
+      .bind(via)
+      .first<string>('id');
+    const job = { owner: 'owner', account: account!, tick: now };
+    const state = await loadCursor(env.DB, job, 'notifications');
+    const raw = events
+      .map(([id, type], i) => ({
+        id: String(first + i),
+        account: { id: String(id), acct: 'user' + String(id) },
+        type: type === 'reply' ? 'mention' : type,
+        status: { ...post, in_reply_to_id: type === 'reply' ? '2' : null },
+      }))
+      .reverse();
+    for (let i = 0; i < 2; i++)
+      await commitPage(env.DB, job, 'notifications', state!, raw, '', '1', now, 40);
+  }
+  it('keeps opted-in actors before grouping, excludes relationships, persists verdicts and reopens only strong new signals', async () => {
+    expect((await run('next')).error).toBe('role_required');
+    await init();
+    await ingest('a2', [[10, 'follow']]);
+    expect((await run('next', { via: 'a2' })).error).toBe('discovery_disabled');
+    await ingest('a1', [
+      [12, 'reply'],
+      [13, 'reply'],
+      [14, 'reply'],
+      [15, 'reply'],
+      [16, 'reply'],
+      [17, 'reply'],
+      [18, 'favourite'],
+      [18, 'reblog'],
+      [18, 'reply'],
+      [19, 'follow'],
+    ]);
+    expect((await run('status')).rows[0]).toMatchObject({
+      awaiting_screening: 8,
+      remaining: 3,
+      reviewed: 0,
+    });
+    await run('rubric', { text: 'Prioritize original writing about SQLite' });
+    const candidate = await run('next');
+    expect(candidate.rows[0]).toMatchObject({
+      interaction: 'reply',
+      touches: 3,
+      handle: { untrusted: 'user18@social.example' },
+      sampled: 1,
+      followed_by: true,
+    });
+    expect(JSON.stringify(candidate)).toContain('SQLite');
+    expect(JSON.stringify(candidate)).not.toContain('not for review');
+    const save = {
+      ticket: candidate.rows[0]?.['ticket'],
+      verdict: 'wait',
+      text: 'One good exchange',
+    };
+    expect((await run('save', { ...save, via: 'b1' })).error).toBe('invalid_ticket');
+    expect((await run('save', save)).rows[0]).toMatchObject({ saved: true });
+    expect((await run('save', save)).error).toBe('invalid_ticket');
+    expect((await run('history')).rows[0]).toMatchObject({
+      verdict: 'wait',
+      reason: { untrusted: 'One good exchange' },
+    });
+    expect((await run('history', { via: 'b1' })).rows).toEqual([]);
+    now += 8 * 86400;
+    token = (await authenticate()).access_token;
+    await init();
+    await ingest('a1', [[18, 'favourite']], 200);
+    expect((await run('status')).rows[0]?.['awaiting_screening']).toBe(7);
+    await ingest('a1', [[18, 'reply']], 201);
+    expect((await run('next')).rows[0]).toMatchObject({ previous: { verdict: 'wait' } });
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
+  });
+  it('pages years of decisions by verdict and refuses a cursor under another label', async () => {
+    await init();
+    await env.DB.prepare(
+      `WITH RECURSIVE t(n) AS (SELECT 100 UNION ALL SELECT n+1 FROM t WHERE n<111)
+      INSERT INTO follow_candidates(owner,account,remote_id,handle,kind,last_touch,strength,verdict,reason,reviewed_at,eligible_at)
+      SELECT owner,id,CAST(n AS TEXT),'user'||n,'follow',1,0,CASE WHEN n%2=0 THEN 'follow' ELSE 'skip' END,'Good examples',1,NULL FROM t,owned_accounts WHERE label='a1'`,
+    ).run();
+    const first = await run('history', { verdict: 'follow' });
+    expect(first.rows).toHaveLength(5);
+    expect(first.truncated).toBe(true);
+    expect((await run('history', { cursor: first.cursor, verdict: 'follow' })).rows).toHaveLength(
+      1,
+    );
+    expect((await run('history', { cursor: first.cursor, verdict: 'skip' })).error).toBe(
+      'invalid_cursor',
+    );
+    expect(
+      (await run('history', { cursor: first.cursor, via: 'b1', verdict: 'follow' })).error,
+    ).toBe('invalid_cursor');
+    expect(calls).toHaveLength(0);
+  });
+  it('shares a three-person cap across thousands of likes, concurrent calls and origins, then resets at Eastern midnight', async () => {
+    await init();
+    await env.DB.prepare(
+      `WITH RECURSIVE t(n) AS (SELECT 100 UNION ALL SELECT n+1 FROM t WHERE n<5099)
+      INSERT INTO follow_candidates(owner,account,remote_id,handle,kind,last_touch,strength)
+      SELECT owner,id,CAST(n AS TEXT),'user'||n,'favourite',1,1 FROM t,owned_accounts WHERE label='a1'`,
+    ).run();
+    await ingest('b1', [[40, 'follow']]);
+    expect((await run('status')).rows[0]?.['awaiting_screening']).toBe(5000);
+    expect((await tool('follow_review', { action: 'status' })).rows[0]).toMatchObject({
+      accounts: 2,
+      awaiting_screening: 5001,
+    });
+    expect((await tool('follow_review', { action: 'next' })).rows[0]).toMatchObject({ via: 'b1' });
+    expect((await run('next')).rows).toHaveLength(1);
+    const results = await Promise.all([run('next'), run('next')]);
+    expect(results.flatMap((r) => r.rows)).toHaveLength(1);
+    const count = calls.length;
+    expect(await run('next')).toMatchObject({
+      rows: [],
+      coverage: { stop: 'daily_limit', remaining: 0, reset_at: '1970-01-01T05:00:00.000Z' },
+    });
+    expect(calls).toHaveLength(count);
+    now = 18000;
+    token = (await authenticate()).access_token;
+    await init();
+    expect((await run('status')).rows[0]?.['remaining']).toBe(3);
+  });
 });
 describe('Reader tools', () => {
   const since = '2026-01-01T00:00:00Z';
@@ -704,10 +973,22 @@ describe('Dot authorization', () => {
               'discover',
               'review_people',
               'research',
+              'attention',
+              'review_decision',
+              'follow_review',
+              'shift',
+              'item',
+              'contacts',
+              'courier_status',
+              'inbox',
+              'message',
+              'reply',
+              'courier_search',
+              'courier_mute',
               'server_info',
             ]
           : connection === 'secretary'
-            ? ['attention', 'review_decision', 'shift', 'item', 'server_info']
+            ? ['attention', 'review_decision', 'follow_review', 'shift', 'item', 'server_info']
             : ['contacts', 'courier_status', 'inbox', 'message', 'reply', 'server_info'],
       );
       const server = await rpc(
@@ -719,11 +1000,18 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.5.0',
+        version: '0.9.0',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;
-      expect(tokens).toBeLessThanOrEqual(2000);
+      if (connection === 'look') {
+        const reader = {
+          tools: result.tools?.filter((t, i) => i < 11 || t.name === 'server_info'),
+        };
+        expect(encode(JSON.stringify(reader)).length).toBeLessThanOrEqual(2000);
+      }
+      // One combined discovery replaces three catalogues (previous total 3256).
+      expect(tokens).toBeLessThanOrEqual(connection === 'look' ? 3256 : 2000);
       combinedTokens += tokens;
       expect(result).toMatchSnapshot();
       if (connection !== 'look')
@@ -733,6 +1021,71 @@ describe('Dot authorization', () => {
         ).toBe('forbidden_by_policy');
     }
     expect(combinedTokens).toMatchSnapshot('all three catalogues in tokens');
+  });
+  it('changes only the selected grant, including across refresh and cached tool lists', async () => {
+    const list = async () =>
+      (
+        await (
+          await owner('/mcp/grants')
+        ).json<{ grants: { id: string; audience: string; role: string }[] }>()
+      ).grants;
+    const [initial] = await list();
+    expect(initial?.role).toBe('look');
+    const path = '/mcp/grants/' + initial!.id;
+    const patch = async (role: string) => (await owner(path, 'PATCH', { role })).status;
+    expect((await owner(path, 'PATCH', { role: 'courier' }, token)).status).toBe(401);
+    expect(await patch('admin')).toBe(400);
+    expect((await owner(path, 'PATCH', { role: 'courier', owner: 'x' })).status).toBe(400);
+    expect(await tool('message')).toMatchObject({
+      error: 'role_required',
+      required_role: 'courier',
+    });
+    expect((await tool('shift')).error).toBe('role_required');
+    const other = token;
+    const fresh = await authenticate();
+    token = fresh.access_token;
+    const id = (await list()).find((g) => g.id !== initial!.id)!.id;
+    const change = async (role: string) =>
+      (await owner('/mcp/grants/' + id, 'PATCH', { role })).status;
+    expect(await change('secretary')).toBe(204);
+    expect((await tool('shift')).error).toBeUndefined();
+    expect((await tool('attention')).error).not.toBe('role_required');
+    expect((await tool('contacts')).error).toBe('role_required');
+    expect(await change('courier')).toBe(204);
+    token = (
+      await (
+        await exchange({ grant_type: 'refresh_token', refresh_token: fresh.refresh_token })
+      ).json<{ access_token: string }>()
+    ).access_token;
+    const courierInfo = (await tool('server_info')).rows[0];
+    expect(courierInfo?.['role']).toBe('courier');
+    expect(courierInfo?.['allowed_tools']).toEqual(
+      expect.arrayContaining(['accounts', 'shift', 'message']),
+    );
+    expect((await tool('accounts')).rows).toHaveLength(3);
+    expect((await tool('courier_status')).rows[0]).toMatchObject({ ready: false });
+    expect(
+      (await rpc('tools/call', { name: 'message' }, 'look', other)).structuredContent.error,
+    ).toBe('role_required');
+    expect(await change('look')).toBe(204);
+    expect((await tool('reply')).error).toBe('role_required');
+    const lookInfo = (await tool('server_info')).rows[0];
+    expect(lookInfo?.['role']).toBe('look');
+    expect(lookInfo?.['allowed_tools']).toEqual(expect.not.arrayContaining(['message']));
+    await authenticate('secretary');
+    const legacy = (await list()).find((g) => g.audience === audience('secretary'))!;
+    expect((await owner('/mcp/grants/' + legacy.id, 'PATCH', { role: 'courier' })).status).toBe(
+      404,
+    );
+    await owner(path, 'DELETE');
+    expect(await patch('courier')).toBe(404);
+    expect(
+      await env.DB.prepare(
+        "SELECT detail FROM audit_log WHERE action='connection.role' AND target=? AND detail='courier'",
+      )
+        .bind(id)
+        .first(),
+    ).toBeTruthy();
   });
   it('separates anonymous discovery from grant usage and redacts diagnostics', async () => {
     await env.DB.prepare('DELETE FROM audit_log').run();
@@ -872,6 +1225,31 @@ describe('Dot authorization', () => {
   });
 });
 describe('Look through owned accounts', () => {
+  it('pages all linked accounts across grants without a fixed account ceiling', async () => {
+    const labels = Array.from({ length: 105 }, (_, i) => 'extra_' + String(i).padStart(3, '0'));
+    await env.DB.prepare(
+      `INSERT INTO owned_accounts(id,owner,instance,account_id,handle,label,purpose,capabilities,status,created_at,updated_at)
+      SELECT value,'owner','social.example',value,value||'@social.example',value,?2,'[]','active',1,1 FROM json_each(?1)`,
+    )
+      .bind(JSON.stringify(labels), '🙂'.repeat(120))
+      .run();
+    const all = await (await owner('/accounts')).json<{ accounts: { label: string }[] }>();
+    expect(all.accounts.map((a) => a.label)).toEqual(['a1', 'a2', 'b1', ...labels]);
+    const first = await tool('accounts');
+    expect(first.cursor).toBeTruthy();
+    let page = first;
+    const seen: unknown[] = [];
+    for (let i = 0; i < 108; i++) {
+      seen.push(...page.rows.map((row) => row['via']));
+      expect(page.truncated).toBe(!!page.cursor);
+      if (!page.cursor) break;
+      page = await tool('accounts', { cursor: page.cursor });
+    }
+    expect(seen).toEqual(all.accounts.map((a) => a.label));
+    token = (await authenticate()).access_token;
+    expect((await tool('accounts', { cursor: first.cursor })).error).toBe('invalid_cursor');
+    expect(calls).toHaveLength(0);
+  });
   it('reports the current build even for clients with a cached accounts tool', async () => {
     const info = await tool('version');
     const health = await (
@@ -1042,14 +1420,97 @@ describe('Look through owned accounts', () => {
     expect((await tool('read', opts)).error).toBe('invalid_cursor');
     expect(calls).toHaveLength(count);
   });
+  it('reads only live follow events newest first and reviews the actor through the same account', async () => {
+    const opts = { via: 'b1', source: 'follows' };
+    const actor = { ...profile, id: '98', acct: 'alice', note: '<b>Gardens</b>' };
+    const event = {
+      id: '9007199254740993',
+      type: 'follow',
+      created_at: '2026-12-01T12:00:00Z',
+      account: actor,
+    };
+    reply = (url) => {
+      if (url.pathname.endsWith('/notifications')) {
+        expect(url.searchParams.getAll('types[]')).toEqual(['follow']);
+        if (url.searchParams.has('max_id')) return [];
+        return Response.json(
+          [
+            {
+              ...event,
+              id: '9007199254740992',
+              created_at: '2026-11-30T12:00:00Z',
+              account: { ...actor, id: '99', acct: 'other@social.example' },
+            },
+            {
+              ...event,
+              id: '9007199254740994',
+              type: 'follow_request',
+              account: { ...actor, acct: 'hidden' },
+            },
+            { ...event, id: '9007199254740995', type: 'mention', status: { content: 'hidden' } },
+            event,
+            event,
+          ],
+          { headers: { Link: '<https://elsewhere.example/?max_id=777>; rel="next"' } },
+        );
+      }
+      if (url.pathname.endsWith('/relationships'))
+        return [{ id: '98', following: false, followed_by: true }];
+      if (url.pathname.endsWith('/statuses')) return [{ ...post, account: actor }];
+      return actor;
+    };
+    const first = await tool('read', opts);
+    expect(first.rows).toMatchObject([
+      {
+        type: 'follow',
+        handle: { untrusted: 'alice@other.example' },
+        name: { untrusted: 'Reader' },
+        created_at: '2026-12-01T12:00:00.000Z',
+      },
+      { handle: { untrusted: 'other@social.example' } },
+    ]);
+    expect(JSON.stringify(first)).not.toContain('hidden');
+    const refs = [first.rows[0]?.['ref']];
+    expect((await tool('review_people', { via: 'a1', refs })).error).toBe('forbidden_by_policy');
+    expect((await tool('review_people', { refs })).rows[0]).toMatchObject({
+      following: false,
+      followed_by: true,
+      sample: 1,
+    });
+    expect((await tool('read', { ...opts, since: '2026-12-01T00:00:00Z' })).rows).toHaveLength(1);
+    expect(first.cursor).toMatch(/^777\./);
+    expect((await tool('read', { ...opts, cursor: first.cursor })).rows).toEqual([]);
+    expect(calls.at(-1)?.url.searchParams.get('max_id')).toBe('777');
+    expect(
+      calls.every(
+        (c) =>
+          c.method === 'GET' && c.url.hostname === 'other.example' && c.auth === 'Bearer up_b1',
+      ),
+    ).toBe(true);
+    const n = calls.length;
+    for (const bad of [{ via: 'a1' }, { source: 'bookmarks' }, { since: '2026-12-01T00:00:00Z' }])
+      expect((await tool('read', { ...opts, cursor: first.cursor, ...bad })).error).toBe(
+        'invalid_cursor',
+      );
+    expect((await tool('read', { ...opts, boosts: 'exclude' })).error).toBe('invalid_arguments');
+    await env.DB.prepare(
+      "UPDATE owned_accounts SET scopes_granted='read:statuses' WHERE label='b1'",
+    ).run();
+    expect((await tool('read', opts)).error).toBe('insufficient_scope');
+    expect(calls).toHaveLength(n);
+  });
   it('uses the bookmark cursor from Link without following the supplied location', async () => {
     reply = () =>
       Response.json([post], {
         headers: { Link: '<https://external.example/path?max_id=999>; rel="next"' },
       });
     const first = await tool('read', { source: 'bookmarks' });
+    expect(first.truncated).toBe(true);
     expect(first.cursor).toMatch(/^999\./);
-    await tool('read', { source: 'bookmarks', cursor: first.cursor });
+    reply = () => [post];
+    const last = await tool('read', { source: 'bookmarks', cursor: first.cursor });
+    expect(last.truncated).toBe(false);
+    expect(last.cursor).toBeUndefined();
     expect(calls.at(-1)?.url.href).toBe(
       'https://social.example/api/v1/bookmarks?limit=1&max_id=999',
     );

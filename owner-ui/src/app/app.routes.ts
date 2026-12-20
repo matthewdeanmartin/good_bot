@@ -31,7 +31,12 @@ export const routes: Routes = [
     component: ConnectionsPage,
     canActivate: [signedIn],
   },
-  { path: 'courier', title: 'Courier · Good Bot', component: CourierPage, canActivate: [signedIn] },
+  {
+    path: 'courier',
+    title: 'Courier account · Good Bot',
+    component: CourierPage,
+    canActivate: [signedIn],
+  },
   { path: 'control', title: 'Control · Good Bot', component: ControlPage, canActivate: [signedIn] },
   { path: 'audit', title: 'Audit · Good Bot', component: AuditPage, canActivate: [signedIn] },
   { path: '', pathMatch: 'full', redirectTo: 'accounts' },

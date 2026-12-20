@@ -1,3 +1,5 @@
+import { profilePatch } from './courier-setup';
+import type { FollowPlan, RepairPlan } from './courier-setup';
 import { Problems } from './problems';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
@@ -26,12 +28,34 @@ interface Pending {
   verifier: string;
   host: string;
   scopes: string;
-  purpose: 'sign-in' | 'connect' | 'courier';
+  purpose: 'sign-in' | 'connect' | 'courier' | 'moderation' | 'repair' | 'follow';
+  follow?: FollowPlan;
+  repair?: RepairPlan;
   connect?: ConnectForm;
 }
 
 export type Completed =
-  | { purpose: 'courier'; instance: Instance; accessToken: string; client: AppCredentials }
+  | {
+      purpose: 'follow';
+      follow: FollowPlan;
+      instance: Instance;
+      accessToken: string;
+      client: AppCredentials;
+    }
+  | {
+      purpose: 'repair';
+      repair: RepairPlan;
+      instance: Instance;
+      accessToken: string;
+      client: AppCredentials;
+    }
+  | {
+      purpose: 'courier';
+      upgrade: boolean;
+      instance: Instance;
+      accessToken: string;
+      client: AppCredentials;
+    }
   | { purpose: 'sign-in'; instance: Instance; accessToken: string; client: AppCredentials }
   | {
       purpose: 'connect';
@@ -62,12 +86,163 @@ export class MastodonOAuth {
     return `${this.browser.origin()}/callback`;
   }
 
-  async beginCourier(host: string): Promise<void> {
+  async beginCourier(host: string, upgrade = false): Promise<void> {
     await this.begin(
       host,
-      ['read:accounts', 'read:follows', 'read:notifications', 'read:statuses', 'write:statuses'],
-      'courier',
+      [
+        'read:accounts',
+        'read:follows',
+        'read:notifications',
+        ...(upgrade ? ['read:search'] : []),
+        'read:statuses',
+        ...(upgrade ? ['write:mutes'] : []),
+        'write:statuses',
+      ],
+      upgrade ? 'moderation' : 'courier',
     );
+  }
+
+  async beginFollow(plan: FollowPlan) {
+    await this.begin(
+      plan.account.split('@')[1] ?? '',
+      ['read:accounts', 'read:follows', 'write:follows'],
+      'follow',
+      undefined,
+      undefined,
+      plan,
+    );
+  }
+
+  async follow(done: Extract<Completed, { purpose: 'follow' }>, current: FollowPlan | null) {
+    const { instance, accessToken, follow } = done;
+    if (
+      current?.account !== follow.account ||
+      follow.handle !== current.handle ||
+      follow.target !== current.target ||
+      follow.uri !== current.uri ||
+      !current.account.endsWith('@' + instance.host)
+    )
+      throw new OAuthError(
+        'The follow settings changed. Check the Courier account again before continuing.',
+      );
+    const options = {
+      headers: { Authorization: 'Bearer ' + accessToken },
+      redirect: 'error' as const,
+    };
+    const base = instance.baseUrl + '/api/v1/accounts/';
+    const me = await firstValueFrom(
+      this.http.get<{ id: string; acct: string }>(base + 'verify_credentials', options),
+    );
+    if (
+      me.id + '@' + instance.host !== current.account ||
+      me.acct.toLowerCase() + '@' + instance.host !== current.handle
+    )
+      throw new OAuthError(
+        'You signed in as the wrong account. Sign in as ' +
+          current.handle +
+          ' to follow ' +
+          current.target +
+          '.',
+      );
+    const results = await firstValueFrom(
+      this.http.get<
+        { id: string; uri: string; acct: string; moved?: unknown; suspended?: boolean }[]
+      >(base + 'search', {
+        ...options,
+        params: { q: current.target, resolve: 'true', limit: '5' },
+      }),
+    );
+    const target = results.find(
+      (a) =>
+        a.uri === current.uri &&
+        !a.moved &&
+        !a.suspended &&
+        (a.acct.includes('@') ? a.acct : a.acct + '@' + instance.host).toLowerCase() ===
+          current.target,
+    );
+    if (!target || !/^\d{1,40}$/.test(target.id) || target.id === me.id)
+      throw new OAuthError(
+        'Could not verify the exact account ' + current.target + '. No follow request was sent.',
+      );
+    interface Relationship {
+      id: string;
+      following: unknown;
+      requested: unknown;
+    }
+    const [before] = await firstValueFrom(
+      this.http.get<Relationship[]>(base + 'relationships', {
+        ...options,
+        params: { 'id[]': target.id },
+      }),
+    );
+    if (
+      before?.id !== target.id ||
+      typeof before.following !== 'boolean' ||
+      typeof before.requested !== 'boolean'
+    )
+      throw new OAuthError(
+        'Could not check whether Dot already follows this account. No request was sent.',
+      );
+    const after =
+      before.following || before.requested
+        ? before
+        : await firstValueFrom(
+            this.http.post<Relationship>(base + target.id + '/follow', {}, options),
+          );
+    if (after.id !== target.id || (after.following !== true && after.requested !== true))
+      throw new OAuthError('Mastodon could not confirm the follow. Check again before retrying.');
+    return after.following === true
+      ? current.handle + ' now follows ' + current.target + '.'
+      : 'Follow request pending. Sign in as ' +
+          current.target +
+          ' on Mastodon and accept the request from ' +
+          current.handle +
+          '.';
+  }
+
+  async beginRepair(plan: RepairPlan): Promise<void> {
+    const scopes = ['read:accounts'];
+    if (Object.keys(profilePatch(plan)).length) scopes.push('write:accounts');
+    if (plan.checks.includes('notifications')) scopes.push('write:notifications');
+    await this.begin(plan.account.split('@')[1] ?? '', scopes, 'repair', undefined, plan);
+  }
+
+  async repair(
+    done: Extract<Completed, { purpose: 'repair' }>,
+    current: RepairPlan | null,
+  ): Promise<void> {
+    const { instance, accessToken, repair } = done;
+    const mismatch =
+      'The Courier account settings changed or the wrong Mastodon account was selected. Return to the Courier account page and check again.';
+    if (
+      current?.account !== repair.account ||
+      current.handle !== repair.handle ||
+      current.checks.join(',') !== repair.checks.join(',') ||
+      !current.account.endsWith('@' + instance.host)
+    )
+      throw new OAuthError(mismatch);
+    const options = {
+      headers: { Authorization: 'Bearer ' + accessToken },
+      redirect: 'error' as const,
+    };
+    const base = instance.baseUrl + '/api/';
+    const me = await firstValueFrom(
+      this.http.get<{ id: string; acct: string }>(base + 'v1/accounts/verify_credentials', options),
+    );
+    if (
+      me.id + '@' + instance.host !== current.account ||
+      me.acct.toLowerCase() + '@' + instance.host !== current.handle
+    )
+      throw new OAuthError(mismatch);
+    const patch = profilePatch(current);
+    if (Object.keys(patch).length)
+      await firstValueFrom(
+        this.http.patch(base + 'v1/accounts/update_credentials', patch, options),
+      );
+    if (current.checks.includes('notifications'))
+      await firstValueFrom(
+        this.http.patch(base + 'v2/notifications/policy', { for_not_following: 'drop' }, options),
+      );
   }
 
   async beginSignIn(host: string): Promise<void> {
@@ -121,8 +296,30 @@ export class MastodonOAuth {
         connect: pending.connect,
       };
     }
-    if (pending.purpose === 'courier')
-      return { purpose: 'courier', instance, accessToken: token.access_token, client };
+    if (pending.purpose === 'follow' && pending.follow)
+      return {
+        purpose: 'follow',
+        follow: pending.follow,
+        instance,
+        accessToken: token.access_token,
+        client,
+      };
+    if (pending.purpose === 'repair' && pending.repair)
+      return {
+        purpose: 'repair',
+        repair: pending.repair,
+        instance,
+        accessToken: token.access_token,
+        client,
+      };
+    if (pending.purpose === 'courier' || pending.purpose === 'moderation')
+      return {
+        purpose: 'courier',
+        upgrade: pending.purpose === 'moderation',
+        instance,
+        accessToken: token.access_token,
+        client,
+      };
     return { purpose: 'sign-in', instance, accessToken: token.access_token, client };
   }
 
@@ -151,6 +348,8 @@ export class MastodonOAuth {
     scopes: string[],
     purpose: Pending['purpose'],
     connect?: ConnectForm,
+    repair?: RepairPlan,
+    follow?: FollowPlan,
   ): Promise<void> {
     const instance = this.instance(host);
     const scope = scopes.join(' ');
@@ -158,6 +357,8 @@ export class MastodonOAuth {
     const verifier = randomString(48);
     const state = randomString(24);
     const pending: Pending = { state, verifier, host: instance.host, scopes: scope, purpose };
+    if (follow) pending.follow = follow;
+    if (repair) pending.repair = repair;
     if (connect !== undefined) pending.connect = connect;
     this.browser.session.setItem(PENDING_KEY, JSON.stringify(pending));
     const url = new URL(`${instance.baseUrl}/oauth/authorize`);
@@ -170,7 +371,7 @@ export class MastodonOAuth {
       code_challenge: await codeChallenge(verifier),
       code_challenge_method: 'S256',
       // Connecting a second account on the same instance needs a fresh login.
-      force_login: purpose === 'connect' ? 'true' : 'false',
+      force_login: purpose === 'sign-in' ? 'false' : 'true',
     }).toString();
     this.browser.navigate(url.toString());
   }

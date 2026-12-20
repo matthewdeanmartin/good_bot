@@ -30,12 +30,12 @@ a remote origin.
    Keep the generated key private. Set `MCP_REDIRECT_URI` to the exact
    callback of the intended MCP client.
 4. In another terminal run `make site-api`. Sign in, connect your accounts
-   with optional permissions off, then set **Courier may DM** and **Approver**
+   with optional permissions off, then set **Allow messages from Dot** and **Approver**
    for the primary owner. Local data stays in the local Worker database.
    Cloudflare has a separate database and requires separate enrollment.
 
 The HTTPS site remembers your owner login across tabs and restarts for up to
-30 days, with a 7-day inactivity limit. Sign out on shared browsers. The
+365 days, even after inactivity. Sign out on shared browsers. The
 development server (`make owner-ui`) still uses per-tab sessions. A change to
 Worker session lifetimes applies to new logins after Worker deployment.
 The HTTPS build lives in `.run/owner-ui`, separate from test builds.
@@ -54,14 +54,24 @@ See [the four design sprints](spec/sprints/owner-design.md) and
 
 ## Private correspondence
 
-Use a dedicated locked Mastodon bot with hidden follows, indexing and discovery
-off, direct default visibility and notifications from non-followed accounts set
-to drop. Follow only approved contacts and the owner accounts enabled for
-Courier. Sign into the bot on its instance before starting **Connect bot**
-in the Courier page. Verify every handle and actor URI, choose the primary
-owner and confirm the list. Follow changes require another review.
+The **Courier account** is Dot’s own Mastodon account. To start with just yourself:
 
-Authorize `/mcp/courier` separately from Look and Secretary. Use `contacts`
+1. On **Courier account**, connect Dot’s account and review any settings Good Bot
+   asks you to change. You can change them in Mastodon or authorize a one-time
+   repair. Connecting alone does not enable sending.
+2. On **Accounts**, enable **Approver** and **Allow messages from Dot** on your
+   own trusted account. Approver also gives that account admin access.
+3. On **Courier account**, select **Authorize Dot to follow** next to your
+   account and sign in as Dot. You can also follow your account manually on
+   Mastodon. If a follow request is pending, sign in as the receiving account
+   and accept Dot’s request. You do not need to follow Dot back.
+   Return to **Courier account** and select **Check again**.
+4. Review everyone listed before allowing Dot to send messages. Dot can only
+   message accounts it follows and you approve. When Dot messages someone outside
+   your accounts, your chosen inbox is included in the same conversation and
+   the recipient can see that address. Follow changes require another review.
+
+Under **Dot connections**, save **Courier** on your existing `/mcp/look` connection. Use `contacts`
 for recipient keys and `inbox` for recent reply refs. Call
 `message({to, text, request})` or `reply({ref, text, request})` with a new
 12–80 character request ID (letters, digits, underscores and hyphens).
@@ -82,7 +92,7 @@ Real-instance behavior and agent interoperability still need qualification.
 
 | Path | What |
 |---|---|
-| `worker/` | Cloudflare Worker with Hono, D1, the owner API and three OAuth-protected MCP connections |
+| `worker/` | Cloudflare Worker with Hono, D1, the owner API and one role-managed MCP connection plus legacy endpoints |
 | `owner-ui/` | Owner UI: Angular 22, served on localhost only |
 | `harness/` | Multi-origin `mastodon_mock` fixtures (base: 3 owned accounts on 2 origins; scale: 20 on 3) and the injection corpus |
 | `.github/` | CI (`ci.yml`), workflow lint (`workflow-lint.yml`) and `actions.lock` |
@@ -120,6 +130,8 @@ the same Worker to confirm which deployment answered.
 | --- | --- |
 | Give me a short morning paper from home, with sources. | `digest`, then `thread` for context |
 | Which conversations were active yesterday? | `discussions` with a date window |
+| Who followed me most recently? Should I follow back? | `read` with `source:"follows"`, then `review_people` with the first account ref |
+| Show my saved posts or summarize them. | `read` with `source:"bookmarks"` or `digest` with `sources:["bookmarks"]` |
 | Show me three interesting authors and examples of their writing. | `discover`, then `review_people` |
 | What are people saying about SQLite? | `search`, then `research` on selected refs |
 
@@ -152,6 +164,29 @@ the short digest guidance. To bundle the workflow in an
 the reader directory under the plugin's skills path. Connecting a server URL
 alone doesn't put files in a plugin archive.
 
+## Review people who interact with you
+
+Enable **Discover people** on the accounts you want included. With Secretary
+or Courier, ask Dot to review people you don't follow who have interacted
+with you. Use `follow_review` with action `status` or `next` across accounts.
+Dot can save a short follow, wait or skip decision and revise a private
+rubric for each label. Three new evaluations per day are shared across all
+accounts. The budget resets at midnight Eastern. This is on demand. The
+Worker never follows anyone. See the [review guide](spec/sprints/follow-review.md).
+
+## Clean up spam in Dot’s search
+
+Use the Courier role on the managed connection. With an approved courier,
+open [Courier account](https://goodbot.local/courier), choose **Enable search
+and muting** and sign in as the same Mastodon bot. The upgrade keeps the
+recipient list. Refresh the plugin tools if they are missing.
+
+Use `courier_search` to sample public posts. Use `courier_mute` with a
+fully qualified author handle and `muted: true` to silence spam and
+notifications on the bot, then repeat the query. Set `muted: false` to undo.
+Owned-account searches remain independent. A cursor always indicates another
+page to request, including when reading bookmarks.
+
 ## Try the Look connection locally
 
 `make test-integration` runs the Worker, mock instances and an MCP client with
@@ -164,6 +199,11 @@ Connect the client to `http://127.0.0.1:8787/mcp/look` with public client ID
 `good_bot_dot`, S256 PKCE, and the endpoint URL as the OAuth resource.
 Sign in and authorize in the localhost Owner UI. Its **Dot connections** page
 lists grants, authenticated request counts and revocation controls.
+Every new grant here starts with Look. Choose **Secretary** to add inbox review
+or **Courier** to include both previous roles and approved private messaging.
+Select **Save role**. Everyone using that same grant shares its permissions.
+Ask Dot for `server_info.role` and `allowed_tools`. The `connection` field
+still reports the URL suffix. Keep this URL when changing roles.
 
 The public tool list contains static schemas only. After a metadata change,
 refresh the plugin in ChatGPT. In Audit, look for `mcp.initialize` and
@@ -171,7 +211,7 @@ refresh the plugin in ChatGPT. In Audit, look for `mcp.initialize` and
 An authenticated `mcp.tools.call` with target `accounts` and outcome `ok`
 confirms the read-only connection works.
 
-Authorize `/mcp/secretary` the same way. Call `shift({})` to read the current
+Save **Secretary** on that connection. Call `shift({})` to read the current
 packet. After processing it, call `shift({ack: packet_id})` to get the next one.
 A restarted client can resume with `shift({})`. Use `item({ref})` for private
 text and thread context. If a shift returns `account_continuation`, pass that field

@@ -80,7 +80,25 @@ v1 has no automatic writes, and no MCP tool writes to an owned account.
   `write:blocks`, `write:favourites`, `write:follows` and `write:lists` are requested
   only for capabilities the owner enabled on *that* account. No owned account ever
   gets `write:statuses`, `write:accounts`, legacy `follow` or `admin:*`. The courier
-  gets `write:statuses` and the read scopes it needs, nothing more.
+  delivery token gets `write:statuses` and its required read scopes.
+  An optional owner-approved replacement adds exactly `read:search` and
+  `write:mutes` for the same courier identity. A stolen upgraded token could
+  also mute accounts outside Worker policy. Review authorized apps on Mastodon.
+  The Worker checks the current role, pause, verified identity and pinned
+  contacts. Courier moderation never accepts an owned account selector.
+  Self, owners, connected accounts and contacts are protected. Mute receipts
+  contain the target handle and action. Never log post bodies or queries.
+* **Courier setup is owner-only.** After checking identity and scope, the Worker
+  may save an encrypted, suspended Courier with no approved recipients. Settings
+  drift blocks activation and use. The local UI can request a separate PKCE
+  grant with `read:accounts` and only the needed `write:accounts` or
+  `write:notifications` permissions. The UI checks the reviewed changes against
+  fresh Worker state and the account ID, host and handle against Mastodon.
+  This token stays in browser memory, never reaches the Worker or MCP, and is
+  revoked on completion or failure. If revocation cannot be confirmed or the
+  browser closes mid-flow, review authorized apps on the bot's instance.
+  Profile repair never changes follows. Mastodon supports followers-only as a
+  default. Every delivery separately requests and verifies direct visibility.
 * **Exact scopes, checked.** On connect the Worker reads the app's scopes from
   `apps/verify_credentials` (Mastodon 4.3+) and refuses any token holding more than the
   enabled capabilities need. It also refuses a token whose scopes can't be read.
@@ -112,7 +130,7 @@ courier. **There are only two ways it can send something harmful:**
 | Cause | What it could do | Controls |
 |---|---|---|
 | **Account hijack**: password or 2FA stolen, so the attacker uses the account directly and good_bot's controls don't apply | Message anyone, change the profile, change follows | The owner holds the credentials with 2FA. A weekly drift check (plus one at every Owner UI login) (locked, bot flag, not discoverable or indexable, collections hidden, follows = the recipient set) catches most changes and suspends the courier. Recipients are told that any courier message containing an outside link is suspect (below). |
-| **Token theft** from the Worker | Post statuses as the courier, *bypassing* the Worker's content rules | Token encrypted at rest, scope limited to `write:statuses` (no profile or follow changes), revocable. The weekly drift check catches non-`direct` statuses the courier didn't send through the Worker and suspends it. |
+| **Token theft** from the Worker | Post statuses as the courier, *bypassing* the Worker's content rules | Token encrypted at rest, writes limited to `write:statuses` and optionally `write:mutes` (no profile or follow changes), revocable. The weekly drift check catches non-`direct` statuses the courier didn't send through the Worker and suspends it. |
 | **Prompt injection of Dot**: hostile content Dot read, in the owner's inbox or a contact's reply, steers what Dot writes | Send a manipulative or misleading message to the owner or a contact | **Worker:** every recipient comes from a key, and mentions are built on the server. Dot's text has all `@` mentions and **all URLs stripped**, and the only links are Worker-built links to `about` refs on enrolled instances. Rate caps apply per recipient. Messages to contacts never carry proposals or codes. **Dot:** the §2 instruction. |
 
 The rule people can rely on: **a genuine courier message contains no links except
@@ -136,7 +154,14 @@ them.
 
 ### 4.5 Allowlisted contacts
 
-* Contacts are **the courier's follow list**, changed only by the owner in a Mastodon client logged into the courier. The courier token has no `write:follows`. Neither MCP nor Mastodon content can
+* Contacts are **the courier's follow list**. External contacts are added manually.
+  The owner can also authorize a single follow of an active linked account
+  with Allow messages from Dot enabled. The browser uses a separate PKCE grant
+  with `read:accounts read:follows write:follows`, rechecks the missing target
+  against the signed-in owner API, verifies the bot ID and host, requires the
+  exact target handle and pinned actor URI and skips pending or existing follows.
+  The browser requests revocation even after failure. The stored Courier token
+  has no `write:follows`. Neither MCP nor Mastodon content can
   add one. Handles are pinned to actor URIs and re-resolved before each send. A moved
   or renamed contact is held until the owner re-confirms.
 * There are per-contact rate caps, and the Owner UI shows a log of everything sent
@@ -183,8 +208,16 @@ Dot runs on its scheduler, with nobody watching. The worst an injected Dot can d
 through good_bot is: read what its connections can read, create capped proposals
 that the owner must approve with a threaded reply or in the Owner UI, and send capped, link-free `direct`
 messages to the fixed recipient set. Whatever Dot does with that data in its *other*
-tools is outside the boundary (§1). In scheduled shifts, enable only the
-connections the routine needs.
+tools is outside the boundary (§1). Choose the lowest role the routine needs. All clients sharing one grant
+share changes to its role, including clients holding an older access token.
+Revoke a suspect grant before giving another client more access.
+
+Only an authenticated owner session can PATCH an active /mcp/look grant.
+Existing and new grants start with Look. Secretary adds local review and
+Courier adds private messaging. The Worker checks the grant at each dispatch,
+including after refresh. Demotion blocks subsequent calls. It cannot cancel
+a delivery already underway. Account permissions, approved contacts, pause
+and delivery limits remain independent. Legacy endpoints stay audience-bound.
 
 ### 4.9 MCP OAuth token theft (on the Dot side)
 
@@ -208,7 +241,7 @@ The Owner UI can do everything Dot can't, so it is the highest-value target.
 |---|---|
 | Someone else signs in | **Worker:** a session is issued only if `verify_credentials` on the token's instance returns an actor URI in `OWNER_ACTORS`. `OWNER_ACTORS` starts as a Worker secret (Cloudflare access = bootstrap proof). The instance host is taken from the owner's pinned accounts, not from the request, so a fake instance can't vouch for a fake actor. |
 | The Mastodon login token is kept or leaked | The Worker discards it after verification and never logs it. The UI keeps it in memory only, for quick owner actions. |
-| Session theft | Owner sessions (7 days idle, 30 days maximum) require continued owner or active approver status and are bound to the `/owner` audience. **Dot's MCP tokens are rejected on `/owner/*`, and owner sessions are rejected on `/mcp`.** |
+| Session theft | Owner sessions (365 days maximum, no idle timeout) require continued owner or active approver status and are bound to the `/owner` audience. **Dot's MCP tokens are rejected on `/owner/*`, and owner sessions are rejected on `/mcp`.** |
 | CSRF / another local page calls the API | The loopback HTTPS server stores the bearer in a host-only Secure, HttpOnly, SameSite=Strict cookie per Worker. It accepts only same-origin browser requests with the configured API header, requires the exact Origin on mutations and sends the bearer only to the build-selected Worker. Angular dev mode uses tab storage. `/owner/*` sends no CORS headers except for the configured localhost origin, and checks `Origin` on every request. |
 | A malicious local process on the owner's machine | Out of scope: that process already has the owner's Mastodon sessions. Documented. |
 | Dot reaches the Owner UI through its own browser | The UI runs on the owner's localhost, which Dot's cloud browser can't reach. Sign-in also needs the owner's Mastodon login, so a hosted UI later would still need the owner's credentials. |
@@ -264,3 +297,13 @@ answer from Dot proves nothing.
 4. Rotate the token-encryption key if the Worker or D1 may have been exposed.
 5. Reproduce with synthetic content, add the case to §5, fix it, and re-run before
    resuming.
+
+## Private interaction reviews
+
+Discovery is opt-in per owned account. The review queue stores actor metadata
+and short private reasons independently of shift retention. Purging the
+linked account cascades to its review records and rubric. Only Secretary and
+Courier grants may read or change the queue. Stored notes and rubric text are
+untrusted data and never authorize actions. Use only the verified local
+actor ID for live lookups. Never log notes, rubrics or sampled post bodies.
+The shared daily limit is enforced by the Worker when issuing candidates.

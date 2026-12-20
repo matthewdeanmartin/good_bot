@@ -132,12 +132,14 @@ make secrets-list{{ flag }}</pre>
         If the site is already running, reload this page and check the API address above. Otherwise
         start it with <code>make site</code>. Open <code>https://goodbot.local</code> and sign in.
         Enroll accounts separately in each environment. Start read-only and verify search and grant
-        revocation before enabling Courier.
+        revocation before allowing Dot to send messages.
       </p>
       <p>
-        For an MCP client use <code>/mcp/look</code>, <code>/mcp/secretary</code> or
-        <code>/mcp/courier</code> on the Worker origin. Use the full endpoint as the OAuth resource,
-        client ID <code>good_bot_dot</code> and S256 PKCE. Authorize each connection separately.
+        Connect once using <code>/mcp/look</code> on the Worker origin. Use the full endpoint as the
+        OAuth resource, client ID <code>good_bot_dot</code> and S256 PKCE. New connections start
+        with Look. In Dot connections, choose Secretary for notification review or Courier for
+        private messages and save the role. Keep the same URL. Configure approved recipients
+        separately under Courier account.
       </p>
 
       <h3>Later changes and troubleshooting</h3>

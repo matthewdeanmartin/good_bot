@@ -67,7 +67,7 @@ export function packet(
 ) {
   const structuredContent = {
     rows,
-    truncated,
+    truncated: truncated || !!cursor,
     ...(cursor ? { cursor } : {}),
     ...(build ? { build } : {}),
     ...(coverage ? { coverage } : {}),

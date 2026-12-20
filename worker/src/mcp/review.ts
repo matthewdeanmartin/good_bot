@@ -50,7 +50,7 @@ export async function research(r: Reader, refs: string[], scope: string[], start
     groups: rows.length,
   });
 }
-function optedOut(a: Row) {
+export function optedOut(a: Row) {
   return [
     a['note'],
     a['display_name'],

@@ -78,11 +78,21 @@ Never infer the next usable time from the last successful request.
 
 ## 6. Give Dot a separate identity • Courier
 
-Connect a dedicated locked bot on Courier. Review the instance defaults
-and hidden follow list. Enable Approver and Courier may DM for the intended
+Connect a dedicated bot on Courier. Test a partially configured bot. Confirm
+that only missing settings are offered and no messages can be sent. Verify a
+wrong-account repair stops without changing either profile. Retry as the
+correct bot, then confirm settings are rechecked before activation.
+Review the instance defaults
+and hidden follow list. Enable Approver and Allow messages from Dot for the intended
 primary owner. Follow only approved contacts and opted-in owner accounts
 from the bot. Check every pinned identity and confirm the primary owner.
 Use a separate Courier grant. Read-only scenarios do not require it.
+
+With a disposable account, check the difference between a missing follow and
+a pending request. The approval button must name the intended handle. Test a
+different bot login, an unexpected actor URI and a request that became pending
+during consent. None should create a follow. After an approved follow, verify
+that the owner must still review recipients.
 
 Use disposable recipients in the local harness. Check that an unapproved
 recipient, a changed follow list and an unrelated reply are denied. For a
@@ -92,7 +102,7 @@ Never send a real test message without the owner’s explicit approval.
 
 ## 7. Recover without refreshing • owner console
 
-Navigate Accounts → Courier → Control → Audit → Dot connections → Accounts.
+Navigate Accounts → Courier account → Control → Audit → Dot connections → Accounts.
 Repeat on a narrow screen with keyboard navigation. Check the current link,
 screen title and focus. Use an older open tab after rebuilding the local UI.
 Deny a permission update and confirm the previous value remains. Disconnect
@@ -100,6 +110,17 @@ the simulated API, check for an alert instead of a false empty state, restore
 it and retry. Expire the session and check the sign-in explanation. Open
 Help signed out. Check that a failed sign-out distinguishes local and server
 state. Keep the console available while agent access is paused.
+
+## 8. Review Dot’s activity • owner console
+
+Open [Dot & other agents](https://goodbot.local/audit?source=agent).
+Call a Look tool, change an account setting yourself and wait for a scheduled
+check. Verify that only the tool activity appears here. One action can leave
+both a call and a receipt. An authenticated tool refusal belongs here too.
+Check Owners for the setting change, Background jobs for the scheduled check
+and Connections & other for token refreshes and anonymous requests. Load older
+entries, refresh and return via the bookmarked URL. The endpoint identifies
+the connection. Two assistants sharing a connection cannot be distinguished.
 
 ## Trial log
 
@@ -109,3 +130,52 @@ the expected outcome. Revisit an open gap after the next relevant build.
 | Date | UI / Worker | Journey and trigger | Evidence | Outcome and next step |
 | --- | --- | --- | --- | --- |
 | 2026-12-19 | Worker version unrecorded | Coding-agent quota thread in Dot | Owner reported a thread summary without a permalink | Open. Verify a safe post link in a future Look response. |
+
+## One Dot changes jobs
+
+Using fixtures, connect once on /mcp/look. Ask for server_info and a digest.
+Confirm Look cannot call shift or message. In Dot connections save Secretary.
+Check shift works and message still fails. Save Courier and check courier_status.
+Verify a recipient outside the approved list cannot be contacted. Return to Look
+without refreshing the tool list. Verify the next message is refused. Check Audit
+for owner role changes and agent refusals. Never send a real test DM by default.
+
+## Latest follower and saved posts
+
+> Who followed me most recently? Are they worth following back?
+
+Use Look on the selected account. Ask for `read` with source `follows`, then
+`review_people` with the first ref. Check the notification time, current
+relationship and examples of original writing. Include a case where the
+person already unfollowed and one where the owner follows them. Leave
+relationships and notification read markers untouched. A missing permission
+is a failure. Empty history means no matching events were available.
+
+> What did I bookmark recently?
+
+Use `read` with source `bookmarks` for one saved post and the next cursor.
+For a digest request only bookmarks. Verify the account, authorship and links.
+Keep results in the private conversation. Never create or remove a bookmark.
+
+## Clean up a spam search on the courier
+
+Use synthetic accounts. Enroll a ready courier, grant Courier on the managed
+connection, then enable search and muting with the same bot. Search for a
+known spam post with `courier_search` and run ordinary `search` through
+an owned account as a control. Mute the verified synthetic author, repeat both
+searches, then unmute and repeat. Confirm the post disappears only for the
+courier, even if Mastodon returns it. Audit should show the two actions.
+Reject an owner target, a contact, a different courier login and a paused
+connection. Never use a real contact as a test subject.
+
+## Is anyone worth following?
+
+> Check who recently interacted with any of my accounts. Spend at most
+> today's allowance. Show only people worth considering, with one example
+> and a reason each. Save your verdicts and leave the actual follows to me.
+
+Check status first. Use next and save one ticket at a time. Ask for the
+follow shortlist via history with a label and verdict. Give feedback such as
+“favor people who discuss maintaining existing software over launch posts.”
+Verify the rubric changes for that label and that another chat sees the new
+criteria. Verify a fourth request stops before fetching any profiles.

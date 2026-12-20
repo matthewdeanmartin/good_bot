@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `3244`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4670`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -17,10 +17,14 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "List owned accounts and labels.",
+      "description": "List owned accounts by label. Pass the returned cursor for more.",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "cursor": {
+            "type": "string",
+          },
+        },
         "required": [],
         "type": "object",
       },
@@ -44,7 +48,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read home, bookmarks, local, tag:<tag>, list:<name> or account:<ref>. Use via for an account label. replies=self keeps originals and self-replies, none keeps originals. boosts=exclude hides boosts. Defaults include all. Repeat filters with cursor.",
+      "description": "Read home, bookmarks (saved posts), follows (newest follow notifications, pass ref to review_people), local, tag:<tag>, list:<name> or account:<ref>. via selects account label. Posts: replies=self keeps originals and self-replies, none hides replies. boosts=exclude hides boosts. Repeat filters with cursor.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -534,42 +538,8 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Running MCP server, environment, release, build and tools for this connection.",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "type": "object",
-      },
-      "name": "server_info",
-      "securitySchemes": [
-        {
-          "scopes": [],
-          "type": "oauth2",
-        },
-      ],
-    },
-  ],
-}
-`;
-
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 2`] = `
-{
-  "tools": [
-    {
-      "_meta": {
-        "securitySchemes": [
-          {
-            "scopes": [],
-            "type": "oauth2",
-          },
-        ],
-      },
-      "annotations": {
-        "readOnlyHint": true,
-      },
       "description": "Check opted-in secondary accounts for meaningful unread DMs and replies. After-marker replies are review only.",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
           "cursor": {
@@ -578,7 +548,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
           "since": {
             "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
             "type": "string",
           },
           "via": {
@@ -614,7 +583,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       },
       "description": "Record an explicit candidate pass or a surfaced attention item as seen, or restore it. Only changes Good Bot.",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
           "action": {
@@ -662,9 +630,74 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": false,
       },
+      "description": "Review interactions. status or next across accounts or via label (3/day total). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "status",
+              "next",
+              "save",
+              "history",
+              "rubric",
+            ],
+            "type": "string",
+          },
+          "cursor": {
+            "maxLength": 84,
+            "type": "string",
+          },
+          "text": {
+            "maxLength": 400,
+            "minLength": 1,
+            "type": "string",
+          },
+          "ticket": {
+            "maxLength": 32,
+            "type": "string",
+          },
+          "verdict": {
+            "enum": [
+              "follow",
+              "wait",
+              "skip",
+            ],
+            "type": "string",
+          },
+          "via": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "action",
+        ],
+        "type": "object",
+      },
+      "name": "follow_review",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": false,
+      },
       "description": "Resume the current shift. Pass its packet ID as ack to acknowledge delivered items and get the continuation, or as start to begin the next shift.",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
           "account_continuation": {
@@ -719,7 +752,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       },
       "description": "Read a triage item and its locally collected thread context. Use next_offset to continue a long body.",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
           "offset": {
@@ -754,42 +786,8 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
         ],
       },
-      "annotations": {
-        "readOnlyHint": true,
-      },
-      "description": "Running MCP server, environment, release, build and tools for this connection.",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "type": "object",
-      },
-      "name": "server_info",
-      "securitySchemes": [
-        {
-          "scopes": [],
-          "type": "oauth2",
-        },
-      ],
-    },
-  ],
-}
-`;
-
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 3`] = `
-{
-  "tools": [
-    {
-      "_meta": {
-        "securitySchemes": [
-          {
-            "scopes": [],
-            "type": "oauth2",
-          },
-        ],
-      },
       "description": "Approved recipient keys",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
           "offset": {
@@ -819,7 +817,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       },
       "description": "Read pause and readiness",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {},
         "type": "object",
@@ -843,7 +840,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       },
       "description": "Recent direct replies, untrusted",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
           "offset": {
@@ -873,7 +869,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       },
       "description": "Send direct to one contact key. Reuse request on retries.",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
           "request": {
@@ -916,7 +911,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       },
       "description": "Direct reply to a courier inbox ref. Reuse request on retries.",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
           "ref": {
@@ -960,7 +954,563 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Running MCP server, environment, release, build and tools for this connection.",
+      "description": "Search public posts as the courier, excluding muted authors.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "q": {
+            "maxLength": 160,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "q",
+        ],
+        "type": "object",
+      },
+      "name": "courier_search",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": false,
+      },
+      "description": "Courier only. Mute a spam handle (user@host) or set muted=false to undo.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "handle": {
+            "maxLength": 260,
+            "pattern": "^@?[a-z0-9_]+@[a-z0-9.-]+$",
+            "type": "string",
+          },
+          "muted": {
+            "type": "boolean",
+          },
+        },
+        "required": [
+          "handle",
+          "muted",
+        ],
+        "type": "object",
+      },
+      "name": "courier_mute",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Check current role, allowed_tools, environment, release and build.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object",
+      },
+      "name": "server_info",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+  ],
+}
+`;
+
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 2`] = `
+{
+  "tools": [
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Check opted-in secondary accounts for meaningful unread DMs and replies. After-marker replies are review only.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "pattern": "^\\d{1,20}\\.[A-Za-z0-9_-]{43}$",
+            "type": "string",
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string",
+          },
+          "via": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "via",
+        ],
+        "type": "object",
+      },
+      "name": "attention",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": false,
+      },
+      "description": "Record an explicit candidate pass or a surfaced attention item as seen, or restore it. Only changes Good Bot.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "pass",
+              "seen",
+              "restore",
+            ],
+            "type": "string",
+          },
+          "ref": {
+            "pattern": "^[ri]_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
+          "via": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "via",
+          "ref",
+          "action",
+        ],
+        "type": "object",
+      },
+      "name": "review_decision",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": false,
+      },
+      "description": "Review interactions. status or next across accounts or via label (3/day total). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "status",
+              "next",
+              "save",
+              "history",
+              "rubric",
+            ],
+            "type": "string",
+          },
+          "cursor": {
+            "maxLength": 84,
+            "type": "string",
+          },
+          "text": {
+            "maxLength": 400,
+            "minLength": 1,
+            "type": "string",
+          },
+          "ticket": {
+            "maxLength": 32,
+            "type": "string",
+          },
+          "verdict": {
+            "enum": [
+              "follow",
+              "wait",
+              "skip",
+            ],
+            "type": "string",
+          },
+          "via": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "action",
+        ],
+        "type": "object",
+      },
+      "name": "follow_review",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": false,
+      },
+      "description": "Resume the current shift. Pass its packet ID as ack to acknowledge delivered items and get the continuation, or as start to begin the next shift.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "account_continuation": {
+            "additionalProperties": false,
+            "properties": {
+              "offset": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer",
+              },
+              "packet": {
+                "pattern": "^p_[A-Za-z0-9_-]{16}$",
+                "type": "string",
+              },
+            },
+            "required": [
+              "packet",
+              "offset",
+            ],
+            "type": "object",
+          },
+          "ack": {
+            "pattern": "^p_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
+          "start": {
+            "pattern": "^p_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "shift",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Read a triage item and its locally collected thread context. Use next_offset to continue a long body.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "maximum": 262144,
+            "minimum": 0,
+            "type": "integer",
+          },
+          "ref": {
+            "pattern": "^i_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
+        },
+        "required": [
+          "ref",
+        ],
+        "type": "object",
+      },
+      "name": "item",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Check current role, allowed_tools, environment, release and build.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object",
+      },
+      "name": "server_info",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+  ],
+}
+`;
+
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 3`] = `
+{
+  "tools": [
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "description": "Approved recipient keys",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "maximum": 30,
+            "minimum": 0,
+            "type": "integer",
+          },
+        },
+        "type": "object",
+      },
+      "name": "contacts",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "description": "Read pause and readiness",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object",
+      },
+      "name": "courier_status",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "description": "Recent direct replies, untrusted",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "maximum": 40,
+            "minimum": 0,
+            "type": "integer",
+          },
+        },
+        "type": "object",
+      },
+      "name": "inbox",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "description": "Send direct to one contact key. Reuse request on retries.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "pattern": "^[a-zA-Z0-9_-]{12,80}$",
+            "type": "string",
+          },
+          "text": {
+            "maxLength": 400,
+            "minLength": 1,
+            "type": "string",
+          },
+          "to": {
+            "pattern": "^[a-f0-9]{20}\\.\\d{1,40}$",
+            "type": "string",
+          },
+        },
+        "required": [
+          "to",
+          "text",
+          "request",
+        ],
+        "type": "object",
+      },
+      "name": "message",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "description": "Direct reply to a courier inbox ref. Reuse request on retries.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "pattern": "^[a-f0-9]{20}\\.\\d{1,40}$",
+            "type": "string",
+          },
+          "request": {
+            "pattern": "^[a-zA-Z0-9_-]{12,80}$",
+            "type": "string",
+          },
+          "text": {
+            "maxLength": 400,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "ref",
+          "text",
+          "request",
+        ],
+        "type": "object",
+      },
+      "name": "reply",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Check current role, allowed_tools, environment, release and build.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},

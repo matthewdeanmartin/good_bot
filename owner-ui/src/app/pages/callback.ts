@@ -1,3 +1,4 @@
+import { followPlan, repairPlan, courierProblem } from '../core/courier-setup';
 import { Notice } from '../ui/notice';
 import { feedback } from '../core/feedback';
 import type { OnInit } from '@angular/core';
@@ -25,10 +26,19 @@ const MESSAGES: Readonly<Record<string, string>> = {
   imports: [RouterLink, Notice],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (error(); as message) {
+    @if (followResult(); as result) {
+      <h2>Courier account</h2>
+      <app-notice>{{ result }}</app-notice>
+      <p>You don’t need to follow Dot back. You still choose who Dot can message.</p>
+      <a class="usa-link" routerLink="/courier">Check the Courier account again</a>
+    } @else if (error(); as message) {
       <h2>That didn't work</h2>
       <app-notice kind="error">{{ message }}</app-notice>
-      <a class="usa-link" routerLink="/">Back</a>
+      @if (isCourier()) {
+        <a class="usa-link" routerLink="/courier">Back to Courier account</a>
+      } @else {
+        <a class="usa-link" routerLink="/">Back</a>
+      }
     } @else {
       <p role="status">Finishing with your instance…</p>
     }
@@ -39,6 +49,8 @@ export class CallbackPage implements OnInit {
   private readonly api = inject(OwnerApi);
   private readonly router = inject(Router);
   private readonly browser = inject(Browser);
+  protected readonly followResult = signal('');
+  protected readonly isCourier = signal(false);
   protected readonly error = signal<string | null>(null);
 
   ngOnInit(): void {
@@ -49,9 +61,52 @@ export class CallbackPage implements OnInit {
     const params = new URLSearchParams(this.browser.search());
     try {
       const done = await this.oauth.complete(params);
-      if (done.purpose === 'courier') {
+      if (done.purpose === 'follow') {
+        this.isCourier.set(true);
         try {
-          await this.api.courier({ instance: done.instance.host, access_token: done.accessToken });
+          const current = followPlan(await this.api.courier(), {
+            handle: done.follow.target,
+            uri: done.follow.uri,
+          });
+          this.followResult.set(await this.oauth.follow(done, current));
+        } catch (err) {
+          this.error.set(
+            feedback(
+              err,
+              'Could not confirm whether Dot followed this account. Check the Courier account again before retrying.',
+            ),
+          );
+        } finally {
+          await this.oauth.revoke(done.instance, done.client, done.accessToken);
+        }
+        return;
+      }
+      if (done.purpose === 'repair') {
+        this.isCourier.set(true);
+        try {
+          await this.oauth.repair(done, repairPlan(await this.api.courier()));
+        } catch (err) {
+          this.error.set(
+            feedback(
+              err,
+              'Setup could not finish. Some settings may have changed. Return to the Courier account page to check before retrying.',
+            ),
+          );
+          return;
+        } finally {
+          await this.oauth.revoke(done.instance, done.client, done.accessToken);
+        }
+        await this.router.navigateByUrl('/courier');
+        return;
+      }
+      if (done.purpose === 'courier') {
+        this.isCourier.set(true);
+        try {
+          await this.api.courier({
+            instance: done.instance.host,
+            access_token: done.accessToken,
+            ...(done.upgrade ? { upgrade: true } : {}),
+          });
         } catch (err) {
           await this.oauth.revoke(done.instance, done.client, done.accessToken);
           throw err;
@@ -80,7 +135,10 @@ export class CallbackPage implements OnInit {
       );
     } catch (err) {
       this.error.set(
-        err instanceof ApiError ? (MESSAGES[err.code] ?? `Error: ${err.code}`) : feedback(err),
+        err instanceof ApiError
+          ? (MESSAGES[err.code] ??
+              (this.isCourier() ? courierProblem(err.code) : `Error: ${err.code}`))
+          : feedback(err),
       );
     }
   }

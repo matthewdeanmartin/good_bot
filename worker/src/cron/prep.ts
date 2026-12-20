@@ -1,4 +1,4 @@
-import { mastodonRead, UpstreamError, verifyCredentials } from '../mastodon/client';
+import { MAX_BYTES, mastodonRead, UpstreamError, verifyCredentials } from '../mastodon/client';
 import { parseInstance } from '../mastodon/instance';
 import { credentials } from '../owner/accounts';
 import { readOwnerConfig } from '../owner/config';
@@ -8,7 +8,6 @@ import { commitPage, loadCursor } from './pages';
 import type { Job } from './pages';
 import { notificationTypes } from './triage';
 import type { Stream } from './triage';
-import { audit } from '../audit';
 
 const day = 86400;
 export async function enqueueTick(
@@ -17,6 +16,16 @@ export async function enqueueTick(
   tick: number,
 ) {
   await db.batch([
+    db
+      .prepare(
+        'DELETE FROM follow_candidates WHERE reviewed_at IS NULL AND last_touch<? AND ticket IS NULL',
+      )
+      .bind(tick - 90 * day),
+    db
+      .prepare(
+        "UPDATE follow_candidates SET ticket=NULL WHERE ticket IS NOT NULL AND day<date(?, 'unixepoch', '-2 days')",
+      )
+      .bind(tick),
     db.prepare('DELETE FROM shift_packets WHERE created_at<=?').bind(tick - 7 * day),
     db.prepare('DELETE FROM items WHERE acked_at<=?').bind(tick - 37 * day),
     db.prepare(
@@ -110,7 +119,6 @@ export async function poll(env: Env, j: Job, deps: Deps) {
     }
     for (const stream of ['notifications', 'conversations'] as const) {
       stage = stream;
-      let pageSize = 40;
       const limit = stream === 'notifications' ? 3 : 1;
       for (let page = 0; page < limit; page++) {
         const state = await loadCursor(db, j, stream);
@@ -121,13 +129,25 @@ export async function poll(env: Env, j: Job, deps: Deps) {
         )
           break;
         const received = deps.now();
+        let pageSize = state.page_size;
+        let bytes = MAX_BYTES;
         const params = new URLSearchParams({ limit: String(pageSize), min_id: state.position });
         if (stream === 'notifications')
           for (const kind of notificationTypes) params.append('types[]', kind);
         // Retry the same cursor within the existing host and token budgets.
         const fetchPage = () =>
           request((h) =>
-            mastodonRead(deps.fetch, instance.baseUrl, creds.token, '/api/v1/' + stream, params, h),
+            mastodonRead(
+              deps.fetch,
+              instance.baseUrl,
+              creds.token,
+              '/api/v1/' + stream,
+              params,
+              h,
+              (n) => {
+                bytes = n;
+              },
+            ),
           );
         let result;
         for (;;) {
@@ -142,19 +162,21 @@ export async function poll(env: Env, j: Job, deps: Deps) {
               retryAt > deps.now()
             )
               throw error;
-            pageSize = Math.max(1, Math.floor(pageSize / 4));
+            pageSize = Math.max(1, Math.floor(pageSize / 2));
             params.set('limit', String(pageSize));
-            await audit(db, deps.now(), {
-              owner: j.owner,
-              actor: 'cron',
-              action: 'poll.' + stage,
-              target: j.account,
-              outcome: 'retry',
-              detail: 'oversized',
-            });
           }
         }
         const { value: raw, headers } = result;
+        // Only grow for a busy stream. Leave headroom for larger rows and
+        // avoid probing a recently rejected size on every scheduled run.
+        const grow =
+          pageSize === state.page_size &&
+          received >= state.grow_after &&
+          Array.isArray(raw) &&
+          raw.length === pageSize &&
+          bytes <= MAX_BYTES / 3 &&
+          (state.tick === j.tick ? state.pages + 1 : 1) === limit;
+        const nextSize = grow ? Math.min(40, pageSize * 2) : pageSize;
         polled = true;
         if (
           !(await commitPage(
@@ -167,6 +189,7 @@ export async function poll(env: Env, j: Job, deps: Deps) {
             ownedId,
             received,
             pageSize,
+            nextSize,
           ))
         )
           break;

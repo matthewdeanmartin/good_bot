@@ -32,13 +32,14 @@ export interface MastodonAccount {
 }
 
 const TIMEOUT_MS = 10_000;
-const MAX_BYTES = 256 * 1024;
+export const MAX_BYTES = 256 * 1024;
 
 export async function call(
   fetchFn: Fetch,
   url: string,
   init: RequestInit = {},
   onHeaders?: (headers: Headers) => void,
+  onBytes?: (bytes: number) => void,
 ): Promise<unknown> {
   let res: Response;
   try {
@@ -80,6 +81,7 @@ export async function call(
     if (error instanceof UpstreamError) throw error;
     throw new UpstreamError('unavailable', undefined, 'body_read');
   }
+  onBytes?.(bytes);
   try {
     return JSON.parse(text);
   } catch {
@@ -99,10 +101,11 @@ export function mastodonRead(
   path: string,
   params: URLSearchParams,
   onHeaders?: (headers: Headers) => void,
+  onBytes?: (bytes: number) => void,
 ) {
   if (!path.startsWith('/api/') || new URL(path, base).origin !== base)
     throw new UpstreamError('bad_response');
-  return call(fetchFn, base + path + '?' + params.toString(), bearer(token), onHeaders);
+  return call(fetchFn, base + path + '?' + params.toString(), bearer(token), onHeaders, onBytes);
 }
 
 function str(o: Record<string, unknown>, key: string): string | null {

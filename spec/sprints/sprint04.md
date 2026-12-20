@@ -14,7 +14,7 @@ with no LLM, so that Dot's wake costs one call instead of hundreds.
   owned account**. A consumer processes one account per message.
 * **Per-account job** (routines-and-budgets.md §2):
   1. Poll notifications (mention, reply, follow, follow_request, favourite, reblog,
-     poll, update) and conversations from stored cursors. At most 3 pages of 40.
+     poll, update) and conversations from stored cursors. Up to three notification pages and one conversation page per run.
      Leftovers are flagged as a backlog.
   2. A transactional page commit: deduplicated rows plus a conditional cursor
      update. IDs are strings.
@@ -62,8 +62,12 @@ During local development, `make poll-local` triggers one tick on a running
 
 The default schedule is every 15 minutes in each Wrangler environment. Each job
 allows three notification pages and one conversation page of up to 40 rows.
-Oversized responses retry the same cursor at smaller limits (40, 10, 2, 1)
-within the request budgets. Only committed pages count toward the page cap.
+Start at 10 items per account and stream. Halve oversized pages down to
+one at the same cursor within the request budgets. Store the successful
+size with the cursor. Wait 24 hours after shrinking before trying to grow.
+When the last permitted page is full and at most a third of 256 KiB, double
+the next limit up to 40 if eligible. Report a successful retry only after
+the page commits, including old and new limits and the number received. Only committed pages count toward the page cap.
 Poll failures and size retries record the stage and a fixed reason in the
 owner audit. Account health identifies the failed stage for response errors.
 Only network failures, HTTP 5xx and rate limits trigger shared host backoff.

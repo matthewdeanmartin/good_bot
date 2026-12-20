@@ -119,3 +119,9 @@ out of MCP. All tool execution still requires the matching grant.
 
 SECURITY.md §5.1 (read paths), §5.2 (markers in read results), §5.4 (direct calls)
 and §5.9 (cross-token).
+
+### 0.6 update
+
+D26 combines the three tool families at /mcp/look. The combined response
+must fit the previous three catalogues’ total of 3,256 tokens. Keep the
+2,000-token check for each legacy endpoint. See [route cleanup](../FIX_ROUTES.md).

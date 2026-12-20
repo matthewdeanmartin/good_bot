@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report the running version and Cloudflare build in Look version, accounts and the health endpoint.
 - Add server_info on all MCP connections, grouped discussions, morning digests, account discovery and review, batch research, time filters and opt-in secondary inbox triage in Good Bot 0.5.0.
 - Explain all four account permissions with accessible info buttons on the Accounts page.
+- Name missing and pending Courier account follows and let the owner authorize a single verified follow from the admin site.
+- Filter Audit by agent activity, owners, background jobs or connection traffic and load older matching events.
+- Manage Look, Secretary and Courier roles on one Dot connection and check effective permissions with server_info in Good Bot 0.6.0.
+- Read newest follow notifications through Look, review potential follow-backs, and find saved posts with bookmarks in Good Bot 0.7.0.
+- Enable opt-in courier-only search, mute and unmute for spam in Good Bot 0.8.0. Pages with a cursor now always report truncated.
+- Review up to three people per day across opted-in accounts, with private verdicts, reasons and an editable rubric in Good Bot 0.9.0.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.
@@ -34,10 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - The Worker no longer fails to start under wrangler dev (the entry module exported non-handler values).
 - Retry oversized Mastodon poll pages and report stream-specific failures in account health and owner audit.
+- Let Look page through every linked Mastodon account even when the list exceeds one response.
 - Explain why Connect is disabled on the Accounts page and show the account label rules.
+- Connect a dedicated Courier in suspended setup mode, review and repair missing Mastodon settings with temporary access, and keep all sends direct.
 
 ### Changed
 - Remember HTTPS owner sessions across tabs and browser restarts for up to 30 days, with a seven-day idle timeout.
 - Discover MCP tools before connecting, with OAuth challenges for every protected call and discovery activity in Audit.
 - Keep integration tests local while GitHub Actions runs checks, audits and workflow verification.
 - Rebuild the Angular owner console with USWDS, responsive permissions, separate Courier and Control pages, visible recovery messages, build identity and a local Storybook.
+- Explain Courier account setup, show who can receive copies and hide the empty account selector.
+- Keep new owner logins for 365 days without an inactivity timeout. Dot authorization stays separate.
+- Remember polling batch sizes per account and stream, start at 10 items, and show successful smaller retries in Audit.

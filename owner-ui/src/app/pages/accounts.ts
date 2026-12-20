@@ -217,17 +217,17 @@ export class AccountsPage implements OnInit {
     {
       id: 'approver',
       label: 'Approver',
-      help: 'Grants full admin sign-in while this account is active. A trusted Courier contact with this permission can reply STOP to pause delivery. Configured owners keep sign-in access even when this is off.',
+      help: 'Grants full admin sign-in while this account is active. If Dot messages this account, you can reply STOP to pause agent activity. Configured owners keep sign-in access even when this is off.',
     },
     {
       id: 'courier_ok',
-      label: 'Courier may DM',
-      help: 'Allows the Courier bot to send direct messages to this account. The bot must also follow it. Keep this off and leave the account unfollowed to keep it separate.',
+      label: 'Allow messages from Dot',
+      help: 'Allows Dot to send direct messages to this account. Dot’s Courier account must also follow it. To keep this account separate, leave this off and make sure Dot does not follow it.',
     },
     {
       id: 'discovery',
       label: 'Discover people',
-      help: 'Lets Look suggest people from this account’s feeds and threads when you ask. You can review their posts before deciding whom to follow. Nobody is followed automatically.',
+      help: 'Lets Dot suggest people from feeds and threads. Saves who interacts with this account for private follow reviews. Dot can review up to three people daily across all accounts and keep verdicts and notes. Only you decide whom to follow.',
     },
     {
       id: 'secondary_attention',

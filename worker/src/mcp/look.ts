@@ -31,7 +31,12 @@ const paging = { via, cursor: continuation };
 const sourceSchema = z.string().min(1).max(100);
 const batch = z.array(ref).min(1).max(5);
 const schemas = {
-  accounts: z.strictObject({}),
+  accounts: z.strictObject({
+    cursor: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9_-]{0,31}\.[A-Za-z0-9_-]{43}$/)
+      .optional(),
+  }),
   read: z.strictObject({
     source: sourceSchema,
     ...dates,
@@ -79,8 +84,8 @@ const descriptions: Record<Name, string> = {
   discover: 'Suggest people from home, tag:name, thread:ref or account:ref. Opt-in.',
   review_people: 'Compare account refs, relationships and sample posts.',
   research: 'Expand status refs with parent context, grouped by thread.',
-  accounts: 'List owned accounts and labels.',
-  read: 'Read home, bookmarks, local, tag:<tag>, list:<name> or account:<ref>. Use via for an account label. replies=self keeps originals and self-replies, none keeps originals. boosts=exclude hides boosts. Defaults include all. Repeat filters with cursor.',
+  accounts: 'List owned accounts by label. Pass the returned cursor for more.',
+  read: 'Read home, bookmarks (saved posts), follows (newest follow notifications, pass ref to review_people), local, tag:<tag>, list:<name> or account:<ref>. via selects account label. Posts: replies=self keeps originals and self-replies, none hides replies. boosts=exclude hides boosts. Repeat filters with cursor.',
   thread:
     'Read linked posts around a status ref. mode=self follows only connected posts by its author. Follow parent_ref and created_at. Repeat ref and mode with cursor for more.',
   who: 'Look up an account ref or handle and its relationships.',
@@ -131,18 +136,21 @@ export async function look(
   const opts = { since: args['since'], until: args['until'] };
   if (opts.since && opts.until && Date.parse(opts.since) >= Date.parse(opts.until))
     throw new Refusal('invalid_arguments');
-  const refs = 'refs' in parsed.data ? parsed.data.refs : [];
-  const sources =
-    'sources' in parsed.data
-      ? (parsed.data.sources ?? ['home'])
-      : [args['seed'] ?? args['source'] ?? 'home'];
+  const fields: Record<string, string | string[] | undefined> = parsed.data;
+  const refs = Array.isArray(fields['refs']) ? fields['refs'] : [];
+  const sources = Array.isArray(fields['sources'])
+    ? fields['sources']
+    : [args['seed'] ?? args['source'] ?? 'home'];
   if (name === 'version')
     return packet([
       {
         ...buildInfo(env),
         features: [
           'reader_skill',
+          'paged_accounts',
           'feed_filters',
+          'follow_notifications',
+          'bookmarks',
           'parent_refs',
           'paged_threads',
           'self_threads',
@@ -156,7 +164,6 @@ export async function look(
       },
     ]);
   const build = name === 'accounts' ? buildInfo(env) : undefined;
-  const accounts = await listAccounts(env.DB, owner);
   const rows: Row[] = [];
   let truncated = false;
   let next: string | undefined;
@@ -165,7 +172,7 @@ export async function look(
   const coverage: Row | undefined = ['read', 'thread', 'search'].includes(name)
     ? { scanned: 0 }
     : undefined;
-  const reserve = coverage ? '0'.repeat(84) : undefined;
+  const reserve = coverage || build ? '0'.repeat(84) : undefined;
   const add = (row: Row) => {
     if (
       !rows.length &&
@@ -197,8 +204,13 @@ export async function look(
     return true;
   };
   if (name === 'accounts') {
-    for (const a of accounts)
+    const scope = [owner, grant, 'accounts'];
+    const [after = '', signature = ''] = (args['cursor'] ?? '').split('.');
+    if (after) await cursor(env.TOKEN_MASTER_KEY, scope, after, signature);
+    let last = '';
+    for (const a of await listAccounts(env.DB, owner, after)) {
       if (
+        rows.length === 10 ||
         !add({
           via: a.label,
           instance: a.instance,
@@ -209,10 +221,16 @@ export async function look(
           secondary_attention: a.secondary_attention,
           status: a.status,
         })
-      )
+      ) {
+        if (!last) throw new Refusal('row_too_large');
+        next = await cursor(env.TOKEN_MASTER_KEY, scope, last);
         break;
-    return packet(rows, truncated, undefined, build);
+      }
+      last = a.label;
+    }
+    return packet(rows, !!next, next, build);
   }
+  const accounts = await listAccounts(env.DB, owner);
   const source = args['source'] ?? args['seed'] ?? '';
   const who = args['ref_or_handle'] ?? '';
   const refKey =
@@ -254,15 +272,17 @@ export async function look(
     const instance = parseInstance(a.instance, allowHttpLoopback);
     const creds = await credentials(env.DB, masterKey, owner, a.id);
     const required =
-      name === 'who'
-        ? ['read:accounts', 'read:follows']
-        : name === 'search'
-          ? ['read:search']
-          : source === 'bookmarks'
-            ? ['read:bookmarks']
-            : source.startsWith('list:')
-              ? ['read:lists', 'read:statuses']
-              : ['read:statuses'];
+      name === 'read' && source === 'follows'
+        ? ['read:notifications']
+        : name === 'who'
+          ? ['read:accounts', 'read:follows']
+          : name === 'search'
+            ? ['read:search']
+            : source === 'bookmarks'
+              ? ['read:bookmarks']
+              : source.startsWith('list:')
+                ? ['read:lists', 'read:statuses']
+                : ['read:statuses'];
     if (name === 'discover' || name === 'review_people')
       required.push('read:accounts', 'read:follows', 'read:statuses');
     if (sources.includes('bookmarks')) required.push('read:bookmarks');
@@ -401,6 +421,54 @@ export async function look(
       const [id = '', sig = ''] = args['cursor'].split('.');
       await cursor(key, scope, id, sig);
       params['max_id'] = id;
+    }
+    if (source === 'follows') {
+      if (args['replies'] || args['boosts']) throw new Refusal('invalid_arguments');
+      params['types[]'] = 'follow';
+      params['limit'] = '5';
+      let link = '';
+      const raw = await get('/api/v1/notifications', params, (h) => {
+        link = pageLink(h);
+      });
+      if (!Array.isArray(raw) || raw.length > 5) throw new Refusal('instance_unavailable');
+      if (coverage) coverage['scanned'] = raw.length;
+      // Keep notification IDs as decimal strings. Mastodon IDs can exceed 2^53.
+      const events = raw
+        .map((value) => {
+          const event = object(value);
+          return { event, id: remoteId(event['id']) };
+        })
+        .sort((a, b) => b.id.length - a.id.length || b.id.localeCompare(a.id));
+      const seen = new Set<string>();
+      let last = '';
+      for (const { event, id } of events) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (event['type'] === 'follow' && inWindow(event, opts)) {
+          const actor = object(event['account']);
+          const acct = actor['acct'];
+          if (typeof acct !== 'string' || !handle.test(acct))
+            throw new Refusal('instance_unavailable');
+          const row = {
+            ...sourceLabel,
+            type: 'follow',
+            created_at: createdAt(event['created_at']),
+            ref: await reference('account', actor['id']),
+            handle: fenced(acct.includes('@') ? acct : acct + '@' + account.instance, 260),
+            name: fenced(actor['display_name'], 64),
+            bot: actor['bot'] === true,
+          };
+          if (!add(row)) {
+            if (!last) throw new Refusal('row_too_large');
+            next = await cursor(key, scope, last);
+            break;
+          }
+        }
+        last = id;
+      }
+      const more = link || (raw.length === 5 ? last : '');
+      if (!next && more && more !== params['max_id']) next = await cursor(key, scope, more);
+      return packet(rows, truncated, next, undefined, coverage);
     }
     const path = await feedPath(r, source, params);
     if (source.startsWith('account:')) {

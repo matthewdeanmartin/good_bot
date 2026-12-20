@@ -92,11 +92,12 @@ channels, and approvals happen in the Owner UI.
 | Locked | on | No unsolicited followers |
 | Discoverable / indexable | off | It shouldn't be findable |
 | Hide follows and followers | on | Its social graph would link the owner's accounts |
-| Default visibility | direct | Fail closed |
+| Default visibility | Followers only (`private`) or `direct` where available | Stock Mastodon cannot default to direct. Every Courier send and reply explicitly requests and verifies `direct`. |
 | Notification policy | Drop everything from accounts it doesn't follow | Strangers can't reach any reader |
-| Follows | `courier_ok` owned accounts plus contacts | **The follow list is the contact allowlist.** The owner edits it in a normal Mastodon client logged into the courier. The courier token can't change it. |
+| Follows | `courier_ok` owned accounts plus contacts | **The follow list is the contact allowlist.** The owner edits it in Mastodon or authorizes a single missing owned account through a separate browser grant. The stored Courier token cannot change it. |
 | Profile text | "Private assistant account operated by an AI agent. Does not answer anyone outside its contacts." | Sets expectations |
-| Token scopes | `read:accounts`, `read:statuses`, `read:notifications`, `read:follows`, `write:statuses` | No `write:accounts`, `write:follows` or admin |
+| Stored Courier scopes | `read:accounts`, `read:statuses`, `read:notifications`, `read:follows`, `write:statuses`, optional pair `read:search` and `write:mutes` | No profile, follow or admin writes |
+| Setup | Save a verified bot identity suspended, then show missing settings | Owner can authorize a temporary browser-only repair with account read and necessary profile or notification writes. Recheck before enabling. |
 
 **Drift check:** weekly, plus at every Owner UI login. If any setting differs, the
 courier is suspended.
@@ -168,7 +169,7 @@ later, once the security checks pass.
    After step 2 the UI revokes that token.
 2. The UI sends that token to `/owner/session`. The Worker calls
    `verify_credentials` on that instance, checks that the actor URI is in
-   **`OWNER_ACTORS`**, issues an owner session (7 days idle, 30 days maximum), and
+   **`OWNER_ACTORS`**, issues an owner session (365 days maximum, no idle timeout), and
    **discards the Mastodon token**.
    The HTTPS site keeps the session across browser restarts using a Worker-specific
    HttpOnly cookie. The development server keeps credentials in the current tab.
@@ -185,7 +186,7 @@ later, once the security checks pass.
 | Approvals | The proposal queue: approve, reject, details, history |
 | Control | Pause and **resume** (resume is only possible here) |
 | Memory | Browse, search and edit People/posts memory. Edits are saved as `owner` provenance and the bot can never overwrite them. Delete and export. |
-| Audit | Receipts, executed actions, courier sends per recipient, the MCP session log, refusals by the facade (a spike suggests injection) |
+| Audit | Filter historical events by initiator before paging. Agent activity includes authenticated MCP tool calls, tool refusals and their receipts. Owner actions include approver STOP messages. Scheduled and system jobs are separate. Connection events, anonymous traffic and unclassified records remain visible in Other and All. |
 | Quick owner actions | With the owner's *own* signed-in token, directly and unrestricted: unmute, unblock, unfollow, inspect a profile. This is for cleaning up after approvals, not a client. |
 
 ## 8. Architecture
@@ -210,13 +211,17 @@ Owner UI (localhost) ──/owner API, ──────▶│ cron + Queues: p
 
 ### Connections
 
-| Connection | Tools |
+| Role | Tools added |
 |---|---|
 | **Look** (read only, via owned accounts) | `server_info`, `accounts`, `read`, `thread`, `who`, `search`, `version`, `discussions`, `digest`, `discover`, `review_people`, `research` |
-| **Secretary** (no direct Mastodon writes) | `server_info`, `shift`, `item`, `attention`, `review_decision` |
-| **Courier** | `server_info`, `message`, `contacts`, `courier_status`, `inbox`, `reply` |
+| **Secretary** (no direct Mastodon writes) | `server_info`, `shift`, `item`, `attention`, `review_decision`, `follow_review` |
+| **Courier** | `server_info`, `message`, `contacts`, `courier_status`, `inbox`, `reply`, `courier_search`, `courier_mute` |
 
-These are the live 0.5 connections. Other tools in §9 are roadmap items.
+In 0.6 the managed endpoint is `/mcp/look`. Each role includes the previous
+row. Discovery always lists all 24 tools so a cached list survives role changes.
+`server_info` returns the endpoint name in `connection`, the current `role`
+and its `allowed_tools`. See [route cleanup](FIX_ROUTES.md) and the
+[release plan](RELEASE_PLAN.md). Other tools in §9 are roadmap items.
 See [reader operations](sprints/reader-0.5.md) for limits and examples.
 
 ## 9. Tools
@@ -226,10 +231,10 @@ text plus structured content, fit the budgets, and fence untrusted text.
 
 | Tool | Args | Returns |
 |---|---|---|
-| `accounts()` | n/a | Owned accounts: label, instance, purpose, capabilities, health |
+| `accounts(cursor?)` | Optional signed continuation | Owned accounts in label order. Enrollment has no fixed account count. Each response fits the tool budget. |
 | `server_info()` | All connections | Environment, endpoint, Worker release, build ID and time, supported protocols, live tool names |
 | `version()` | n/a | Current release, environment, build ID, build time and features |
-| `read(source, via?, cursor?, replies?, boosts?, since?, until?)` | `home`, `list:<name>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks` | ≤10 deduplicated rows with parent links and optional reply and boost filters |
+| `read(source, via?, cursor?, replies?, boosts?, since?, until?)` | `home`, `list:<name>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows` | Up to 10 posts with reply and boost filters, one bookmark per page or up to five follow events newest first |
 | `thread(ref, via?, mode?, cursor?, since?, until?)` | `conversation` (default) or `self` | Paged, parent-linked posts with focus and owned-account markers |
 | `who(ref_or_handle, via?)` | n/a | Profile summary, relationship to each owned account, memory entry, `#nobot` flag |
 | `search(q, kind?, via?, author?, since?, until?, cursor?)` | n/a | Accounts, tags and posts as that instance sees them. Full-text post search covers only what the instance indexes (opted-in posts). |
@@ -240,6 +245,7 @@ text plus structured content, fit the budgets, and fence untrusted text.
 | `review_people(refs, via?, cursor?)` | Account refs | Profiles, relationships and posting samples |
 | `research(refs, via?, cursor?)` | Status refs | Excerpts and context grouped by discussion |
 | `attention(via, since?, cursor?)` | Opted-in secondary account | Unread DM signals and review-only notification candidates |
+| `follow_review(action, via?, ticket?, verdict?, text?, cursor?)` | status, next, save, history, rubric | [Interaction review](sprints/follow-review.md) with three evaluations per Eastern day across all accounts |
 | `review_decision(via, ref, action)` | pass, seen or restore | Local receipt |
 | `review_my_posts(since?)` | n/a | Wrong-account and tone findings, by account |
 | `watch(kind, value, via?, note?)` / `watches()` / `unwatch(id)` | kind ∈ `tag`, `query`, `account` | Creates or lists watches. Hits arrive in `shift`. ≤ 50 watches. |
@@ -285,6 +291,11 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D20 | The Owner UI uses Angular ≥ 22.2. |
 | D21 | **Supported servers: Mastodon 4.x and 5.x.** Connecting an account needs 4.3+, because only 4.3+ reports an app's scopes, and a token whose scopes can't be checked is refused (`scopes_unverifiable`). |
 | D25 | Read-only digest and discovery run on Look. Secondary inbox checks and explicit review decisions require Secretary. Neither enables autonomous delivery. |
+| D26 | The owner sets a cumulative role per active /mcp/look grant. All start at Look. Refresh preserves the role. Check at dispatch, deny excess access with role_required, and audit changes. Legacy Secretary and Courier audiences keep their original fixed tools. |
+| D27 | Look may read live follow notifications with read:notifications, restricted to follow events on the selected account. No pending requests, inbox content or marker updates. Check current relationships via review_people before advising on a follow-back. |
+| D28 | On the managed endpoint only, an owner may authorize search and mutes for the same dedicated courier. Require Courier, approved pins and active controls. Only the courier may mute or unmute. Protect self, owners, linked accounts and approved contacts. Filter muted authors on courier searches. |
+| D29 | A continuation cursor always implies truncated=true. A bounded sample may be truncated even without a continuation. |
+| D30 | Capture interaction metadata before reaction rollup only for discovery-enabled owned accounts. Secretary and Courier may review, save decisions and refine private criteria. Limit the shared queue to three candidates a day. No follow, notification write or automatic model call. |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

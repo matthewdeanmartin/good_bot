@@ -232,6 +232,18 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
         'discover',
         'review_people',
         'research',
+        'attention',
+        'review_decision',
+        'follow_review',
+        'shift',
+        'item',
+        'contacts',
+        'courier_status',
+        'inbox',
+        'message',
+        'reply',
+        'courier_search',
+        'courier_mute',
         'server_info',
       ]);
       const result = await client.callTool({ name: 'accounts', arguments: {} });
@@ -256,11 +268,23 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
       'discover',
       'review_people',
       'research',
+      'attention',
+      'review_decision',
+      'follow_review',
+      'shift',
+      'item',
+      'contacts',
+      'courier_status',
+      'inbox',
+      'message',
+      'reply',
+      'courier_search',
+      'courier_mute',
       'server_info',
     ]);
     const serverInfo = await client.callTool({ name: 'server_info', arguments: {} });
     expect(serverInfo.structuredContent).toMatchObject({
-      rows: [{ connection: 'look', version: '0.5.0', endpoint: '/mcp/look' }],
+      rows: [{ connection: 'look', version: '0.9.0', endpoint: '/mcp/look' }],
     });
     const release = await client.callTool({ name: 'version', arguments: {} });
     expect(release.structuredContent).toMatchObject({
@@ -278,6 +302,8 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     for (const key of ['a1', 'b1']) {
       const a = acct(key),
         base = urls[a.origin]!;
+      await read('read', { source: 'follows', via: a.username });
+      await read('read', { source: 'bookmarks', via: a.username });
       const matches = await read('search', { q: a.username, kind: 'accounts', via: a.username });
       expect(matches).toContainEqual(
         expect.objectContaining({
@@ -368,6 +394,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     expect((await first.listTools()).tools.map((t) => t.name)).toEqual([
       'attention',
       'review_decision',
+      'follow_review',
       'shift',
       'item',
       'server_info',

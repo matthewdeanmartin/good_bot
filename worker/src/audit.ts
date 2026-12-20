@@ -21,7 +21,10 @@ export async function audit(db: D1Database, now: number, e: AuditEntry): Promise
     .run();
 }
 
+export const auditSources = ['all', 'agent', 'owner', 'background', 'other'] as const;
+export type AuditSource = (typeof auditSources)[number];
 export interface AuditRow {
+  source: Exclude<AuditSource, 'all'>;
   id: number;
   at: number;
   actor: string;
@@ -31,17 +34,36 @@ export interface AuditRow {
   detail: string | null;
 }
 
+// Derive attribution from existing records so historical entries get the
+// same treatment. MCP endpoint names alone include probes and token refreshes.
 export async function recentAudit(
   db: D1Database,
   owner: string,
   limit: number,
-): Promise<AuditRow[]> {
+  source: AuditSource,
+  before: number,
+) {
   const { results } = await db
     .prepare(
-      `SELECT id, at, actor, action, target, outcome, detail FROM audit_log
-       WHERE owner = ?1 ORDER BY id DESC LIMIT ?2`,
+      `WITH events AS (
+        SELECT id, at, actor, action, target, outcome, detail,
+          CASE
+            WHEN actor = 'owner' OR actor GLOB 'owner:*'
+              OR (actor GLOB 'courier:*' AND action='courier.pause') THEN 'owner'
+            WHEN actor IN ('cron','system') THEN 'background'
+            WHEN actor GLOB 'mcp:*' AND (
+              action IN ('mcp.tools.call','shift.served','item.read','courier.message','courier.reply','courier.mute','courier.unmute')
+              OR (action='mcp.refusal' AND target IS NOT NULL AND
+                detail NOT IN ('authentication_required','invalid_token','bad_origin'))
+            ) THEN 'agent'
+            ELSE 'other'
+          END AS source
+        FROM audit_log WHERE owner=?1 AND id < ?2
+      )
+      SELECT * FROM events WHERE ?3='all' OR source=?3 ORDER BY id DESC LIMIT ?4`,
     )
-    .bind(owner, limit)
+    .bind(owner, before, source, limit + 1)
     .all<AuditRow>();
-  return results;
+  const entries = results.slice(0, limit);
+  return { entries, source, nextBefore: results.length > limit ? entries.at(-1)?.id : null };
 }

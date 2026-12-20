@@ -7,7 +7,9 @@ import { API_BASE } from './config';
 import { Problems } from './problems';
 import { SessionStore } from './session.store';
 
+export type AuditSource = 'all' | 'agent' | 'owner' | 'background' | 'other';
 export interface AuditEntry {
+  source: Exclude<AuditSource, 'all'>;
   id: number;
   at: number;
   actor: string;
@@ -16,7 +18,9 @@ export interface AuditEntry {
   outcome: string;
   detail: string | null;
 }
+export type DotRole = 'look' | 'secretary' | 'courier';
 export interface Grant {
+  role: DotRole;
   id: string;
   audience: string;
   created_at: number;
@@ -58,11 +62,20 @@ export type AccountPatch = Partial<
 >;
 
 /** An error from the Worker, carrying its fixed error code. */
+export interface MissingFollow {
+  handle: string;
+  uri: string;
+  status: 'missing' | 'pending' | 'syncing' | 'mismatch' | 'unknown';
+}
 export interface CourierState {
+  moderation?: boolean;
+  missing?: MissingFollow[];
   paused: boolean;
   ready: boolean;
   account?: string;
   error?: string;
+  checks?: string[];
+  handle?: string;
   primary?: string;
   pins?: string;
   contacts: { key: string; handle: string; uri: string; self: boolean; approver: boolean }[];
@@ -98,11 +111,26 @@ export class OwnerApi {
   consent(query: string) {
     return this.send<{ redirect: string }>('POST', '/owner/mcp/consent', { query });
   }
-  async audit() {
-    return (await this.send<{ entries: AuditEntry[] }>('GET', '/owner/audit')).entries;
+  async audit(source: AuditSource = 'all', before?: number) {
+    const params = new URLSearchParams();
+    if (source !== 'all') params.set('source', source);
+    if (before !== undefined) params.set('before', String(before));
+    const page = await this.send<{
+      entries: AuditEntry[];
+      source?: AuditSource;
+      nextBefore?: number | null;
+    }>('GET', '/owner/audit' + (params.size ? '?' + params.toString() : ''));
+    // An older Worker ignores query parameters. Never pass an unfiltered page
+    // off as a filtered result.
+    if (source !== 'all' && page.source !== source)
+      throw new ApiError('audit_filter_unavailable', 400);
+    return page;
   }
   async grants() {
     return (await this.send<{ grants: Grant[] }>('GET', '/owner/mcp/grants')).grants;
+  }
+  setRole(id: string, role: DotRole) {
+    return this.send('PATCH', '/owner/mcp/grants/' + encodeURIComponent(id), { role });
   }
   revokeGrant(id: string) {
     return this.send('DELETE', '/owner/mcp/grants/' + encodeURIComponent(id));

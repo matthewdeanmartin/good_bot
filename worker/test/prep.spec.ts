@@ -280,6 +280,7 @@ describe('Secretary shifts', () => {
       '',
       '1',
       now,
+      20,
     );
     const all = new Set<string>();
     let packet = await shift(db, 'owner', now);
@@ -415,6 +416,12 @@ describe('scheduled account prep', () => {
   it('recovers a failed second page and resumes the backlog without gaps or duplicate reactions', async () => {
     const [j] = await seed();
     const job = j!;
+    // Simulate a stream that has grown to its maximum page size.
+    await loadCursor(db, job, 'notifications');
+    await db
+      .prepare("UPDATE cursors SET page_size=40 WHERE account=? AND stream='notifications'")
+      .bind(job.account)
+      .run();
     const events = Array.from({ length: 131 }, (_, i) => ({
       ...mention(i + 1),
       type: i % 2 === 0 ? 'favourite' : 'reblog',
@@ -507,9 +514,9 @@ describe('scheduled account prep', () => {
     const job = (await seed())[0]!;
     respond = (u) => {
       if (u.pathname.endsWith('notifications')) return Response.json([]);
-      if (u.searchParams.get('limit') === '40') return new Response('x'.repeat(262145));
+      if (u.searchParams.get('limit') === '10') return new Response('x'.repeat(262145));
       return Response.json(
-        Array.from({ length: 10 }, (_, i) => ({ id: String(i + 1), last_status: null })),
+        Array.from({ length: 5 }, (_, i) => ({ id: String(i + 1), last_status: null })),
         { headers: { Link: '<https://a.example/api/v1/conversations?min_id=999>; rel=prev' } },
       );
     };
@@ -519,8 +526,8 @@ describe('scheduled account prep', () => {
         .slice(1)
         .map(({ url }) => [url.searchParams.get('min_id'), url.searchParams.get('limit')]),
     ).toEqual([
-      ['0', '40'],
       ['0', '10'],
+      ['0', '5'],
     ]);
     expect(await loadCursor(db, job, 'conversations')).toMatchObject({
       position: '999',
@@ -529,9 +536,74 @@ describe('scheduled account prep', () => {
     });
     expect(await db.prepare('SELECT used FROM poll_hosts').first('used')).toBe(3);
     expect(await db.prepare('SELECT outcome,detail FROM audit_log').first()).toEqual({
-      outcome: 'retry',
-      detail: 'oversized',
+      outcome: 'ok',
+      detail: 'resized:10:5:5',
     });
+    now += 900;
+    respond = () => Response.json([]);
+    await poll(env, { ...job, tick: now }, deps);
+    expect(
+      requests
+        .slice(-2)
+        .map(({ url }) => [url.searchParams.get('min_id'), url.searchParams.get('limit')]),
+    ).toEqual([
+      ['0', '10'],
+      ['999', '5'],
+    ]);
+    expect((await loadCursor(db, job, 'conversations'))?.grow_after).toBe(start + 86400);
+  });
+  it('keeps ten when a busy account returns large but valid pages', async () => {
+    const job = (await seed())[0]!;
+    respond = (url) => {
+      if (url.pathname.endsWith('conversations')) return Response.json([]);
+      const position = Number(url.searchParams.get('min_id'));
+      return Response.json(
+        Array.from({ length: 10 }, (_, i) => ({
+          ...mention(position + i + 1),
+          account: { ...account, note: '🌻'.repeat(3000) },
+        })).reverse(),
+      );
+    };
+    await poll(env, job, deps);
+    expect(await loadCursor(db, job, 'notifications')).toMatchObject({
+      page_size: 10,
+      position: '30',
+      backlog: 1,
+    });
+  });
+  it('grows only full lightweight streams and retains the cursor on exhausted retries', async () => {
+    const [job, other] = await seed();
+    respond = (url) =>
+      url.pathname.endsWith('notifications')
+        ? Response.json(
+            Array.from({ length: 10 }, (_, i) =>
+              mention(Number(url.searchParams.get('min_id')) + i + 1),
+            ).reverse(),
+          )
+        : Response.json([]);
+    await poll(env, job!, deps);
+    expect(await loadCursor(db, job!, 'notifications')).toMatchObject({
+      page_size: 20,
+      position: '30',
+    });
+    expect((await loadCursor(db, other!, 'notifications'))?.page_size).toBe(10);
+    now += 900;
+    respond = () => new Response('x'.repeat(262145));
+    await poll(env, { ...job!, tick: now }, deps);
+    expect(requests.slice(4).map(({ url }) => url.searchParams.get('limit'))).toEqual([
+      '20',
+      '10',
+      '5',
+      '2',
+      '1',
+    ]);
+    expect(await loadCursor(db, job!, 'notifications')).toMatchObject({
+      position: '30',
+      page_size: 20,
+    });
+    expect((await db.prepare('SELECT outcome,detail FROM audit_log').all()).results).toEqual([
+      { outcome: 'failed', detail: 'oversized' },
+    ]);
   });
   it('isolates invalid conversation cursors and clears health after recovery', async () => {
     const job = (await seed())[0]!;
@@ -648,8 +720,13 @@ describe('scheduled account prep', () => {
         quote: { quoted_status: { account: { id: '10', acct: 'bob' } } },
       },
     }));
-    respond = (u) =>
-      Response.json(u.pathname.endsWith('notifications') ? [...values].reverse() : []);
+    respond = (u) => {
+      const pos = Number(u.searchParams.get('min_id'));
+      const limit = Number(u.searchParams.get('limit'));
+      return Response.json(
+        u.pathname.endsWith('notifications') ? values.slice(pos, pos + limit).reverse() : [],
+      );
+    };
     await poll(env, job, deps);
     expect(await total()).toBe(values.length);
     let current = await shift(db, 'owner', now);
@@ -681,6 +758,7 @@ describe('scheduled account prep', () => {
         .first('n'),
     ).toBe(values.length - 2);
     expect(requests.map((r) => [r.method, r.url.pathname])).toEqual([
+      ['GET', '/api/v1/notifications'],
       ['GET', '/api/v1/notifications'],
       ['GET', '/api/v1/conversations'],
     ]);

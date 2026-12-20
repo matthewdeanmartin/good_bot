@@ -41,7 +41,7 @@ export class App {
   protected readonly nav = [
     { label: 'Accounts', path: '/accounts' },
     { label: 'Dot connections', path: '/connections' },
-    { label: 'Courier', path: '/courier' },
+    { label: 'Courier account', path: '/courier' },
     { label: 'Audit', path: '/audit' },
     { label: 'Control', path: '/control' },
   ];

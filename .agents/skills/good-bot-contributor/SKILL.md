@@ -19,7 +19,9 @@ Read the applicable AGENTS.md files, then check the decision in
   the audit action, target and outcome. Keep discovery free of account data.
 - Look reads live via `worker/src/mcp/look.ts`. Secretary works on locally
   collected items. Courier handles direct delivery to approved contacts.
-  Keep grants separate. Test wrong audiences, cross-account refs and denied
+  Keep roles per grant. /mcp/look advertises all tools. Check allowed_tools
+  and enforce roles at dispatch even after token refresh or demotion.
+  Preserve fixed legacy audiences. Test wrong audiences, cross-account refs and denied
   requests before adding a capability. Never use a real recipient for tests.
 - For stale health, compare the per-account notification and conversation
   cursors with the poll audit. Trace `worker/src/cron/prep.ts` through the

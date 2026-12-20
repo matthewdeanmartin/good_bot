@@ -12,19 +12,31 @@ brake.
 
 ### Courier enrolment (Owner UI → Courier page)
 
-* Connect the courier with PKCE and scopes `read:statuses read:notifications
-  read:follows write:statuses`, and nothing more.
+* Connect the courier with PKCE and scopes `read:accounts read:statuses read:notifications
+  read:follows write:statuses` by default. D28 allows an optional owner upgrade adding exactly `read:search write:mutes` on the existing courier.
+* Save an eligible, dedicated identity in suspended setup mode. Reject owner
+  identities, linked accounts, nonlocal or moved identities and incorrect scopes.
+  Show all missing profile and notification settings together. Allow manual
+  fixes or an owner-approved, browser-only PKCE repair with `read:accounts`
+  and the required subset of `write:accounts` and `write:notifications`.
+  Recheck the account and plan before patching, request token revocation in
+  all outcomes and verify again before allowing recipient confirmation.
 * **Drift check** (at enrolment, **weekly**, and at every Owner UI login): bot flag on,
   locked, not discoverable or indexable, collections hidden, default visibility
-  `direct`, a notification policy that drops non-followed senders, follows equal to
+  `private` (followers only) or `direct` on supporting servers, a notification policy that drops non-followed senders, follows equal to
   (`courier_ok` owned accounts ∪ contacts). Any drift suspends the courier and
-  shows a report. Each instance feature that's unsupported is shown.
+  shows a report. The owner sees failed profile checks without raw profile data.
+  Messages and replies always use explicit `direct` visibility.
 
 ### Contacts
 
 * Contacts = **the courier's follow list**, edited by the owner in a Mastodon client
-  logged into the courier. The Owner UI shows them read-only, with their pin
-  status.
+  logged into the courier. The owner can also approve one missing follow of a
+  linked, active, opted-in account in the owner UI. The Worker reports missing
+  handles on the authenticated Courier page and checks up to five relationships
+  per request. Unknown status never means approval. The browser uses temporary
+  follow permission, verifies the pinned target and skips existing or pending
+  follows. Recipient confirmation remains a separate step.
 * **People grouping** in the Owner UI: group handles into a person, and mark a
   contact `self` (an unconnected account of the owner's). Actor URIs are pinned and
   re-resolved before each send. A moved or renamed contact is held until the owner

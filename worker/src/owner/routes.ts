@@ -1,8 +1,8 @@
 import { manage } from '../courier';
 import { Refusal } from '../mcp/format';
 import { Hono } from 'hono';
-import { consent } from '../mcp/oauth';
-import { audit, recentAudit } from '../audit';
+import { consent, connections, resource } from '../mcp/oauth';
+import { audit, auditSources, recentAudit } from '../audit';
 import type { Capability } from '../capabilities';
 import { checkScopes, isCapability } from '../capabilities';
 import type { Fetch } from '../mastodon/client';
@@ -402,13 +402,38 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
     c.json({
       grants: (
         await c.env.DB.prepare(
-          'SELECT id,audience,created_at,calls FROM mcp_grants WHERE owner=? AND access_hash IS NOT NULL AND expires_at>? ORDER BY created_at DESC',
+          'SELECT id,audience,role,created_at,calls FROM mcp_grants WHERE owner=? AND access_hash IS NOT NULL AND expires_at>? ORDER BY created_at DESC',
         )
           .bind(c.var.session.owner, deps.now())
           .all()
       ).results,
     }),
   );
+  r.patch('/mcp/grants/:id', async (c) => {
+    const body = parseBody(
+      { role: { field: text(1, 16), required: true } },
+      await jsonBody(c.req.raw),
+    );
+    const role = body.ok && connections.find((value) => value === body.value.role);
+    if (!role) return fail(400, 'invalid_role');
+    const id = c.req.param('id');
+    const now = deps.now();
+    const changed = await c.env.DB.prepare(
+      'UPDATE mcp_grants SET role=? WHERE id=? AND owner=? AND audience=? AND access_hash IS NOT NULL AND expires_at>? RETURNING id',
+    )
+      .bind(role, id, c.var.session.owner, resource(c.req.url, 'look'), now)
+      .first();
+    if (!changed) return fail(404, 'not_found');
+    await audit(c.env.DB, now, {
+      owner: c.var.session.owner,
+      actor: 'owner:' + c.var.session.handle,
+      action: 'connection.role',
+      target: id,
+      outcome: 'ok',
+      detail: role,
+    });
+    return c.body(null, 204);
+  });
   r.delete('/mcp/grants/:id', async (c) => {
     await c.env.DB.prepare('DELETE FROM mcp_grants WHERE owner=? AND id=?')
       .bind(c.var.session.owner, c.req.param('id'))
@@ -418,11 +443,15 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
   // --- audit ---------------------------------------------------------------
 
   r.get('/audit', async (c) => {
-    const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 50) || 50, 1), 200);
-    return c.json({ entries: await recentAudit(c.env.DB, OWNER_ID, limit) });
+    const limit = Math.min(Math.max(Math.trunc(Number(c.req.query('limit')) || 50), 1), 200);
+    const requested = c.req.query('source') ?? 'all';
+    const source = auditSources.find((value) => value === requested);
+    const before = Number(c.req.query('before') ?? Number.MAX_SAFE_INTEGER);
+    if (!source || !Number.isSafeInteger(before) || before < 1) return fail(400, 'invalid_request');
+    return c.json(await recentAudit(c.env.DB, c.var.session.owner, limit, source, before));
   });
 
-  r.get('/courier', async (c) => c.json(await manage(c.env, deps)));
+  r.get('/courier', async (c) => c.json(await manage(c.env, deps, undefined, true)));
   r.post('/courier', async (c) => {
     try {
       return c.json(await manage(c.env, deps, await jsonBody(c.req.raw)));

@@ -15,8 +15,10 @@ import type { Deps } from '../owner/routes';
 import { sha256Hex } from '../util/b64';
 import { catalogue, look } from './look';
 import { secretaryCatalogue, secretary } from './secretary';
+import type { connections } from './oauth';
 import { resource } from './oauth';
 import { Refusal, packet } from './format';
+import { followReview } from './follow-review';
 import { inboxTool } from './attention';
 import { readerCapabilities, readerInstructions, registerReader } from './skills';
 
@@ -41,12 +43,13 @@ export function mcpRoutes(deps: Deps) {
       return c.json({ error: 'bad_origin' }, 403);
     }
     const bearer = c.req.header('Authorization')?.match(/^Bearer ([A-Za-z0-9_-]{43})$/i)?.[1];
+    const hash = bearer ? await sha256Hex(bearer) : null;
     const grant =
-      bearer &&
+      hash &&
       (await c.env.DB.prepare(
         'UPDATE mcp_grants SET calls=calls+1 WHERE owner=? AND audience=? AND access_hash=? AND access_until>? RETURNING id,owner',
       )
-        .bind(OWNER_ID, audience, await sha256Hex(bearer), deps.now())
+        .bind(OWNER_ID, audience, hash, deps.now())
         .first<{ id: string; owner: string }>());
     const challenge =
       'Bearer resource_metadata="' +
@@ -74,16 +77,17 @@ export function mcpRoutes(deps: Deps) {
     const access = grant ? 'authenticated' : 'anonymous';
     const available =
       connection === 'look'
-        ? catalogue
+        ? [...catalogue, ...secretaryCatalogue, ...courierCatalogue]
         : connection === 'secretary'
           ? secretaryCatalogue
-          : courierCatalogue;
+          : courierCatalogue.filter(
+              (t) => t.name !== 'courier_search' && t.name !== 'courier_mute',
+            );
     const tools = [
       ...available,
       {
         name: 'server_info',
-        description:
-          'Running MCP server, environment, release, build and tools for this connection.',
+        description: 'Check current role, allowed_tools, environment, release and build.',
         inputSchema: { type: 'object' as const, properties: {}, additionalProperties: false },
         annotations: { readOnlyHint: true },
       },
@@ -107,13 +111,36 @@ export function mcpRoutes(deps: Deps) {
           _meta: { 'mcp/www_authenticate': [challenge] },
         };
       }
+      const family = courierCatalogue.some((t) => t.name === target)
+        ? 'courier'
+        : secretaryCatalogue.some((t) => t.name === target)
+          ? 'secretary'
+          : 'look';
       const invoke = async () => {
+        if (target === 'unknown') throw new Refusal('forbidden_by_policy');
+        // A client can cache tools or send multiple calls. Recheck at dispatch.
+        const current = await c.env.DB.prepare(
+          'SELECT role FROM mcp_grants WHERE id=? AND owner=? AND audience=? AND access_hash=? AND access_until>?',
+        )
+          .bind(grant.id, grant.owner, audience, hash, deps.now())
+          .first<{ role: (typeof connections)[number] }>();
+        if (!current) throw new Refusal('invalid_token');
+        const role = connection === 'look' ? current.role : connection;
+        const allowed = (name: string) =>
+          connection !== 'look' ||
+          role === 'courier' ||
+          name === 'server_info' ||
+          catalogue.some((t) => t.name === name) ||
+          (role === 'secretary' && secretaryCatalogue.some((t) => t.name === name));
+        if (!allowed(target)) throw new Refusal('role_required');
         if (params.name === 'server_info') {
           if (Object.keys(params.arguments ?? {}).length) throw new Refusal('invalid_arguments');
           return packet([
             {
               ...buildInfo(c.env),
               connection,
+              role,
+              allowed_tools: tools.map((t) => t.name).filter(allowed),
               protocol_versions: SUPPORTED_PROTOCOL_VERSIONS,
               endpoint: '/mcp/' + connection,
               mcp_server_version: VERSION,
@@ -121,7 +148,7 @@ export function mcpRoutes(deps: Deps) {
             },
           ]);
         }
-        if (connection === 'courier')
+        if (family === 'courier')
           return await courier(c.env, deps, params.name, params.arguments ?? {});
         if (
           await c.env.DB.prepare('SELECT paused FROM owner_control WHERE owner=?')
@@ -129,12 +156,14 @@ export function mcpRoutes(deps: Deps) {
             .first<number>('paused')
         )
           throw new Refusal('paused');
+        if (family === 'secretary' && params.name === 'follow_review')
+          return followReview(c.env, deps, grant.owner, grant.id, params.arguments ?? {});
         if (
-          connection === 'secretary' &&
+          family === 'secretary' &&
           (params.name === 'attention' || params.name === 'review_decision')
         )
           return inboxTool(c.env, deps, grant.owner, grant.id, params.name, params.arguments ?? {});
-        if (connection === 'secretary')
+        if (family === 'secretary')
           return await secretary(
             c.env.DB,
             grant.owner,
@@ -167,6 +196,7 @@ export function mcpRoutes(deps: Deps) {
         await log(code, 'mcp.refusal', 'denied', target);
         const failure = {
           error: code,
+          ...(code === 'role_required' ? { required_role: family } : {}),
           ...(err instanceof UpstreamError && err.retryAfter
             ? { retry_at: deps.now() + err.retryAfter }
             : {}),

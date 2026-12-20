@@ -16,7 +16,7 @@ tokens first touch storage, so encryption at rest ships now, not later.
   instance host must be a pinned owned-account instance, or come from the
   `OWNER_ACTORS` bootstrap list. The Worker calls `verify_credentials`, checks the
   actor URI against `OWNER_ACTORS` (a Worker secret) plus enrolled approver actors,
-  issues an owner session (7 days idle, 30 days maximum, `/owner` audience) and **discards
+  issues an owner session (365 days maximum, no idle timeout, `/owner` audience) and **discards
   the token**.
 * Only the configured localhost origin passes CORS, `Origin` is checked on every
   request, and the session is a bearer token (no cookies).

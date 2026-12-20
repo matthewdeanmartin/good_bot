@@ -1,3 +1,4 @@
+import { audit } from '../audit';
 import { UpstreamError } from '../mastodon/client';
 import { object } from '../mcp/format';
 import { randomToken } from '../util/b64';
@@ -15,6 +16,8 @@ export interface Cursor {
   tick: number;
   pages: number;
   backlog: number;
+  page_size: number;
+  grow_after: number;
 }
 const live =
   "EXISTS (SELECT 1 FROM owned_accounts a WHERE a.owner=?1 AND a.id=?2 AND a.status='active') AND NOT EXISTS (SELECT 1 FROM owner_control WHERE owner=?1 AND paused=1)";
@@ -25,7 +28,7 @@ export async function loadCursor(db: D1Database, j: Job, stream: Stream) {
     .run();
   return db
     .prepare(
-      'SELECT position,revision,tick,pages,backlog FROM cursors WHERE owner=?1 AND account=?2 AND stream=?3 AND ' +
+      'SELECT position,revision,tick,pages,backlog,page_size,grow_after FROM cursors WHERE owner=?1 AND account=?2 AND stream=?3 AND ' +
         live,
     )
     .bind(j.owner, j.account, stream)
@@ -43,13 +46,16 @@ export async function commitPage(
   link: string,
   ownedId: string,
   now: number,
-  pageSize = 40,
+  pageSize = previous.page_size,
+  nextSize = pageSize,
 ) {
   if (!Array.isArray(raw) || raw.length > pageSize) throw new UpstreamError('bad_response');
   const entries: unknown[] = raw;
   let position = previous.position;
   const seen = new Set<string>();
   const items = [];
+  const touches = [];
+
   for (const entry of [...entries].reverse()) {
     const remote = id(object(entry)['id']);
     if (seen.has(remote)) continue;
@@ -59,7 +65,31 @@ export async function commitPage(
       if (newer(remote, position)) position = remote;
     }
     const item = project(entry, stream, ownedId, j.tick, now);
-    if (item) items.push({ ...item, ref: 'i_' + randomToken(12) });
+    if (!item) continue;
+    items.push({ ...item, ref: 'i_' + randomToken(12) });
+    // Reaction summaries discard sender identity. Capture only the outer
+    // actor here, under the same revision guard as the page commit.
+    if (stream === 'notifications' && item.visibility !== 'direct') {
+      const actor = object(object(entry)['account']);
+      const handle = actor['acct'];
+      const strength =
+        ['favourite', 'reblog', 'follow_request', 'follow', 'mention', 'reply'].indexOf(item.kind) +
+        1;
+      if (
+        strength &&
+        actor['id'] !== ownedId &&
+        typeof handle === 'string' &&
+        /^[a-z0-9_]+(?:@[a-z0-9.-]+)?$/i.test(handle) &&
+        handle.length <= 260
+      )
+        touches.push({
+          id: actor['id'],
+          handle: handle.toLowerCase(),
+          kind: item.kind,
+          at: item.received,
+          strength,
+        });
+    }
   }
   if (stream === 'conversations' && entries.length) {
     // Conversation IDs identify threads. The API's pagination key is separate.
@@ -73,6 +103,8 @@ export async function commitPage(
   if (more && position === previous.position) throw new UpstreamError('bad_response');
   const guard = 'owner=?1 AND account=?2 AND stream=?3 AND revision=?4 AND ' + live;
   const match = [j.owner, j.account, stream, previous.revision];
+  const reduced = pageSize < previous.page_size;
+  const growAfter = reduced ? now + 86400 : previous.grow_after;
   const result = await db.batch([
     db
       .prepare(
@@ -92,10 +124,44 @@ export async function commitPage(
       .bind(j.owner, j.account, JSON.stringify(items.map((item) => item.ref))),
     db
       .prepare(
-        'UPDATE cursors SET position=?5,revision=revision+1,pages=CASE WHEN tick=?6 THEN pages+1 ELSE 1 END,tick=?6,backlog=?7 WHERE ' +
+        `INSERT INTO follow_candidates(owner,account,remote_id,handle,kind,last_touch,strength)
+      SELECT ?1,?2,value->>'id',value->>'handle',value->>'kind',value->>'at',value->>'strength'
+      FROM json_each(?5) WHERE EXISTS(SELECT 1 FROM cursors WHERE ` +
+          guard +
+          `)
+      AND EXISTS(SELECT 1 FROM owned_accounts WHERE owner=?1 AND id=?2 AND discovery=1)
+      ON CONFLICT(owner,account,remote_id) DO UPDATE SET
+      touches=touches+1, last_touch=max(last_touch,excluded.last_touch),handle=excluded.handle,
+      kind=CASE WHEN excluded.strength>=strength THEN excluded.kind ELSE kind END,
+      strength=max(strength,excluded.strength),
+      eligible_at=CASE WHEN eligible_at IS NULL AND verdict IN ('wait','skip')
+        AND excluded.strength>=4 AND excluded.last_touch>reviewed_at
+        THEN reviewed_at+CASE verdict WHEN 'wait' THEN 604800 ELSE 2592000 END
+        ELSE eligible_at END`,
+      )
+      .bind(...match, JSON.stringify(touches)),
+    db
+      .prepare(
+        'UPDATE cursors SET position=?5,revision=revision+1,pages=CASE WHEN tick=?6 THEN pages+1 ELSE 1 END,tick=?6,backlog=?7,page_size=?8,grow_after=?9 WHERE ' +
           guard,
       )
-      .bind(...match, position, j.tick, Number(more)),
+      .bind(...match, position, j.tick, Number(more), nextSize, growAfter),
   ]);
-  return !!result[2]?.meta.changes && more;
+  if (!result[3]?.meta.changes) return false;
+  if (reduced)
+    await audit(db, now, {
+      owner: j.owner,
+      actor: 'cron',
+      action: 'poll.' + stream,
+      target: j.account,
+      outcome: 'ok',
+      detail:
+        'resized:' +
+        String(previous.page_size) +
+        ':' +
+        String(pageSize) +
+        ':' +
+        String(entries.length),
+    });
+  return more;
 }

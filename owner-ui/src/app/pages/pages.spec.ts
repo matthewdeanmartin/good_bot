@@ -64,10 +64,31 @@ beforeEach(() => {
 
 const text = (el: HTMLElement) => el.textContent.replace(/\s+/g, ' ').trim();
 
+it('requests an optional upgrade for the current courier host', async () => {
+  api['courier'] = vi.fn().mockResolvedValue({
+    paused: false,
+    ready: true,
+    contacts: [],
+    account: '8@example.org',
+    handle: 'dot@example.org',
+    moderation: false,
+  });
+  oauth['beginCourier'] = vi.fn().mockResolvedValue(undefined);
+  const f = TestBed.createComponent(CourierPage);
+  await f.whenStable();
+  const el = f.nativeElement as HTMLElement;
+  Array.from(el.querySelectorAll('button'))
+    .find((b) => b.textContent.includes('Enable search and muting'))!
+    .click();
+  await f.whenStable();
+  expect(oauth['beginCourier']).toHaveBeenCalledWith('example.org', true);
+});
 it('reviews pinned actors, controls pause and starts courier OAuth', async () => {
   const state = {
     paused: true,
     ready: false,
+    account: '8@example.org',
+    handle: 'dot@example.org',
     pins: 'hash',
     contacts: [
       {
@@ -92,8 +113,9 @@ it('reviews pinned actors, controls pause and starts courier OAuth', async () =>
     await f.whenStable();
   };
   expect(text(el)).toContain('me@example.org');
-  el.querySelector('select')!.value = '1';
-  await click('Confirm');
+  expect(el.querySelector('select')).toBeNull();
+  expect(text(el)).toContain('Copies go to me@example.org');
+  await click('Approve recipients');
   expect(command).toHaveBeenCalledWith({ pins: 'hash', primary: '1' });
   const control = TestBed.createComponent(ControlPage);
   await control.whenStable();
@@ -106,29 +128,164 @@ it('reviews pinned actors, controls pause and starts courier OAuth', async () =>
   await control.whenStable();
   expect(command).toHaveBeenCalledWith({ paused: true });
   expect(text(el)).not.toContain('Pause all agent activity');
-  await click('Connect bot');
+  command.mockResolvedValueOnce({ ready: false, paused: false, contacts: [] });
+  await click('Check again');
+  await click('Connect Courier account');
   expect(text(el)).toContain('Could not start');
   command.mockRejectedValue(new Error());
   await click('Check again');
-  expect(text(el)).toContain('Could not verify');
+  expect(text(el)).toContain('Could not check');
+});
+it('names missing and pending follows and offers only the missing one', async () => {
+  const missing = [
+    { handle: 'me@example.org', uri: 'https://example.org/users/me', status: 'missing' },
+    { handle: 'work@other.example', uri: 'https://other.example/users/work', status: 'pending' },
+  ];
+  const state = {
+    account: '8@example.org',
+    handle: 'dot@example.org',
+    error: 'missing_follow',
+    ready: false,
+    paused: false,
+    contacts: [],
+    missing,
+  };
+  api['courier'] = vi.fn().mockResolvedValue(state);
+  oauth['beginFollow'] = vi.fn().mockRejectedValue(new Error());
+  const f = TestBed.createComponent(CourierPage);
+  await f.whenStable();
+  const el = f.nativeElement as HTMLElement;
+  expect(text(el)).toContain('Sign in to Mastodon as work@other.example');
+  const buttons = el.querySelectorAll<HTMLButtonElement>('.usa-alert button');
+  expect(buttons).toHaveLength(1);
+  buttons[0]!.click();
+  await f.whenStable();
+  expect(oauth['beginFollow']).toHaveBeenCalledWith({
+    account: state.account,
+    handle: state.handle,
+    target: 'me@example.org',
+    uri: missing[0]!.uri,
+  });
+  expect(text(el)).toContain('Could not open Mastodon');
+});
+it('guides setup instead of offering an empty recipient list', async () => {
+  const state = {
+    account: '8@example.org',
+    handle: 'dot@example.org',
+    pins: 'p',
+    ready: false,
+    paused: false,
+    contacts: [],
+  };
+  api['courier'] = vi.fn().mockResolvedValue(state);
+  const f = TestBed.createComponent(CourierPage);
+  await f.whenStable();
+  const el = f.nativeElement as HTMLElement;
+  expect(text(el)).toContain('follow your own account');
+  expect(text(el)).toContain('Allow messages from Dot');
+  expect(el.querySelector('select')).toBeNull();
+  expect(el.querySelector('a[href="/accounts"]')).not.toBeNull();
+  expect(text(el)).not.toContain('Allow Dot to message these accounts');
+});
+it('offers only eligible accounts and requires a choice when there are several', async () => {
+  const contacts = ['personal', 'work', 'friend'].map((handle, i) => ({
+    key: String(i + 1),
+    handle: handle + '@example.org',
+    self: i < 2,
+    approver: true,
+  }));
+  const state = { account: '8@example.org', pins: 'p', ready: false, paused: false, contacts };
+  api['courier'] = vi.fn().mockResolvedValue(state);
+  const f = TestBed.createComponent(CourierPage);
+  await f.whenStable();
+  const el = f.nativeElement as HTMLElement;
+  const select = el.querySelector('select')!;
+  expect(select.options).toHaveLength(3);
+  expect(select.textContent).not.toContain('friend');
+  const button = el.querySelector<HTMLButtonElement>('fieldset > button')!;
+  expect(button.disabled).toBe(true);
+  select.value = '2';
+  select.dispatchEvent(new Event('change'));
+  await f.whenStable();
+  button.click();
+  expect(api['courier']).toHaveBeenCalledWith({ pins: 'p', primary: '2' });
+});
+it('offers only missing setup changes, then starts the separate grant', async () => {
+  const state = {
+    account: '8@social.example',
+    handle: 'c1_10p@social.example',
+    checks: ['locked', 'privacy'],
+    ready: false,
+    error: 'unsafe_profile',
+  };
+  api['courier'] = vi.fn().mockResolvedValue(state);
+  oauth['beginRepair'] = vi.fn().mockRejectedValue(new Error());
+  const f = TestBed.createComponent(CourierPage);
+  await f.whenStable();
+  const el = f.nativeElement as HTMLElement;
+  expect(text(el)).toContain('Require approval');
+  expect(text(el)).not.toContain('Mark this as an automated account');
+  el.querySelector<HTMLButtonElement>('.usa-alert button')!.click();
+  await f.whenStable();
+  expect(oauth['beginRepair']).toHaveBeenCalledWith({
+    account: state.account,
+    handle: state.handle,
+    checks: state.checks,
+  });
+  expect(text(el)).toContain('Setup authorization could not start');
 });
 describe('Audit', () => {
+  it('preserves the filter when appending older entries and ignores late results', async () => {
+    let finish!: (value: unknown) => void;
+    const late = new Promise<unknown>((resolve) => {
+      finish = resolve;
+    });
+    api['audit'] = vi
+      .fn()
+      .mockReturnValueOnce(late)
+      .mockResolvedValueOnce({
+        entries: [{ id: 4, source: 'agent', action: 'digest' }],
+        nextBefore: 4,
+      })
+      .mockResolvedValueOnce({ entries: [{ id: 2, source: 'agent', action: 'read' }] });
+    const f = TestBed.createComponent(AuditPage);
+    const page = f.componentInstance;
+    page.source.set('agent');
+    await page.load();
+    finish({ entries: [{ id: 5, action: 'poll' }] });
+    await f.whenStable();
+    const el = f.nativeElement as HTMLElement;
+    expect(el.querySelector('a[aria-current=page]')?.getAttribute('href')).toBe(
+      '/audit?source=agent',
+    );
+    el.querySelector<HTMLButtonElement>('table + button')!.click();
+    await f.whenStable();
+    expect(api['audit']).toHaveBeenLastCalledWith('agent', 4);
+    expect(page.entries().map((e) => e.id)).toEqual([4, 2]);
+    expect(el.querySelector('table + button')).toBeNull();
+  });
   it('displays activities and refreshes after an error', async () => {
     api['audit'] = vi
       .fn()
       .mockRejectedValueOnce(new Error())
-      .mockResolvedValueOnce([
-        {
-          id: 1,
-          at: 1000,
-          actor: 'mcp:secretary',
-          action: 'shift.served',
-          target: 'packet',
-          outcome: 'ok',
-          detail: '3',
-        },
-      ])
-      .mockResolvedValue([]);
+      .mockResolvedValueOnce({
+        entries: [
+          {
+            id: 1,
+            at: 1000,
+            source: 'agent',
+            actor: 'mcp:secretary',
+            action: 'shift.served',
+            target: 'packet',
+            outcome: 'ok',
+            detail: '3',
+          },
+          { id: 2, action: 'poll.notifications', outcome: 'ok', detail: 'resized:10:5:3' },
+          { id: 3, action: 'poll.conversations', outcome: 'retry', detail: 'oversized' },
+          { id: 4, action: 'poll.notifications', outcome: 'failed', detail: 'oversized' },
+        ],
+      })
+      .mockResolvedValue({ entries: [] });
     const f = TestBed.createComponent(AuditPage);
     await f.whenStable();
     const el = f.nativeElement as HTMLElement;
@@ -137,6 +294,9 @@ describe('Audit', () => {
     await f.whenStable();
     expect(text(el)).toContain('shift.served');
     expect(text(el)).toContain('3 items');
+    expect(text(el)).toContain('Retry succeeded with a smaller batch (10 → 5). Items received: 3.');
+    expect(text(el)).toContain('doesn’t record the result');
+    expect(text(el)).toContain('kept its place');
     el.querySelector('button')!.click();
     await f.whenStable();
     expect(text(el)).toContain('No recent activity');
@@ -170,15 +330,34 @@ describe('Dot connections', () => {
     api['grants'] = vi
       .fn()
       .mockResolvedValueOnce([
-        { id: 'g', audience: 'https://bot/mcp/look', calls: 2, created_at: 1 },
+        { id: 'g', role: 'look', audience: 'https://bot/mcp/look', calls: 2, created_at: 1 },
       ])
       .mockResolvedValue([]);
     api['revokeGrant'] = vi.fn().mockResolvedValue(undefined);
     const f = TestBed.createComponent(ConnectionsPage);
     await f.whenStable();
     const el = f.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('2 requests');
-    el.querySelector('button')!.click();
+    expect(el.textContent).toContain('2 authenticated requests');
+    api['setRole'] = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error());
+    const select = el.querySelector('select')!;
+    const save = el.querySelector('button')!;
+    expect(save.disabled).toBe(true);
+    select.value = 'courier';
+    select.dispatchEvent(new Event('change'));
+    await f.whenStable();
+    expect(api['setRole']).not.toHaveBeenCalled();
+    save.click();
+    await f.whenStable();
+    expect(api['setRole']).toHaveBeenCalledWith('g', 'courier');
+    expect(el.textContent).toContain('now Courier');
+    select.value = 'look';
+    select.dispatchEvent(new Event('change'));
+    await f.whenStable();
+    save.click();
+    await f.whenStable();
+    expect(select.value).toBe('courier');
+    expect(el.textContent).toContain('Could not confirm');
+    el.querySelector<HTMLButtonElement>('.usa-button--unstyled')!.click();
     await f.whenStable();
     expect(api['revokeGrant']).toHaveBeenCalledWith('g');
     expect(el.textContent).toContain('No active connections');
@@ -222,6 +401,87 @@ describe('SignInPage', () => {
 describe('CallbackPage', () => {
   const instance = { host: 'x.io', baseUrl: 'https://x.io' };
   const client = { client_id: 'c', client_secret: 's' };
+
+  it('rechecks the follow target and revokes the browser grant on success and error', async () => {
+    const follow = {
+      account: '8@x.io',
+      handle: 'bot@x.io',
+      target: 'me@x.io',
+      uri: 'https://x.io/users/me',
+    };
+    const done = { purpose: 'follow', follow, instance, client, accessToken: 'setup' };
+    api['courier'] = vi.fn().mockResolvedValue({
+      account: follow.account,
+      handle: follow.handle,
+      error: 'missing_follow',
+      ready: false,
+      missing: [{ handle: follow.target, uri: follow.uri, status: 'missing' }],
+    });
+    oauth['complete']?.mockResolvedValue(done);
+    oauth['follow'] = vi
+      .fn()
+      .mockResolvedValueOnce('Request pending')
+      .mockRejectedValue(new Error());
+    const f = TestBed.createComponent(CallbackPage);
+    await f.whenStable();
+    f.detectChanges();
+    expect(oauth['follow']).toHaveBeenCalledWith(done, follow);
+    expect(text(f.nativeElement as HTMLElement)).toContain('Request pending');
+    await f.componentInstance.finish();
+    expect(oauth['revoke']).toHaveBeenCalledTimes(2);
+  });
+
+  it('revokes temporary setup access after partial failure and returns to Courier', async () => {
+    const plan = { account: '8@x.io', handle: 'bot@x.io', checks: ['notifications'] };
+    const done = { purpose: 'repair', repair: plan, instance, client, accessToken: 'setup' };
+    api['courier'] = vi.fn().mockResolvedValue({ ...plan, ready: false });
+    oauth['complete']?.mockResolvedValue(done);
+    oauth['repair'] = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
+    const f = TestBed.createComponent(CallbackPage);
+    await f.whenStable();
+    expect(oauth['repair']).toHaveBeenCalledWith(done, plan);
+    expect(oauth['revoke']).toHaveBeenCalledWith(instance, client, 'setup');
+    f.detectChanges();
+    expect(text(f.nativeElement as HTMLElement)).toContain('Some settings may have changed');
+    await f.componentInstance.finish();
+    expect(navigate).toHaveBeenCalledWith('/courier');
+    expect(oauth['revoke']).toHaveBeenCalledTimes(2);
+  });
+
+  it('submits the courier permission upgrade without disconnecting', async () => {
+    oauth['complete']?.mockResolvedValue({
+      purpose: 'courier',
+      upgrade: true,
+      instance,
+      client,
+      accessToken: 'replacement',
+    });
+    api['courier'] = vi.fn().mockResolvedValue({});
+    await TestBed.createComponent(CallbackPage).whenStable();
+    expect(api['courier']).toHaveBeenCalledWith({
+      instance: instance.host,
+      access_token: 'replacement',
+      upgrade: true,
+    });
+    expect(navigate).toHaveBeenCalledWith('/courier');
+  });
+  it('reports a legacy Worker rejection and revokes the unused courier token', async () => {
+    oauth['complete']?.mockResolvedValue({
+      purpose: 'courier',
+      instance,
+      client,
+      accessToken: 'unused',
+    });
+    api['courier'] = vi.fn().mockRejectedValue(new ApiError('unsafe_profile', 400));
+    const f = TestBed.createComponent(CallbackPage);
+    await f.whenStable();
+    f.detectChanges();
+    expect(oauth['revoke']).toHaveBeenCalledWith(instance, client, 'unused');
+    expect(text(f.nativeElement as HTMLElement)).toContain('Update the Worker');
+    expect((f.nativeElement as HTMLElement).querySelector('a')?.getAttribute('href')).toBe(
+      '/courier',
+    );
+  });
 
   it('creates a session, revokes the sign-in token and goes to accounts', async () => {
     browser.query = '?code=1&state=2';

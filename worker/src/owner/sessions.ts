@@ -2,8 +2,7 @@ import { randomToken, sha256Hex } from '../util/b64';
 
 /** Remember the owner on a personal browser. MCP grants have separate limits. */
 const DAY = 86400;
-export const IDLE_SECONDS = 7 * DAY;
-export const MAX_SECONDS = 30 * DAY;
+export const MAX_SECONDS = 365 * DAY;
 
 export interface Session {
   readonly owner: string;
@@ -18,8 +17,8 @@ export async function createSession(
   now: number,
 ): Promise<{ token: string; expiresAt: number }> {
   await db
-    .prepare('DELETE FROM owner_sessions WHERE owner=? AND (expires_at<=? OR last_seen_at<=?)')
-    .bind(owner, now, now - IDLE_SECONDS)
+    .prepare('DELETE FROM owner_sessions WHERE owner=? AND expires_at<=?')
+    .bind(owner, now)
     .run();
   const token = randomToken();
   const expiresAt = now + MAX_SECONDS;
@@ -33,7 +32,7 @@ export async function createSession(
   return { token, expiresAt };
 }
 
-/** Loads a live session and slides its idle window; expired ones are deleted. */
+/** Loads a live session and records its last use; expired ones are deleted. */
 export async function loadSession(
   db: D1Database,
   token: string,
@@ -41,13 +40,11 @@ export async function loadSession(
 ): Promise<Session | null> {
   const hash = await sha256Hex(token);
   const row = await db
-    .prepare(
-      `SELECT owner, handle, last_seen_at, expires_at FROM owner_sessions WHERE token_hash = ?1`,
-    )
+    .prepare(`SELECT owner, handle, expires_at FROM owner_sessions WHERE token_hash = ?1`)
     .bind(hash)
-    .first<{ owner: string; handle: string; last_seen_at: number; expires_at: number }>();
+    .first<{ owner: string; handle: string; expires_at: number }>();
   if (row === null) return null;
-  if (now >= row.expires_at || now - row.last_seen_at >= IDLE_SECONDS) {
+  if (now >= row.expires_at) {
     await db.prepare(`DELETE FROM owner_sessions WHERE token_hash = ?1`).bind(hash).run();
     return null;
   }

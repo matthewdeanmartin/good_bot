@@ -1,5 +1,5 @@
 export const SERVICE = 'good_bot';
-export const VERSION = '0.5.0';
+export const VERSION = '0.9.0';
 
 export function buildInfo(env: Env) {
   return {

@@ -1,9 +1,10 @@
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { audit } from '../src/audit';
 import { createApp } from '../src/app';
 import { scopesFor } from '../src/capabilities';
-import { IDLE_SECONDS, MAX_SECONDS } from '../src/owner/sessions';
+import { MAX_SECONDS } from '../src/owner/sessions';
 import { FakeMastodon } from './fake-mastodon';
 
 const UI = 'http://127.0.0.1:4280';
@@ -240,20 +241,11 @@ describe('POST /owner/session', () => {
     expect(limited.json).toEqual({ error: 'instance_rate_limited' });
   });
 
-  it('expires sessions after the idle window and the hard maximum', async () => {
+  it('keeps an idle login for 365 days without extending it on use', async () => {
     await c.signIn();
-    c.clock += 86400;
+    c.clock += 365 * 86400 - 1;
     expect((await c.call('GET', '/owner/session')).status).toBe(200);
-    c.clock += IDLE_SECONDS - 1;
-    expect((await c.call('GET', '/owner/session')).status).toBe(200);
-    c.clock += IDLE_SECONDS;
-    expect((await c.call('GET', '/owner/session')).status).toBe(401);
-
-    await c.signIn();
-    for (let t = 0; t < MAX_SECONDS; t += IDLE_SECONDS - 60) {
-      c.clock += IDLE_SECONDS - 60;
-      await c.call('GET', '/owner/session');
-    }
+    c.clock += 1;
     expect((await c.call('GET', '/owner/session')).status).toBe(401);
   });
 
@@ -506,6 +498,50 @@ describe('accounts', () => {
       n: number;
     }>();
     expect(count?.n).toBe(0);
+  });
+
+  it('filters by initiator before limiting, including historical rows and excluding probes', async () => {
+    const record = (actor: string, action: string, detail = 'ok', owner = 'owner') =>
+      audit(env.DB, T0, { owner, actor, action, target: 'read', detail, outcome: 'ok' });
+    await record('mcp:look', 'mcp.tools.call', 'authenticated');
+    await record('mcp:secretary', 'shift.served');
+    await record('mcp:courier', 'courier.reply');
+    await record('mcp:look', 'mcp.refusal', 'discovery_disabled');
+    await record('mcp:look', 'mcp.refusal', 'authentication_required');
+    await record('mcp:look', 'mcp.refusal', 'invalid_token');
+    await record('mcp:look', 'mcp.tools.list', 'anonymous');
+    await record('mcp:look', 'oauth.token', 'refresh');
+    await record('anonymous', 'session.create');
+    await record('owner', 'courier.resume');
+    await record('courier:123', 'courier.pause');
+    await record('cron', 'poll.notifications');
+    await record('system', 'courier.check');
+    await record('mcp:look', 'mcp.tools.call', 'authenticated', 'other-owner');
+    const page = async (source: string) =>
+      (await c.call('GET', '/owner/audit?source=' + source)).json as {
+        entries: { action: string; source: string }[];
+        nextBefore: number | null;
+      };
+    const first = await page('agent&limit=2');
+    expect(first.entries.map((e) => e.action)).toEqual(['mcp.refusal', 'courier.reply']);
+    expect(first.entries.every((e) => e.source === 'agent')).toBe(true);
+    await record('mcp:look', 'mcp.tools.call', 'authenticated');
+    const second = await page('agent&limit=2&before=' + String(first.nextBefore));
+    expect(second.entries.map((e) => e.action)).toEqual(['shift.served', 'mcp.tools.call']);
+    expect(second.nextBefore).toBeNull();
+    expect((await page('owner')).entries.map((e) => e.action)).toEqual([
+      'courier.pause',
+      'courier.resume',
+      'session.create',
+    ]);
+    expect((await page('background')).entries.map((e) => e.action)).toEqual([
+      'courier.check',
+      'poll.notifications',
+    ]);
+    expect((await page('other')).entries).toHaveLength(5);
+    for (const query of ['source=bogus', 'before=-1', 'before=1.5']) {
+      expect((await c.call('GET', '/owner/audit?' + query)).status).toBe(400);
+    }
   });
 
   it('keeps an audit trail without secrets', async () => {

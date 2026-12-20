@@ -10,6 +10,7 @@ import { parseInstance } from './instance';
 import { MastodonOAuth, OAuthError } from './mastodon-oauth.service';
 import { ApiError, OwnerApi } from './owner-api.service';
 import { codeChallenge, randomString } from './pkce';
+import { courierProblem, profilePatch, repairPlan } from './courier-setup';
 import { SessionStore } from './session.store';
 
 let browser: FakeBrowser;
@@ -160,6 +161,7 @@ describe('OwnerApi', () => {
       [api.audit(), 'GET', '/owner/audit', { entries: [] }],
       [api.courier(), 'GET', '/owner/courier', { paused: false }],
       [api.courier({ paused: true }), 'POST', '/owner/courier', { paused: true }],
+      [api.setRole('g/1', 'secretary'), 'PATCH', '/owner/mcp/grants/g%2F1', null],
       [api.listAccounts(), 'GET', '/owner/accounts', { accounts: [] }],
       [api.updateAccount('a/1', { approver: true }), 'PATCH', '/owner/accounts/a%2F1', { account }],
       [api.verifyAccount('a/1'), 'POST', '/owner/accounts/a%2F1/verify', { account }],
@@ -191,6 +193,17 @@ describe('OwnerApi', () => {
     expect(await connect).toEqual(account);
   });
 
+  it('passes the audit source and cursor, rejecting an unfiltered legacy response', async () => {
+    const api = TestBed.inject(OwnerApi);
+    const page = api.audit('agent', 50);
+    http
+      .expectOne('http://api.test/owner/audit?source=agent&before=50')
+      .flush({ source: 'agent', entries: [], nextBefore: null });
+    await expect(page).resolves.toMatchObject({ source: 'agent', entries: [] });
+    const old = api.audit('owner');
+    http.expectOne('http://api.test/owner/audit?source=owner').flush({ entries: [] });
+    await expect(old).rejects.toEqual(new ApiError('audit_filter_unavailable', 400));
+  });
   it('turns Worker errors into ApiError codes', async () => {
     const api = TestBed.inject(OwnerApi);
     const done = api.connectAccount({} as never);
@@ -238,28 +251,175 @@ describe('OwnerApi', () => {
   });
 });
 
+it('restricts repairs to known fields and explains manual actions', () => {
+  const plan = {
+    account: '1@x.io',
+    handle: 'bot@x.io',
+    checks: ['bot'],
+    ready: false,
+    contacts: [],
+    paused: false,
+  };
+  expect(profilePatch(plan)).toEqual({ bot: true });
+  expect(repairPlan({ ...plan, checks: ['write:follows'] })).toBeNull();
+  expect(repairPlan({ ...plan, ready: true })).toBeNull();
+  for (const code of [
+    'unsafe_notifications',
+    'owned_courier',
+    'invalid_courier_identity',
+    'missing_follow',
+    'blocked_account',
+    'courier_scopes',
+    'verification_failed',
+  ]) {
+    expect(courierProblem(code).length).toBeGreaterThan(30);
+  }
+});
+
 describe('MastodonOAuth', () => {
   beforeEach(setup);
   afterEach(() => {
     http.verify();
   });
 
-  it('requests dedicated courier permissions with PKCE', async () => {
+  it('authorizes a single verified follow and skips pending requests', async () => {
     const oauth = TestBed.inject(MastodonOAuth);
-    const begun = oauth.beginCourier('social.example');
+    const plan = {
+      account: '8@social.example',
+      handle: 'dot@social.example',
+      target: 'owner@other.example',
+      uri: 'https://other.example/users/owner',
+    };
+    const begun = oauth.beginFollow(plan);
     await tick();
     const reg = http.expectOne('https://social.example/api/v1/apps');
     expect(new URLSearchParams(String(reg.request.body)).get('scopes')).toBe(
-      'read:accounts read:follows read:notifications read:statuses write:statuses',
+      'read:accounts read:follows write:follows',
     );
-    reg.flush({ client_id: 'cid', client_secret: 'sec' });
+    reg.flush({ client_id: 'follow', client_secret: 'sec' });
     await begun;
     const params = new URL(browser.navigations.at(-1)!).searchParams;
-    params.set('code', 'abc');
+    params.set('code', 'ok');
     const completed = oauth.complete(params);
-    http.expectOne('https://social.example/oauth/token').flush({ access_token: 'token' });
-    expect(await completed).toMatchObject({ purpose: 'courier', accessToken: 'token' });
+    http.expectOne('https://social.example/oauth/token').flush({ access_token: 'temporary' });
+    const done = await completed;
+    if (done.purpose !== 'follow') throw new Error('wrong purpose');
+    const base = 'https://social.example/api/v1/accounts/';
+    await expect(oauth.follow(done, null)).rejects.toThrow('settings changed');
+    const wrong = oauth.follow(done, plan);
+    http.expectOne(base + 'verify_credentials').flush({ id: '9', acct: 'dot' });
+    await expect(wrong).rejects.toThrow('wrong account');
+    for (const scenario of ['mismatch', 'pending', 'missing']) {
+      const result = oauth.follow(done, plan);
+      http.expectOne(base + 'verify_credentials').flush({ id: '8', acct: 'dot' });
+      await tick();
+      http
+        .expectOne((r) => r.url === base + 'search' && r.params.get('q') === plan.target)
+        .flush([
+          {
+            acct: plan.target,
+            id: '42',
+            uri: scenario === 'mismatch' ? 'https://imposter.example/users/owner' : plan.uri,
+          },
+        ]);
+      if (scenario === 'mismatch') {
+        await expect(result).rejects.toThrow('verify the exact account');
+        continue;
+      }
+      await tick();
+      http
+        .expectOne((r) => r.url === base + 'relationships' && r.params.get('id[]') === '42')
+        .flush([{ id: '42', following: false, requested: scenario === 'pending' }]);
+      if (scenario === 'pending') {
+        await expect(result).resolves.toContain('pending');
+        continue;
+      }
+      await tick();
+      const post = http.expectOne(base + '42/follow');
+      expect(post.request.method).toBe('POST');
+      expect(post.request.headers.get('Authorization')).toBe('Bearer temporary');
+      post.flush({ id: '42', following: true, requested: false });
+      await expect(result).resolves.toContain('now follows');
+    }
   });
+
+  it.each([false, true])(
+    'requests dedicated courier permissions with PKCE, upgrade=%s',
+    async (upgrade) => {
+      const oauth = TestBed.inject(MastodonOAuth);
+      const begun = oauth.beginCourier('social.example', upgrade);
+      await tick();
+      const reg = http.expectOne('https://social.example/api/v1/apps');
+      expect(new URLSearchParams(String(reg.request.body)).get('scopes')).toBe(
+        upgrade
+          ? 'read:accounts read:follows read:notifications read:search read:statuses write:mutes write:statuses'
+          : 'read:accounts read:follows read:notifications read:statuses write:statuses',
+      );
+      reg.flush({ client_id: 'cid', client_secret: 'sec' });
+      await begun;
+      const params = new URL(browser.navigations.at(-1)!).searchParams;
+      params.set('code', 'abc');
+      const completed = oauth.complete(params);
+      http.expectOne('https://social.example/oauth/token').flush({ access_token: 'token' });
+      expect(await completed).toMatchObject({ purpose: 'courier', upgrade, accessToken: 'token' });
+    },
+  );
+  it('repairs only reviewed settings on the verified courier with a separate grant', async () => {
+    const oauth = TestBed.inject(MastodonOAuth);
+    const plan = {
+      account: '8@social.example',
+      handle: 'c1_10p@social.example',
+      checks: [
+        'locked',
+        'discoverable',
+        'indexable',
+        'hide_collections',
+        'privacy',
+        'notifications',
+      ],
+    };
+    const begun = oauth.beginRepair(plan);
+    await tick();
+    const reg = http.expectOne('https://social.example/api/v1/apps');
+    expect(new URLSearchParams(String(reg.request.body)).get('scopes')).toBe(
+      'read:accounts write:accounts write:notifications',
+    );
+    reg.flush({ client_id: 'setup', client_secret: 'sec' });
+    await begun;
+    const params = new URL(browser.navigations.at(-1)!).searchParams;
+    params.set('code', 'ok');
+    const completed = oauth.complete(params);
+    http.expectOne('https://social.example/oauth/token').flush({ access_token: 'temporary' });
+    const done = await completed;
+    if (done.purpose !== 'repair') throw new Error('wrong purpose');
+    await expect(oauth.repair(done, null)).rejects.toThrow('settings changed');
+    const wrong = oauth.repair(done, plan);
+    http
+      .expectOne('https://social.example/api/v1/accounts/verify_credentials')
+      .flush({ id: '9', acct: 'wrong' });
+    await expect(wrong).rejects.toThrow('wrong Mastodon account');
+    const applied = oauth.repair(done, plan);
+    http
+      .expectOne('https://social.example/api/v1/accounts/verify_credentials')
+      .flush({ id: '8', acct: 'c1_10p' });
+    await tick();
+    const patch = http.expectOne('https://social.example/api/v1/accounts/update_credentials');
+    expect(patch.request.method).toBe('PATCH');
+    expect(patch.request.body).toEqual({
+      locked: true,
+      discoverable: false,
+      indexable: false,
+      hide_collections: true,
+      source: { privacy: 'private' },
+    });
+    patch.flush({});
+    await tick();
+    const policy = http.expectOne('https://social.example/api/v2/notifications/policy');
+    expect(policy.request.body).toEqual({ for_not_following: 'drop' });
+    policy.flush({});
+    await applied;
+  });
+
   async function startSignIn(oauth: MastodonOAuth): Promise<URL> {
     const begun = oauth.beginSignIn('127.0.0.1:3101');
     await tick();
