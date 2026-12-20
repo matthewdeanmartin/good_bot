@@ -7,6 +7,7 @@ export const MAX_SECONDS = 365 * DAY;
 export interface Session {
   readonly owner: string;
   readonly handle: string;
+  readonly expiresAt: number;
 }
 
 /** Creates a session and returns the bearer token (only its hash is stored). */
@@ -52,7 +53,7 @@ export async function loadSession(
     .prepare(`UPDATE owner_sessions SET last_seen_at = ?2 WHERE token_hash = ?1`)
     .bind(hash, now)
     .run();
-  return { owner: row.owner, handle: row.handle };
+  return { owner: row.owner, handle: row.handle, expiresAt: row.expires_at };
 }
 
 export async function deleteSession(db: D1Database, token: string): Promise<void> {
@@ -60,4 +61,17 @@ export async function deleteSession(db: D1Database, token: string): Promise<void
     .prepare(`DELETE FROM owner_sessions WHERE token_hash = ?1`)
     .bind(await sha256Hex(token))
     .run();
+}
+
+// Upgrade the former 30-day policy only after the owner gate succeeds.
+// Never revive an expired session or slide its original anniversary.
+export async function resumeExpiry(db: D1Database, token: string, session: Session, now: number) {
+  if (session.expiresAt > now + 30 * DAY) return session.expiresAt;
+  const upgraded = await db
+    .prepare(
+      `UPDATE owner_sessions SET expires_at=created_at+?1 WHERE token_hash=?2 AND expires_at>?3 AND expires_at=created_at+?4 RETURNING expires_at`,
+    )
+    .bind(MAX_SECONDS, await sha256Hex(token), now, 30 * DAY)
+    .first<number>('expires_at');
+  return upgraded ?? session.expiresAt;
 }

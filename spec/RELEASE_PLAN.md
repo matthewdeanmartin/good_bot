@@ -2,6 +2,12 @@
 
 ## Where we are
 
+The owner authorizes routine staging deployments after local checks. Commit
+the completed changes and documentation with a short message, push and verify
+the remote revision before deploying the Worker with `make deploy ENV=staging`.
+Rebuild the local console when it changes. Production requires explicit human
+approval. The isolated testing workflow below is a future goal.
+
 Dot still uses staging with real accounts. Keep it there for now. Treat staging
 data as live. Never reset its database, run destructive fixture setup there or
 send test messages through its courier account. The local integration suite

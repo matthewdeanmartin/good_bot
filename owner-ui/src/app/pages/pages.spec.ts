@@ -42,6 +42,8 @@ let navigate: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   oauth = { beginSignIn: vi.fn(), beginConnect: vi.fn(), complete: vi.fn(), revoke: vi.fn() };
   api = {
+    unavailable: vi.fn().mockReturnValue(false),
+    resume: vi.fn(),
     createSession: vi.fn(),
     connectAccount: vi.fn(),
     listAccounts: vi
@@ -373,6 +375,19 @@ describe('Dot connections', () => {
 });
 
 describe('SignInPage', () => {
+  it('recovers a session before sending the browser to Mastodon', async () => {
+    vi.spyOn(browser, 'origin').mockReturnValue('https://goodbot.local');
+    const f = TestBed.createComponent(SignInPage);
+    api['unavailable']?.mockReturnValue(true);
+    await f.componentInstance.submit();
+    expect(oauth['beginSignIn']).not.toHaveBeenCalled();
+    api['unavailable']?.mockReturnValue(false);
+    TestBed.inject(SessionStore).verified('owner@x.io');
+    await f.componentInstance.retry();
+    await f.componentInstance.submit();
+    expect(navigate).toHaveBeenCalledWith('/accounts');
+    expect(oauth['beginSignIn']).not.toHaveBeenCalled();
+  });
   it('starts sign-in for the typed instance', async () => {
     const f = TestBed.createComponent(SignInPage);
     await f.whenStable();
@@ -500,6 +515,26 @@ describe('CallbackPage', () => {
     expect(navigate).toHaveBeenCalledWith('/accounts');
   });
 
+  it.each([true, false])(
+    'revokes rejected login and explains any existing session (%s)',
+    async (active) => {
+      if (active) TestBed.inject(SessionStore).verified('owner@x.io');
+      oauth['complete']?.mockResolvedValue({
+        purpose: 'sign-in',
+        instance,
+        accessToken: 'wrong',
+        client,
+      });
+      api['createSession']?.mockRejectedValue(new ApiError('not_owner', 403));
+      const f = TestBed.createComponent(CallbackPage);
+      await f.whenStable();
+      f.detectChanges();
+      expect(oauth['revoke']).toHaveBeenCalledWith(instance, client, 'wrong');
+      expect(text(f.nativeElement as HTMLElement)).toContain(
+        active ? 'still active as owner@x.io' : 'Try again with your owner',
+      );
+    },
+  );
   it('connects an account with the form carried through the redirect', async () => {
     oauth['complete']?.mockResolvedValue({
       purpose: 'connect',

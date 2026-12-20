@@ -28,4 +28,12 @@ Read `C:\github\AGENTS.md` first. Repo specifics:
 - **Changelog:** add user-facing changes to `[Unreleased]` with
   `make changelog-add TYPE=added MSG="..."` (kaclm). `make changelog-check` runs in
   `make check`. No releases are cut here: nothing is published as an artifact.
-- Leave commits, branches and releases to the owner.
+- The owner explicitly authorized short, plain commits and pushes for completed
+  Good Bot work, including before staging deployment. Never add co-signatures.
+  Respect any newer instructions to leave a change local. Keep unrelated work out.
+- Staging has standing owner approval. After checks pass, push the change
+  and its docs, confirm the remote branch matches the revision, then run
+  `make deploy ENV=staging` for Worker changes. Verify staging health.
+  Rebuild the local site for UI changes. No separate staging prompt needed.
+- Production requires explicit human approval. Omitting ENV targets production.
+  Live accounts and data still require care. Use synthetic fixtures for tests.

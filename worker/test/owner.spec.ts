@@ -179,7 +179,10 @@ describe('POST /owner/session', () => {
     expect(res.json).toMatchObject({ owner: 'me@social.example', expires_at: T0 + MAX_SECONDS });
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe(UI);
     c.session = res.json['session'] as string;
-    expect((await c.call('GET', '/owner/session')).json).toEqual({ owner: 'me@social.example' });
+    expect((await c.call('GET', '/owner/session')).json).toEqual({
+      owner: 'me@social.example',
+      expires_at: T0 + MAX_SECONDS,
+    });
     const dump = JSON.stringify(await env.DB.prepare('SELECT * FROM owner_sessions').all());
     expect(dump).not.toContain('tok_me');
     expect(dump).not.toContain(c.session);
@@ -241,6 +244,21 @@ describe('POST /owner/session', () => {
     expect(limited.json).toEqual({ error: 'instance_rate_limited' });
   });
 
+  it('upgrades a live 30-day login once from its original start and leaves expired cookies rejected', async () => {
+    await c.signIn();
+    const old = () =>
+      env.DB.prepare('UPDATE owner_sessions SET expires_at=created_at+2592000').run();
+    await old();
+    c.clock += 29 * 86400;
+    expect((await c.call('GET', '/owner/session')).json).toEqual({
+      owner: 'me@social.example',
+      expires_at: T0 + MAX_SECONDS,
+    });
+    c.clock += 2 * 86400;
+    expect((await c.call('GET', '/owner/session')).status).toBe(200);
+    await old();
+    expect((await c.call('GET', '/owner/session')).status).toBe(401);
+  });
   it('keeps an idle login for 365 days without extending it on use', async () => {
     await c.signIn();
     c.clock += 365 * 86400 - 1;

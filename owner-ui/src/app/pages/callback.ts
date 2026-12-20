@@ -1,3 +1,4 @@
+import { SessionStore } from '../core/session.store';
 import { followPlan, repairPlan, courierProblem } from '../core/courier-setup';
 import { Notice } from '../ui/notice';
 import { feedback } from '../core/feedback';
@@ -45,6 +46,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   `,
 })
 export class CallbackPage implements OnInit {
+  private readonly sessions = inject(SessionStore);
   private readonly oauth = inject(MastodonOAuth);
   private readonly api = inject(OwnerApi);
   private readonly router = inject(Router);
@@ -115,8 +117,24 @@ export class CallbackPage implements OnInit {
         return;
       }
       if (done.purpose === 'sign-in') {
-        await this.api.createSession(done.instance.host, done.accessToken);
-        await this.oauth.revoke(done.instance, done.client, done.accessToken);
+        try {
+          await this.api.createSession(done.instance.host, done.accessToken);
+        } catch (err) {
+          if (err instanceof ApiError && err.code === 'not_owner') {
+            const current = this.sessions.session();
+            this.error.set(
+              current
+                ? 'Mastodon returned an account without admin access. Your existing Good Bot session is still active as ' +
+                    current.owner +
+                    '.'
+                : 'Mastodon returned an account without admin access. Try again with your owner account instead of the courier account.',
+            );
+            return;
+          }
+          throw err;
+        } finally {
+          await this.oauth.revoke(done.instance, done.client, done.accessToken);
+        }
       } else {
         await this.api.connectAccount({
           instance: done.instance.host,

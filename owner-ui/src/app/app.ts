@@ -1,3 +1,4 @@
+import { DatePipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -25,7 +26,7 @@ import { Notice } from './ui/notice';
 import { Footer } from './ui/footer';
 
 @Component({
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, Notice, Footer],
+  imports: [DatePipe, RouterOutlet, RouterLink, RouterLinkActive, Notice, Footer],
   selector: 'app-root',
   templateUrl: './app.html',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -18,8 +18,11 @@
       <a class="usa-link" routerLink="/help">Help</a>
       @if (sessions.session(); as s) {
         <span role="status"
-          >Signed in as <strong>{{ s.owner }}</strong></span
-        >
+          >Signed in as <strong>{{ s.owner }}</strong>
+          @if (s.expiresAt) {
+            <br /><small>Sign-in expires {{ s.expiresAt * 1000 | date: 'mediumDate' }}</small>
+          }
+        </span>
         <button
           class="usa-button usa-button--outline"
           type="button"
@@ -28,6 +31,8 @@
         >
           {{ leaving() ? 'Signing out…' : 'Sign out' }}
         </button>
+      } @else if (sessions.unavailable()) {
+        <span role="status">Could not verify sign-in.</span>
       } @else {
         <span role="status">Not signed in.</span>
       }

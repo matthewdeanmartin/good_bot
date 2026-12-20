@@ -107,7 +107,7 @@ describe('OwnerApi', () => {
     http.verify();
   });
 
-  it('shares only metadata across HTTPS tabs and clears it on sign-out', async () => {
+  it('verifies HTTPS identity across tabs and clears it on sign-out', async () => {
     vi.spyOn(browser, 'origin').mockReturnValue('https://goodbot.local');
     const api = TestBed.inject(OwnerApi);
     const done = api.createSession('x.io', 'mastodon-token');
@@ -117,7 +117,10 @@ describe('OwnerApi', () => {
     await done;
     browser.session.clear();
     const other = TestBed.runInInjectionContext(() => new SessionStore());
-    expect(other.session()?.owner).toBe('me');
+    expect(other.session()).toBeNull();
+    const check = api.initialize();
+    http.expectOne('/owner/session').flush({ owner: 'me' });
+    await check;
     const key = 'gb.session.http://api.test';
     expect(browser.local.getItem(key)).not.toContain('token');
     const list = api.listAccounts();
@@ -130,7 +133,48 @@ describe('OwnerApi', () => {
     http.expectOne('/owner/session').flush(null);
     await out;
     window.dispatchEvent(new StorageEvent('storage', { key }));
+    http
+      .expectOne('/owner/session')
+      .flush({ error: 'no_session' }, { status: 401, statusText: 'expired' });
+    await tick();
     expect(other.signedIn()).toBe(false);
+  });
+
+  it('recovers the cookie without storage, ignores stale display data and retries outages', async () => {
+    vi.spyOn(browser, 'origin').mockReturnValue('https://goodbot.local');
+    browser.local.setItem(
+      'gb.session.http://api.test',
+      JSON.stringify({ owner: 'wrong', expiresAt: 2e9 }),
+    );
+    const api = TestBed.inject(OwnerApi);
+    const store = TestBed.inject(SessionStore);
+    expect(store.session()).toBeNull();
+    const missing = api.initialize();
+    http
+      .expectOne('/owner/session')
+      .flush({ error: 'no_session' }, { status: 401, statusText: 'missing' });
+    await missing;
+    expect(store.signedIn()).toBe(false);
+    browser.local.clear();
+    const offline = api.resume();
+    http
+      .expectOne('/owner/session')
+      .flush({ error: 'worker_unavailable' }, { status: 502, statusText: 'offline' });
+    await offline;
+    expect(api.unavailable()).toBe(true);
+    const retry = api.resume();
+    http.expectOne('/owner/session').flush({ owner: 'owner@x.io', expires_at: 2e9 });
+    await retry;
+    expect(store.session()).toEqual({ owner: 'owner@x.io', expiresAt: 2e9 });
+    expect(api.unavailable()).toBe(false);
+    const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    window.dispatchEvent(new StorageEvent('storage', { key: null }));
+    http
+      .expectOne('/owner/session')
+      .flush({ error: 'no_session' }, { status: 401, statusText: 'expired' });
+    await tick();
+    expect(nav).toHaveBeenCalledWith('/sign-in');
+    expect(store.signedIn()).toBe(false);
   });
 
   it('creates a session without sending a bearer', async () => {
@@ -441,7 +485,7 @@ describe('MastodonOAuth', () => {
       redirect_uri: 'http://127.0.0.1:4280/callback',
       scope: 'read:accounts',
       code_challenge_method: 'S256',
-      force_login: 'false',
+      force_login: 'true',
     });
     await oauth.beginSignIn('127.0.0.1:3101');
     expect(browser.navigations).toHaveLength(2);

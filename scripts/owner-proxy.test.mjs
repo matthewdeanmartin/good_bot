@@ -48,9 +48,14 @@ test('only the matching Worker receives the bearer, sign-out expires it even off
   let options;
   const result = await request('GET', { cookie, origin: undefined }, (_, init) => {
     options = init;
-    return Response.json({ owner: 'me' });
+    return Response.json({ owner: 'me', expires_at: Math.floor(Date.now() / 1000) + 360 * 86400 });
   });
   assert.equal(result.status, 200);
+  assert.ok(
+    result['Set-Cookie'].startsWith(cookie + '; Path=/; Secure; HttpOnly; SameSite=Strict;'),
+  );
+  assert.ok(Number(result['Set-Cookie'].split('Max-Age=')[1]) > 359 * 86400);
+  assert.ok(!result.data.includes(token));
   assert.equal(options.headers.Authorization, 'Bearer ' + token);
   assert.equal(options.redirect, 'error');
   const logout = await request('DELETE', { cookie }, () => {

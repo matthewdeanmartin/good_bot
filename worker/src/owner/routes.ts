@@ -25,7 +25,7 @@ import {
 import type { OwnerConfig } from './config';
 import { OWNER_ID, hostOf, readOwnerConfig } from './config';
 import type { Session } from './sessions';
-import { createSession, deleteSession, loadSession } from './sessions';
+import { createSession, deleteSession, loadSession, resumeExpiry } from './sessions';
 
 export interface Deps {
   readonly fetch: Fetch;
@@ -204,7 +204,12 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
     return c.body(null, 204);
   });
 
-  r.get('/session', (c) => c.json({ owner: c.var.session.handle }));
+  r.get('/session', async (c) =>
+    c.json({
+      owner: c.var.session.handle,
+      expires_at: await resumeExpiry(c.env.DB, c.var.token, c.var.session, deps.now()),
+    }),
+  );
 
   // --- accounts ------------------------------------------------------------
 

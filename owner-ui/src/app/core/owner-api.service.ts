@@ -98,6 +98,54 @@ export class OwnerApi {
   private readonly sessions = inject(SessionStore);
   private readonly router = inject(Router);
 
+  readonly unavailable = this.sessions.unavailable;
+  private generation = 0;
+  initialize() {
+    if (!this.sessions.proxied) return;
+    this.sessions.watch(() => {
+      void this.resume(true);
+    });
+    const check = this.resume(false);
+    if (location.pathname !== '/help') return check;
+    return undefined;
+  }
+  async resume(sync = false): Promise<void> {
+    if (!this.sessions.proxied) return;
+    const generation = ++this.generation;
+    const before = this.sessions.session();
+    let owner: string | null;
+    let expiresAt: number | undefined;
+    try {
+      const result = await this.send<{ owner: string; expires_at?: number }>(
+        'GET',
+        '/owner/session',
+        undefined,
+        false,
+      );
+      if (typeof result.owner !== 'string' || !result.owner) throw new Error('invalid_session');
+      owner = result.owner;
+      expiresAt = result.expires_at;
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401 && err.code === 'no_session')) {
+        if (this.generation === generation) this.unavailable.set(true);
+        return;
+      }
+      owner = null;
+    }
+    if (this.generation !== generation || this.sessions.session() !== before) return;
+    this.unavailable.set(false);
+    this.sessions.verified(owner, expiresAt);
+    if (
+      sync &&
+      (before?.owner ?? null) !== owner &&
+      !['/callback', '/help'].includes(location.pathname)
+    ) {
+      if (!owner) await this.router.navigateByUrl('/sign-in');
+      else if (this.router.url === '/sign-in') await this.router.navigateByUrl('/accounts');
+      else if (before) location.reload();
+    }
+  }
+
   async createSession(instance: string, accessToken: string): Promise<void> {
     const res = await this.send<{ session: string; owner: string; expires_at: number }>(
       'POST',
@@ -105,6 +153,8 @@ export class OwnerApi {
       { instance, access_token: accessToken },
       false,
     );
+    this.generation++;
+    this.unavailable.set(false);
     this.sessions.set({ token: res.session, owner: res.owner, expiresAt: res.expires_at });
   }
 
@@ -143,6 +193,7 @@ export class OwnerApi {
     return this.send<CourierState>(command ? 'POST' : 'GET', '/owner/courier', command);
   }
   async signOut(): Promise<void> {
+    this.generation++;
     try {
       await this.send('DELETE', '/owner/session');
     } finally {

@@ -42,6 +42,7 @@ the MCP resource still matches it.
 
 Add user-facing changes with `make changelog-add`. Run `make check` and use
 `make test-integration` for cross-service behavior. Report which checks ran
-and separate local results from live verification. Deployment is separate.
-An omitted ENV targets production. Use `make deploy ENV=staging` only for an
-authorized staging rollout. Leave commits and pushes to explicit requests.
+and separate local results from live verification. Follow the owner's standing release instructions in AGENTS.md.
+Push code and docs together before staging so Dot can read the matching guide.
+Staging is authorized. Production requires explicit human approval.
+An omitted ENV targets production.

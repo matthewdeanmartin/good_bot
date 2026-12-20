@@ -370,8 +370,8 @@ export class MastodonOAuth {
       state,
       code_challenge: await codeChallenge(verifier),
       code_challenge_method: 'S256',
-      // Connecting a second account on the same instance needs a fresh login.
-      force_login: purpose === 'sign-in' ? 'false' : 'true',
+      // The active Mastodon browser session may belong to the courier.
+      force_login: 'true',
     }).toString();
     this.browser.navigate(url.toString());
   }

@@ -172,7 +172,13 @@ later, once the security checks pass.
    **`OWNER_ACTORS`**, issues an owner session (365 days maximum, no idle timeout), and
    **discards the Mastodon token**.
    The HTTPS site keeps the session across browser restarts using a Worker-specific
-   HttpOnly cookie. The development server keeps credentials in the current tab.
+   HttpOnly cookie. Check GET /owner/session before routing on startup.
+   Use its verified owner and expiry for the header. On a valid session
+   issued under the old 30-day policy, this check upgrades the deadline to
+   365 days from issue and the HTTPS proxy synchronizes the cookie. Storage changes signal other tabs
+   to check again. When login is needed, request a fresh Mastodon login so a
+   courier browser session cannot silently select the wrong account.
+   The development server keeps credentials in the current tab.
 3. **Bootstrap:** `OWNER_ACTORS` is a Worker secret set with
    `wrangler secret put` (in the Makefile), so the first owner is proven by Cloudflare
    access. After that, more approver actors can be added in the UI.

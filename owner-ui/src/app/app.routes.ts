@@ -17,7 +17,14 @@ export const signedIn: CanActivateFn = () =>
 // Keep the short-lived local build independent of chunks from previous builds.
 export const routes: Routes = [
   { path: 'help', title: 'Cloudflare deployment · Good Bot Help', component: HelpPage },
-  { path: 'sign-in', title: 'Sign in · Good Bot', component: SignInPage },
+  {
+    path: 'sign-in',
+    title: 'Sign in · Good Bot',
+    component: SignInPage,
+    canActivate: [
+      () => (inject(SessionStore).signedIn() ? inject(Router).parseUrl('/accounts') : true),
+    ],
+  },
   { path: 'callback', title: 'Signing in · Good Bot', component: CallbackPage },
   { path: 'authorize', title: 'Authorize Dot · Good Bot', component: ConnectionsPage },
   {

@@ -6,10 +6,10 @@ export interface OwnerSession {
   readonly token?: string;
   readonly owner: string;
   /** Unix seconds; the Worker's hard maximum. */
-  readonly expiresAt: number;
+  readonly expiresAt?: number;
 }
 
-/** HTTPS stores display metadata only. The local site holds the bearer in an
+/** HTTPS uses a storage change only to signal other tabs. The local site holds the bearer in an
  * HttpOnly cookie. Direct ng serve sessions remain limited to the current tab. */
 @Injectable({ providedIn: 'root' })
 export class SessionStore {
@@ -17,32 +17,48 @@ export class SessionStore {
   readonly proxied = ['https://goodbot.local', 'https://127.0.0.2'].includes(this.browser.origin());
   private readonly storage = this.proxied ? this.browser.local : this.browser.session;
   private readonly key = 'gb.session.' + inject(API_BASE);
-  private readonly state = signal<OwnerSession | null>(this.restore());
+  private readonly state = signal<OwnerSession | null>(this.proxied ? null : this.restore());
 
+  private readonly destroy = inject(DestroyRef);
+  readonly unavailable = signal(false);
   readonly session = this.state.asReadonly();
   readonly signedIn = computed(() => this.state() !== null);
 
-  constructor() {
+  watch(recheck: () => void): void {
     if (this.proxied) {
       const sync = (event: StorageEvent) => {
-        if (event.key === this.key || event.key === null) this.state.set(this.restore());
+        if (event.key === this.key || event.key === null) recheck();
       };
+      const resume = (event: PageTransitionEvent) => {
+        if (event.persisted) recheck();
+      };
+      window.addEventListener('pageshow', resume);
       window.addEventListener('storage', sync);
-      inject(DestroyRef).onDestroy(() => {
+      this.destroy.onDestroy(() => {
         window.removeEventListener('storage', sync);
+        window.removeEventListener('pageshow', resume);
       });
     }
   }
 
+  verified(owner: string | null, expiresAt?: number): void {
+    this.state.set(owner ? { owner, expiresAt } : null);
+  }
+
   set(session: OwnerSession): void {
-    const value = this.proxied ? { owner: session.owner, expiresAt: session.expiresAt } : session;
-    this.storage.setItem(this.key, JSON.stringify(value));
-    this.state.set(value);
+    if (this.proxied) {
+      this.verified(session.owner, session.expiresAt);
+      this.storage.setItem(this.key, crypto.randomUUID());
+    } else {
+      this.storage.setItem(this.key, JSON.stringify(session));
+      this.state.set(session);
+    }
   }
 
   clear(): void {
-    this.storage.removeItem(this.key);
     this.state.set(null);
+    if (this.proxied) this.storage.setItem(this.key, crypto.randomUUID());
+    else this.storage.removeItem(this.key);
   }
 
   private restore(): OwnerSession | null {
@@ -58,7 +74,7 @@ export class SessionStore {
         return null;
       }
       const metadata = { owner: s.owner, expiresAt: s.expiresAt };
-      if (this.proxied) return metadata;
+
       return typeof s.token === 'string' ? { ...metadata, token: s.token } : null;
     } catch {
       return null;

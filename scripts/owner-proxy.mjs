@@ -35,8 +35,9 @@ export async function proxyOwner(req, res, readBase, send = fetch) {
     const logout = url.pathname === '/owner/session' && method === 'DELETE';
     if (logout) cookie('', 0);
     const headers = { Origin: origin, 'Content-Type': 'application/json' };
+    let token;
     if (!login) {
-      const token = req.headers.cookie
+      token = req.headers.cookie
         ?.split(/;\s*/)
         .find((c) => c.startsWith(key + '='))
         ?.slice(key.length + 1);
@@ -59,6 +60,15 @@ export async function proxyOwner(req, res, readBase, send = fetch) {
     });
     if (response.status === 204) return res.writeHead(204).end();
     const data = await response.json();
+    if (
+      method === 'GET' &&
+      url.pathname === '/owner/session' &&
+      response.ok &&
+      Number.isSafeInteger(data.expires_at)
+    ) {
+      // Synchronize older cookies with the fixed deadline. No sliding expiry.
+      cookie(token, Math.max(0, data.expires_at - Math.floor(Date.now() / 1000)));
+    }
     if (login && response.ok) {
       if (
         typeof data.session !== 'string' ||

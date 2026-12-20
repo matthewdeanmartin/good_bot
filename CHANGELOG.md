@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Let Look page through every linked Mastodon account even when the list exceeds one response.
 - Explain why Connect is disabled on the Accounts page and show the account label rules.
 - Connect a dedicated Courier in suspended setup mode, review and repair missing Mastodon settings with temporary access, and keep all sends direct.
+- Restore the verified Good Bot owner across restarts, upgrade live 30-day sessions and ask for the right Mastodon login.
 
 ### Changed
 - Remember HTTPS owner sessions across tabs and browser restarts for up to 30 days, with a seven-day idle timeout.

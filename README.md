@@ -9,6 +9,16 @@ are you, may you, and then I'll do it for you*.
 - **Plan:** [spec/ROADMAP.md](spec/ROADMAP.md) and [spec/sprints/](spec/sprints/)
 - **Design-review deck:** [slides/index.html](slides/index.html)
 
+## Local owner sign-in
+
+On [goodbot.local](https://goodbot.local), select your owner account when
+Mastodon asks you to sign in. The courier account has a separate job.
+The site checks the existing cookie first, even on a bookmarked sign-in page.
+That cookie lasts up to 365 days without an idle timeout. Use the same browser
+profile, hostname and Worker. Clearing cookies or using a private window
+can require a new login. If verification fails, retry the check before signing in.
+
+
 ## Local HTTPS admin
 
 Open [Cloudflare deployment help](https://goodbot.local/help) before or after
