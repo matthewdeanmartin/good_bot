@@ -40,6 +40,18 @@ development server (`make owner-ui`) still uses per-tab sessions. A change to
 Worker session lifetimes applies to new logins after Worker deployment.
 The HTTPS build lives in `.run/owner-ui`, separate from test builds.
 
+### Angular design system
+
+Run `make storybook` and visit http://127.0.0.1:6006 for isolated components
+with synthetic accounts. `make storybook-build` generates the static catalogue
+in `owner-ui/storybook-static`. Both commands and the console share the
+USWDS modules selected in `owner-ui/src/theme.scss`. Rerun `make theme`
+after Sass edits during development. The footer shows the UI's Git revision
+at build time and whether the UI working tree had local changes.
+
+See [the four design sprints](spec/sprints/owner-design.md) and
+[ongoing Mastodon journeys](spec/use_case_journey.md).
+
 ## Private correspondence
 
 Use a dedicated locked Mastodon bot with hidden follows, indexing and discovery

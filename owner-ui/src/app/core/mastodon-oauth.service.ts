@@ -1,3 +1,4 @@
+import { Problems } from './problems';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
@@ -52,6 +53,7 @@ const PENDING_KEY = 'gb.oauth.pending';
  */
 @Injectable({ providedIn: 'root' })
 export class MastodonOAuth {
+  private readonly problems = inject(Problems);
   private readonly http = inject(HttpClient);
   private readonly browser = inject(Browser);
   private readonly allowLoopback = inject(ALLOW_HTTP_LOOPBACK);
@@ -83,7 +85,10 @@ export class MastodonOAuth {
     if (raw === null) throw new OAuthError('No sign-in is in progress. Start again.');
     const pending = JSON.parse(raw) as Pending;
     const denied = params.get('error');
-    if (denied !== null) throw new OAuthError(`The instance refused: ${denied}`);
+    if (denied !== null)
+      throw new OAuthError(
+        `The instance refused: ${denied === 'access_denied' ? denied : 'authorization declined'}`,
+      );
     if (params.get('state') !== pending.state) throw new OAuthError('State mismatch. Start again.');
     const code = params.get('code');
     if (code === null || code === '') throw new OAuthError('The instance sent no code.');
@@ -129,7 +134,9 @@ export class MastodonOAuth {
     try {
       await firstValueFrom(this.http.post(`${instance.baseUrl}/oauth/revoke`, body));
     } catch {
-      // The Worker already discarded it; an unrevoked sign-in token is read:accounts only.
+      this.problems.warning.set(
+        'Mastodon could not confirm token revocation. Review authorized applications on that instance.',
+      );
     }
   }
 

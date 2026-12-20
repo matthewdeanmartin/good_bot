@@ -1,39 +1,87 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  type ElementRef,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import {
+  NavigationCancel,
+  NavigationCancellationCode,
+  NavigationEnd,
+  NavigationError,
+  NavigationStart,
+  Router,
+  RouterLink,
+  RouterLinkActive,
+  RouterOutlet,
+} from '@angular/router';
 import { OwnerApi } from './core/owner-api.service';
 import { SessionStore } from './core/session.store';
+import { Problems } from './core/problems';
+import { Notice } from './ui/notice';
+import { Footer } from './ui/footer';
 
-/** One entry in the Owner UI navigation. `sprint` is when a page arrives. */
-export interface NavItem {
-  readonly label: string;
-  readonly path?: string;
-  readonly sprint: number;
-}
-
-/** Owner UI shell: who's signed in, navigation, sign-out. */
 @Component({
-  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Notice, Footer],
   selector: 'app-root',
   templateUrl: './app.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App {
   protected readonly sessions = inject(SessionStore);
+  protected readonly problems = inject(Problems);
+  protected readonly navigating = signal(false);
+  protected readonly leaving = signal(false);
   private readonly api = inject(OwnerApi);
   private readonly router = inject(Router);
-
-  protected readonly nav: readonly NavItem[] = [
-    { label: 'Accounts', path: '/accounts', sprint: 2 },
-    { label: 'Dot connections', path: '/connections', sprint: 3 },
-    { label: 'Courier', path: '/courier', sprint: 6 },
-    { label: 'Audit', path: '/audit', sprint: 5 },
-    { label: 'Control', path: '/control', sprint: 6 },
+  private readonly main = viewChild<ElementRef<HTMLElement>>('main');
+  protected readonly nav = [
+    { label: 'Accounts', path: '/accounts' },
+    { label: 'Dot connections', path: '/connections' },
+    { label: 'Courier', path: '/courier' },
+    { label: 'Audit', path: '/audit' },
+    { label: 'Control', path: '/control' },
   ];
-
+  constructor() {
+    this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
+      if (event instanceof NavigationStart) {
+        this.navigating.set(true);
+        this.problems.message.set('');
+      }
+      if (
+        event instanceof NavigationEnd ||
+        event instanceof NavigationCancel ||
+        event instanceof NavigationError
+      ) {
+        this.navigating.set(false);
+        if (event instanceof NavigationEnd)
+          this.main()?.nativeElement.focus({ preventScroll: true });
+        if (
+          event instanceof NavigationError ||
+          (event instanceof NavigationCancel &&
+            event.code !== NavigationCancellationCode.Redirect &&
+            event.code !== NavigationCancellationCode.SupersededByNewNavigation)
+        ) {
+          this.problems.message.set(
+            'Unable to open that section. Try the link again or reload the console.',
+          );
+        }
+      }
+    });
+  }
   async signOut(): Promise<void> {
+    this.leaving.set(true);
     try {
       await this.api.signOut();
+    } catch {
+      this.problems.warning.set(
+        'Local sign-in was cleared. Server sign-out could not be confirmed. Clear site data before leaving a shared computer.',
+      );
     } finally {
+      this.leaving.set(false);
       await this.router.navigateByUrl('/sign-in');
     }
   }

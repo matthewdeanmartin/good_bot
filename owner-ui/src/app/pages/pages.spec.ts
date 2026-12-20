@@ -5,7 +5,7 @@ import { MastodonOAuth, OAuthError } from '../core/mastodon-oauth.service';
 import type { Account } from '../core/owner-api.service';
 import { ApiError, OwnerApi } from '../core/owner-api.service';
 import { FakeBrowser } from '../testing/fake-browser';
-import { CourierPage } from './courier';
+import { ControlPage, CourierPage } from './courier';
 import { AccountsPage } from './accounts';
 import { AuditPage } from './audit';
 import { ConnectionsPage } from './connections';
@@ -95,10 +95,17 @@ it('reviews pinned actors, controls pause and starts courier OAuth', async () =>
   el.querySelector('select')!.value = '1';
   await click('Confirm');
   expect(command).toHaveBeenCalledWith({ pins: 'hash', primary: '1' });
-  await click('Pause all');
-  expect(command).toHaveBeenCalledWith({ paused: true });
-  await click('Resume');
+  const control = TestBed.createComponent(ControlPage);
+  await control.whenStable();
+  command.mockResolvedValueOnce({ ...state, paused: false });
+  const actions = control.nativeElement as HTMLElement;
+  actions.querySelector('button')!.click();
+  await control.whenStable();
   expect(command).toHaveBeenCalledWith({ paused: false });
+  actions.querySelector('button')!.click();
+  await control.whenStable();
+  expect(command).toHaveBeenCalledWith({ paused: true });
+  expect(text(el)).not.toContain('Pause all agent activity');
   await click('Connect bot');
   expect(text(el)).toContain('Could not start');
   command.mockRejectedValue(new Error());
@@ -309,6 +316,81 @@ describe('AccountsPage', () => {
     });
   });
 
+  it('explains each account permission without changing it', async () => {
+    const f = await render();
+    const el = f.nativeElement as HTMLElement;
+    const buttons = el.querySelectorAll<HTMLButtonElement>(
+      'tbody tr:first-child app-permission button',
+    );
+    const checks = el.querySelectorAll('tbody tr:first-child input');
+    expect(buttons).toHaveLength(4);
+    for (const [i, text] of [
+      'admin sign-in',
+      'direct messages',
+      'suggest people',
+      'unread direct',
+    ].entries()) {
+      const button = buttons[i]!;
+      const tip = el.querySelector<HTMLElement>('#' + button.getAttribute('aria-describedby')!)!;
+      expect(checks[i]?.getAttribute('aria-describedby')).toBe(tip.id);
+      expect(tip.hidden).toBe(true);
+      button.parentElement!.dispatchEvent(new MouseEvent('mouseenter'));
+      await f.whenStable();
+      expect(tip.hidden).toBe(false);
+      button.parentElement!.dispatchEvent(new MouseEvent('mouseleave'));
+      await f.whenStable();
+      expect(tip.hidden).toBe(true);
+      button.focus();
+      await f.whenStable();
+      expect(tip.hidden).toBe(false);
+      expect(tip.textContent).toContain(text);
+      button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await f.whenStable();
+      expect(tip.hidden).toBe(true);
+      button.click();
+      await f.whenStable();
+      expect(tip.hidden).toBe(false);
+      button.blur();
+      await f.whenStable();
+      expect(tip.hidden).toBe(true);
+    }
+    expect(api['updateAccount']).not.toHaveBeenCalled();
+  });
+
+  it('explains blocked connections and accepts a read-only account on mstdn.social', async () => {
+    const f = await render();
+    const el = f.nativeElement as HTMLElement;
+    const submit = el.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const hint = el.querySelector('#connect-help')!;
+    const fill = async (id: string, value: string) => {
+      const input = el.querySelector<HTMLInputElement>(id)!;
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await f.whenStable();
+    };
+    expect(hint.textContent).toContain('instance domain');
+    await fill('#c-instance', 'mstdn.social');
+    expect(hint.textContent).toContain('Enter a label');
+    await fill('#c-label', 'mstdn.social');
+    expect(hint.textContent).toContain('Invalid label');
+    expect(submit.disabled).toBe(true);
+    await f.componentInstance.connect();
+    expect(oauth['beginConnect']).not.toHaveBeenCalled();
+    await fill('#c-label', 'mstdn');
+    await fill('#c-purpose', 'x'.repeat(501));
+    expect(hint.textContent).toContain('500');
+    expect(submit.disabled).toBe(true);
+    await fill('#c-purpose', '');
+    expect(hint.textContent.trim()).toBe('');
+    expect(submit.disabled).toBe(false);
+    submit.click();
+    expect(oauth['beginConnect']).toHaveBeenCalledWith('mstdn.social', {
+      label: 'mstdn',
+      purpose: '',
+      capabilities: [],
+    });
+  });
+
   it('wires the checkboxes and buttons in the table and the connect form', async () => {
     const f = await render();
     const el = f.nativeElement as HTMLElement;
@@ -332,7 +414,7 @@ describe('AccountsPage', () => {
       { discovery: true },
       { secondary_attention: true },
     ]);
-    const buttons = Array.from(firstRow.querySelectorAll('button'));
+    const buttons = Array.from(firstRow.querySelectorAll<HTMLButtonElement>('.actions button'));
     buttons.forEach((b) => {
       b.click();
     });
@@ -374,13 +456,33 @@ describe('AccountsPage', () => {
     expect((f.nativeElement as HTMLElement).querySelectorAll('tbody tr')).toHaveLength(1);
   });
 
+  it('restores a rejected setting and allows retry without showing a false success', async () => {
+    const f = await render();
+    const el = f.nativeElement as HTMLElement;
+    const box = el.querySelector<HTMLInputElement>(
+      'input[aria-describedby$="secondary_attention-help"]',
+    )!;
+    api['updateAccount']
+      ?.mockRejectedValueOnce(new ApiError('primary_account', 409))
+      .mockResolvedValueOnce(account({ secondary_attention: true }));
+    box.click();
+    await f.whenStable();
+    expect(box.checked).toBe(false);
+    expect(el.querySelector('[role=alert]')?.textContent).toContain('configured owner');
+    box.click();
+    await f.whenStable();
+    expect(box.checked).toBe(true);
+    expect(el.querySelector('[role=alert]')).toBeNull();
+    expect(text(el)).toContain('Permissions saved');
+  });
+
   it('shows errors', async () => {
     api['listAccounts']?.mockRejectedValue(new ApiError('no_session', 401));
     let f = await render();
     expect(text(f.nativeElement as HTMLElement)).toContain('Error: no_session');
     api['listAccounts']?.mockRejectedValue(new Error('offline'));
     f = await render();
-    expect(text(f.nativeElement as HTMLElement)).toContain('offline');
+    expect(text(f.nativeElement as HTMLElement)).toContain('Unknown error');
     api['listAccounts']?.mockRejectedValue('weird');
     f = await render();
     expect(text(f.nativeElement as HTMLElement)).toContain('Unknown error');

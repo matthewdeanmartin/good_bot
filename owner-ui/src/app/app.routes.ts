@@ -3,50 +3,37 @@ import type { CanActivateFn, Routes } from '@angular/router';
 import { Router } from '@angular/router';
 import { SessionStore } from './core/session.store';
 import { CallbackPage } from './pages/callback';
+import { HelpPage } from './pages/help';
+import { SignInPage } from './pages/sign-in';
+import { AccountsPage } from './pages/accounts';
+import { ConnectionsPage } from './pages/connections';
+import { CourierPage, ControlPage } from './pages/courier';
+import { AuditPage } from './pages/audit';
 
-/** Pages behind an owner session; everything else goes to sign-in. */
 export const signedIn: CanActivateFn = () =>
   inject(SessionStore).signedIn() ? true : inject(Router).parseUrl('/sign-in');
 
+// Keep the short-lived local build independent of chunks from previous builds.
 export const routes: Routes = [
+  { path: 'help', title: 'Cloudflare deployment · Good Bot Help', component: HelpPage },
+  { path: 'sign-in', title: 'Sign in · Good Bot', component: SignInPage },
+  { path: 'callback', title: 'Signing in · Good Bot', component: CallbackPage },
+  { path: 'authorize', title: 'Authorize Dot · Good Bot', component: ConnectionsPage },
   {
-    path: 'help',
-    title: 'Cloudflare deployment · Good Bot Help',
-    loadComponent: () => import('./pages/help').then((m) => m.HelpPage),
-  },
-  ...['control', 'courier'].map((path) => ({
-    path,
-    title: 'Courier · good_bot',
-    loadComponent: () => import('./pages/courier').then((m) => m.CourierPage),
+    path: 'accounts',
+    title: 'Accounts · Good Bot',
+    component: AccountsPage,
     canActivate: [signedIn],
-  })),
-  {
-    path: 'audit',
-    title: 'Audit · good_bot',
-    loadComponent: () => import('./pages/audit').then((m) => m.AuditPage),
-    canActivate: [signedIn],
-  },
-  {
-    path: 'authorize',
-    loadComponent: () => import('./pages/connections').then((m) => m.ConnectionsPage),
   },
   {
     path: 'connections',
-    loadComponent: () => import('./pages/connections').then((m) => m.ConnectionsPage),
+    title: 'Dot connections · Good Bot',
+    component: ConnectionsPage,
     canActivate: [signedIn],
   },
-  {
-    path: 'sign-in',
-    loadComponent: () => import('./pages/sign-in').then((m) => m.SignInPage),
-    title: 'Sign in · good_bot',
-  },
-  { path: 'callback', component: CallbackPage, title: 'Signing in · good_bot' },
-  {
-    path: 'accounts',
-    loadComponent: () => import('./pages/accounts').then((m) => m.AccountsPage),
-    canActivate: [signedIn],
-    title: 'Accounts · good_bot',
-  },
+  { path: 'courier', title: 'Courier · Good Bot', component: CourierPage, canActivate: [signedIn] },
+  { path: 'control', title: 'Control · Good Bot', component: ControlPage, canActivate: [signedIn] },
+  { path: 'audit', title: 'Audit · Good Bot', component: AuditPage, canActivate: [signedIn] },
   { path: '', pathMatch: 'full', redirectTo: 'accounts' },
   { path: '**', redirectTo: 'accounts' },
 ];

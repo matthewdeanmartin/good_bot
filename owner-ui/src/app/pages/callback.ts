@@ -1,3 +1,5 @@
+import { Notice } from '../ui/notice';
+import { feedback } from '../core/feedback';
 import type { OnInit } from '@angular/core';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
@@ -20,13 +22,13 @@ const MESSAGES: Readonly<Record<string, string>> = {
 /** Where the instance sends the browser back: finishes sign-in or connect. */
 @Component({
   selector: 'app-callback',
-  imports: [RouterLink],
+  imports: [RouterLink, Notice],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (error(); as message) {
       <h2>That didn't work</h2>
-      <p role="alert">{{ message }}</p>
-      <a routerLink="/">Back</a>
+      <app-notice kind="error">{{ message }}</app-notice>
+      <a class="usa-link" routerLink="/">Back</a>
     } @else {
       <p role="status">Finishing with your instance…</p>
     }
@@ -78,11 +80,7 @@ export class CallbackPage implements OnInit {
       );
     } catch (err) {
       this.error.set(
-        err instanceof ApiError
-          ? (MESSAGES[err.code] ?? `Error: ${err.code}`)
-          : err instanceof Error
-            ? err.message
-            : 'Unknown error',
+        err instanceof ApiError ? (MESSAGES[err.code] ?? `Error: ${err.code}`) : feedback(err),
       );
     }
   }

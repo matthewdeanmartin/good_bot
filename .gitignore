@@ -48,6 +48,9 @@ venv/
 # Visual Studio Code
 .vscode/
 
+owner-ui/.generated/
+owner-ui/storybook-static/
+
 # OS cruft
 .DS_Store
 Thumbs.db

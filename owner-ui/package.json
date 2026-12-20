@@ -3,13 +3,16 @@
   "version": "0.0.0",
   "scripts": {
     "ng": "ng",
-    "start": "ng serve",
-    "build": "ng build",
-    "test": "ng test --watch=false",
-    "test:watch": "ng test",
+    "theme": "node theme.mjs",
+    "storybook": "npm run theme && storybook dev --host 127.0.0.1 -p 6006",
+    "storybook:build": "npm run theme && storybook build --disable-telemetry --quiet",
+    "start": "npm run theme && ng serve",
+    "build": "npm run theme && ng build",
+    "test": "npm run theme && ng test --watch=false",
+    "test:watch": "npm run theme && ng test",
     "lint": "ng lint --max-warnings 0",
-    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.spec.json --noEmit",
-    "check": "npm run lint && npm run typecheck && npm run test && npm run build"
+    "typecheck": "npm run theme && tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.spec.json --noEmit && tsc -p tsconfig.stories.json --noEmit",
+    "check": "npm run lint && npm run typecheck && npm run test && npm run build && npm run storybook:build"
   },
   "private": true,
   "packageManager": "npm@12.0.2",
@@ -24,17 +27,23 @@
     "tslib": "^2.3.0"
   },
   "devDependencies": {
+    "@analogjs/vite-plugin-angular": "^3.2.0",
     "@angular/build": "^22.3.0",
     "@angular/cli": "^22.3.0",
     "@angular/compiler-cli": "^22.3.0",
     "@eslint/js": "^10.0.1",
+    "@storybook/angular-vite": "^11.0.7",
+    "@uswds/uswds": "^3.14.0",
     "@vitest/coverage-v8": "^5.1.2",
     "angular-eslint": "22.8.0",
     "eslint": "^10.14.0",
     "jsdom": "^31.0.0",
     "prettier": "^3.8.1",
+    "sass": "^1.109.0",
+    "storybook": "^11.0.7",
     "typescript": "~6.0.2",
     "typescript-eslint": "8.72.2",
+    "vite": "^8.4.4",
     "vitest": "^5.0.0"
   },
   "engines": {

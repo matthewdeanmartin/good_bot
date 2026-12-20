@@ -1,31 +1,73 @@
+<a class="usa-skipnav" href="#content">Skip to main content</a>
 <header>
-  <h1>good_bot · Owner</h1>
-  <a routerLink="/help">Help</a>
-  @if (sessions.session(); as s) {
-    <p class="status" role="status">
-      Signed in as {{ s.owner }}
-      <button type="button" (click)="signOut()">Sign out</button>
-    </p>
-  } @else {
-    <p class="status" role="status">Not signed in.</p>
+  <div class="masthead wrap">
+    <h1>
+      <svg width="42" height="42" viewBox="0 0 42 42" aria-hidden="true">
+        <rect width="42" height="42" rx="8" fill="#005ea2" />
+        <path
+          d="M21 7v6M10 14h22v15H20l-6 5v-5h-4z"
+          fill="none"
+          stroke="white"
+          stroke-width="2.5"
+          stroke-linejoin="round"
+        />
+        <path d="M16 20v4m10-4v4" stroke="#99deea" stroke-width="3" /></svg
+      >Good Bot <span>Owner console</span>
+    </h1>
+    <div class="actions">
+      <a class="usa-link" routerLink="/help">Help</a>
+      @if (sessions.session(); as s) {
+        <span role="status"
+          >Signed in as <strong>{{ s.owner }}</strong></span
+        >
+        <button
+          class="usa-button usa-button--outline"
+          type="button"
+          [disabled]="leaving()"
+          (click)="signOut()"
+        >
+          {{ leaving() ? 'Signing out…' : 'Sign out' }}
+        </button>
+      } @else {
+        <span role="status">Not signed in.</span>
+      }
+    </div>
+  </div>
+  @if (sessions.signedIn()) {
+    <nav aria-label="Owner sections">
+      <ul class="wrap">
+        @for (item of nav; track item.path) {
+          <li>
+            <a [routerLink]="item.path" routerLinkActive="active" ariaCurrentWhenActive="page">{{
+              item.label
+            }}</a>
+          </li>
+        }
+      </ul>
+    </nav>
   }
 </header>
-@if (sessions.signedIn()) {
-  <nav aria-label="Owner sections">
-    <ul>
-      @for (item of nav; track item.label) {
-        <li>
-          @if (item.path; as path) {
-            <a [routerLink]="path" routerLinkActive="active">{{ item.label }}</a>
-          } @else {
-            <span>{{ item.label }}</span>
-            <small>(sprint {{ item.sprint }})</small>
-          }
-        </li>
-      }
-    </ul>
-  </nav>
-}
-<main>
+<main class="wrap" id="content" tabindex="-1" #main>
+  @if (navigating()) {
+    <p role="status">Opening section…</p>
+  }
+  @if (problems.message(); as message) {
+    <app-notice kind="error" heading="Console error"
+      >{{ message }} <a class="usa-link" href="/">Reload console</a></app-notice
+    >
+  }
+  @if (problems.warning(); as warning) {
+    <app-notice kind="warning"
+      >{{ warning }}
+      <button
+        class="usa-button usa-button--unstyled"
+        type="button"
+        (click)="problems.warning.set('')"
+      >
+        Dismiss
+      </button></app-notice
+    >
+  }
   <router-outlet />
 </main>
+<app-footer />

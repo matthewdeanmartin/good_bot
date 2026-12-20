@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import type { Capability } from './capabilities';
 import { API_BASE } from './config';
+import { Problems } from './problems';
 import { SessionStore } from './session.store';
 
 export interface AuditEntry {
@@ -78,6 +79,7 @@ export class ApiError extends Error {
 /** Typed client for the Worker's `/owner/*` API. Only a rejected owner session signs the owner out. */
 @Injectable({ providedIn: 'root' })
 export class OwnerApi {
+  private readonly problems = inject(Problems);
   private readonly http = inject(HttpClient);
   private readonly base = inject(API_BASE);
   private readonly sessions = inject(SessionStore);
@@ -169,7 +171,7 @@ export class OwnerApi {
       if (err instanceof HttpErrorResponse) {
         const code = (err.error as { error?: unknown } | null)?.error;
         const apiError = new ApiError(
-          typeof code === 'string' ? code : 'network_error',
+          typeof code === 'string' && /^[a-z_]{1,64}$/.test(code) ? code : 'network_error',
           err.status,
         );
         if (
@@ -178,6 +180,7 @@ export class OwnerApi {
           code === 'no_session' &&
           this.sessions.session() === session
         ) {
+          this.problems.warning.set('Your session has expired. Sign in again to continue.');
           this.sessions.clear();
           await this.router.navigateByUrl('/sign-in');
         }

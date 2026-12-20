@@ -1,4 +1,6 @@
 # Generated or vendored
+owner-ui/.generated/
+owner-ui/storybook-static/
 **/node_modules/
 **/package-lock.json
 **/dist/

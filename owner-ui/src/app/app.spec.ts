@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { RouterTestingHarness } from '@angular/router/testing';
 import type { UrlTree } from '@angular/router';
 import { Router, provideRouter } from '@angular/router';
+import { Problems } from './core/problems';
 import { App } from './app';
 import { signedIn, routes } from './app.routes';
 import { Browser } from './core/browser';
@@ -29,11 +30,11 @@ it('opens deployment help without a session or a Worker', async () => {
   harness.detectChanges();
   expect(page.textContent).toContain('[[env.staging.d1_databases]]');
 });
-it('protects and lazy-loads courier controls', async () => {
+it('protects bundled owner sections', () => {
   for (const path of ['courier', 'control', 'accounts', 'sign-in']) {
     const route = routes.find((r) => r.path === path)!;
     if (path !== 'sign-in') expect(route.canActivate).toEqual([signedIn]);
-    expect(await route.loadComponent!()).toBeDefined();
+    expect(route.component).toBeDefined();
   }
 });
 describe('App shell', () => {
@@ -59,7 +60,7 @@ describe('App shell', () => {
 
   it('renders the owner title and says nobody is signed in', async () => {
     const el = await render();
-    expect(el.querySelector('h1')?.textContent).toContain('good_bot · Owner');
+    expect(el.querySelector('h1')?.textContent).toContain('Good Bot Owner console');
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Not signed in');
     expect(el.querySelector('nav')).toBeNull();
     expect(el.querySelector('header a')?.getAttribute('href')).toBe('/help');
@@ -84,6 +85,53 @@ describe('App shell', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(signOut).toHaveBeenCalled();
     expect(nav).toHaveBeenCalledWith('/sign-in');
+  });
+
+  it('announces cancelled and failed navigation, then clears the error after recovery', async () => {
+    const router = TestBed.inject(Router);
+    const ok = routes.find((r) => r.path === 'help')!;
+    router.resetConfig([
+      ok,
+      { ...ok, path: 'blocked', canActivate: [() => false] },
+      {
+        ...ok,
+        path: 'broken',
+        canActivate: [
+          () => {
+            throw new Error('private diagnostic');
+          },
+        ],
+      },
+    ]);
+    const f = TestBed.createComponent(App);
+    await f.whenStable();
+    const el = f.nativeElement as HTMLElement;
+    await router.navigateByUrl('/blocked');
+    await f.whenStable();
+    expect(el.querySelector('[role=alert]')?.textContent).toContain('Unable to open');
+    await expect(router.navigateByUrl('/broken')).rejects.toThrow('private diagnostic');
+    await f.whenStable();
+    expect(el.querySelector('[role=alert]')?.textContent).toContain('Unable to open');
+    expect(el.textContent).not.toContain('private diagnostic');
+    await router.navigateByUrl('/help');
+    await f.whenStable();
+    expect(el.querySelector('[role=alert]')).toBeNull();
+    TestBed.inject(Problems).handleError();
+    await f.whenStable();
+    expect(el.querySelector('[role=alert]')?.textContent).toContain('Reload');
+  });
+
+  it('reports unconfirmed sign-out and links to the full UI revision', async () => {
+    signOut.mockRejectedValueOnce(new Error('private'));
+    vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    const f = TestBed.createComponent(App);
+    await f.componentInstance.signOut();
+    await f.whenStable();
+    const el = f.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Server sign-out could not be confirmed');
+    expect(el.querySelector('footer a[title]')?.getAttribute('href')).toMatch(
+      /\/commit\/[a-f0-9]{40}$/,
+    );
   });
 
   it('guards pages behind a session', () => {

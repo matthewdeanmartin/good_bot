@@ -1,3 +1,6 @@
+import { feedback } from '../core/feedback';
+import { Notice } from '../ui/notice';
+import { Permission } from '../ui/permission';
 import type { OnInit } from '@angular/core';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -5,127 +8,233 @@ import type { Capability } from '../core/capabilities';
 import { CAPABILITIES } from '../core/capabilities';
 import { MastodonOAuth } from '../core/mastodon-oauth.service';
 import type { Account, AccountPatch } from '../core/owner-api.service';
-import { ApiError, OwnerApi } from '../core/owner-api.service';
+import { OwnerApi } from '../core/owner-api.service';
 
 /** Connected accounts: connect, edit settings, re-verify, revoke, purge. */
 @Component({
   selector: 'app-accounts',
-  imports: [ReactiveFormsModule],
+  imports: [ReactiveFormsModule, Notice, Permission],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h2>Accounts</h2>
     <p>
-      Discover people lets Look suggest accounts to review. Secondary account alerts let Secretary
-      check for unanswered questions and unread direct conversations. Owner sign-in accounts are
-      excluded. Both options start off.
+      Manage the Mastodon accounts Dot can read. Use ⓘ to review each permission. Changes save
+      immediately.
     </p>
     @if (error(); as message) {
-      <p role="alert">{{ message }}</p>
+      <app-notice kind="error" heading="Account request failed"
+        >{{ message }}
+        <button type="button" class="usa-button usa-button--unstyled" (click)="load()">
+          Reload accounts
+        </button>
+      </app-notice>
     }
-    <table>
-      <caption>
-        Connected accounts
-      </caption>
-      <thead>
-        <tr>
-          <th scope="col">Label</th>
-          <th scope="col">Account</th>
-          <th scope="col">Can</th>
-          <th scope="col">Health</th>
-          <th scope="col">Approver</th>
-          <th scope="col">Courier may DM</th>
-          <th scope="col">Discover people</th>
-          <th scope="col">Secondary account alerts</th>
-          <th scope="col">Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (a of accounts(); track a.id) {
-          <tr [class.revoked]="a.status === 'revoked'">
-            <td>{{ a.label }}</td>
-            <td>{{ a.handle }}</td>
-            <td>{{ a.capabilities.length === 0 ? 'read only' : a.capabilities.join(', ') }}</td>
-            <td>{{ a.health }}</td>
-            <td>
-              <input
-                type="checkbox"
-                [checked]="a.approver"
-                [disabled]="a.status !== 'active'"
-                [attr.aria-label]="'Approver: ' + a.label"
-                (change)="update(a, { approver: !a.approver })"
-              />
-            </td>
-            <td>
-              <input
-                type="checkbox"
-                [checked]="a.courier_ok"
-                [attr.aria-label]="'Courier may DM: ' + a.label"
-                (change)="update(a, { courier_ok: !a.courier_ok })"
-              />
-            </td>
-            <td>
-              <input
-                type="checkbox"
-                [checked]="a.discovery"
-                [disabled]="a.status !== 'active'"
-                [attr.aria-label]="'Discover people: ' + a.label"
-                (change)="update(a, { discovery: !a.discovery })"
-              />
-            </td>
-            <td>
-              <input
-                type="checkbox"
-                [checked]="a.secondary_attention"
-                [disabled]="a.status !== 'active'"
-                [attr.aria-label]="'Secondary account alerts: ' + a.label"
-                (change)="update(a, { secondary_attention: !a.secondary_attention })"
-              />
-            </td>
-            <td>
-              @if (a.status === 'active') {
-                <button type="button" (click)="verify(a)">Check</button>
-                <button type="button" (click)="revoke(a)">Revoke</button>
-              }
-              <button type="button" (click)="purge(a)">Remove</button>
-            </td>
-          </tr>
-        } @empty {
+    @if (busy()) {
+      <p role="status">{{ busy() }}</p>
+    }
+    @if (saved()) {
+      <app-notice kind="success">{{ saved() }}</app-notice>
+    }
+    @if (warning()) {
+      <app-notice kind="warning">{{ warning() }}</app-notice>
+    }
+    @if (accounts().length) {
+      <table class="usa-table usa-table--borderless usa-table--stacked">
+        <caption>
+          Connected accounts ({{
+            accounts().length
+          }})
+        </caption>
+        <thead>
           <tr>
-            <td colspan="9">No accounts connected yet.</td>
+            <th scope="col">Account</th>
+            <th scope="col">Access &amp; health</th>
+            <th scope="col">Permissions</th>
+            <th scope="col">Actions</th>
           </tr>
-        }
-      </tbody>
-    </table>
-
-    <h3>Connect an account</h3>
-    <p>
-      You'll sign in on that instance. good_bot asks for read access plus only the capabilities you
-      tick here. It can never post as you.
-    </p>
-    <form [formGroup]="form" (ngSubmit)="connect()">
-      <label for="c-instance">Instance</label>
-      <input id="c-instance" formControlName="instance" placeholder="mastodon.social" />
-      <label for="c-label">Label</label>
-      <input id="c-label" formControlName="label" placeholder="me" />
-      <label for="c-purpose">Purpose</label>
-      <input id="c-purpose" formControlName="purpose" placeholder="personal: family and hobbies" />
-      <fieldset>
-        <legend>Capabilities (each one is proposed by Dot and approved by you)</legend>
-        @for (cap of capabilities; track cap.id) {
-          <label>
-            <input type="checkbox" [checked]="chosen().has(cap.id)" (change)="toggle(cap.id)" />
-            {{ cap.label }}
-          </label>
-        }
-      </fieldset>
-      <button type="submit" [disabled]="form.invalid">Connect</button>
-    </form>
+        </thead>
+        <tbody>
+          @for (a of accounts(); track a.id) {
+            <tr>
+              <th scope="row" data-label="Account">
+                <strong>{{ a.label }}</strong><br />{{ a.handle }}<br />{{ a.purpose }}
+              </th>
+              <td data-label="Access & health">
+                {{ a.capabilities.length === 0 ? 'read only' : a.capabilities.join(', ') }}<br />
+                <span
+                  class="usa-tag"
+                  [class.good]="a.health === 'ok' && a.status === 'active'"
+                  [class.bad]="a.health !== 'ok' || a.status === 'revoked'"
+                  >{{ a.status === 'revoked' ? 'revoked' : a.health }}</span
+                >
+              </td>
+              <td data-label="Permissions">
+                @for (p of permissions; track p.id) {
+                  <app-permission
+                    [key]="a.id + '-' + p.id"
+                    [label]="p.label"
+                    [account]="a.label"
+                    [help]="p.help"
+                    [checked]="a[p.id]"
+                    [disabled]="!!busy() || (p.id !== 'courier_ok' && a.status !== 'active')"
+                    (permissionChange)="change(a, p.id)"
+                  />
+                }
+              </td>
+              <td data-label="Actions">
+                <div class="actions">
+                  @if (a.status === 'active') {
+                    <button
+                      class="usa-button usa-button--outline"
+                      type="button"
+                      [disabled]="!!busy()"
+                      (click)="verify(a)"
+                    >
+                      Check
+                    </button>
+                    <button
+                      class="usa-button usa-button--unstyled"
+                      type="button"
+                      [disabled]="!!busy()"
+                      (click)="revoke(a)"
+                    >
+                      Revoke
+                    </button>
+                  }
+                  <button
+                    class="usa-button usa-button--unstyled danger"
+                    type="button"
+                    [disabled]="!!busy()"
+                    (click)="purge(a)"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    } @else if (!busy() && !error()) {
+      <app-notice>No accounts connected yet.</app-notice>
+    }
+    <section class="panel">
+      <h3>Connect an account</h3>
+      <p>
+        Sign in on the account’s instance. Good Bot requests read access and only the extra
+        permissions you choose. It cannot post as you.
+      </p>
+      <form [formGroup]="form" (ngSubmit)="connect()">
+        <div class="form-grid">
+          <div>
+            <label class="usa-label" for="c-instance">Instance (required)</label>
+            <input
+              class="usa-input"
+              id="c-instance"
+              formControlName="instance"
+              placeholder="mstdn.social"
+            />
+          </div>
+          <div>
+            <label class="usa-label" for="c-label">Label (required)</label>
+            <input
+              class="usa-input"
+              id="c-label"
+              formControlName="label"
+              placeholder="mstdn"
+              aria-describedby="label-help"
+              [class.usa-input--error]="form.controls.label.dirty && form.controls.label.invalid"
+              [attr.aria-invalid]="form.controls.label.dirty && form.controls.label.invalid"
+            />
+            <div id="label-help" class="usa-hint">
+              Choose a unique name of 1–32 lowercase letters or digits. Hyphens and underscores are
+              allowed after the first character.
+            </div>
+          </div>
+          <div>
+            <label class="usa-label" for="c-purpose">Purpose (optional)</label>
+            <input
+              class="usa-input"
+              id="c-purpose"
+              formControlName="purpose"
+              placeholder="Family and hobbies"
+            />
+          </div>
+        </div>
+        <fieldset class="usa-fieldset">
+          <legend class="usa-legend">Optional capabilities</legend>
+          <div class="usa-hint">Leave these unchecked for read-only access.</div>
+          @for (cap of capabilities; track cap.id) {
+            <div class="usa-checkbox">
+              <input
+                type="checkbox"
+                class="usa-checkbox__input"
+                [id]="cap.id"
+                [checked]="chosen().has(cap.id)"
+                (change)="toggle(cap.id)"
+              />
+              <label class="usa-checkbox__label" [for]="cap.id">{{ cap.label }}</label>
+            </div>
+          }
+        </fieldset>
+        <button
+          type="submit"
+          class="usa-button"
+          [disabled]="form.invalid || !!busy()"
+          aria-describedby="connect-help"
+        >
+          Connect
+        </button>
+        <span
+          class="usa-hint"
+          [class.usa-error-message]="form.dirty && form.invalid"
+          id="connect-help"
+          role="status"
+        >
+          @if (form.controls.instance.invalid) {
+            Enter the instance domain, such as mstdn.social.
+          } @else if (form.controls.label.hasError('required')) {
+            Enter a label for this account.
+          } @else if (form.controls.label.invalid) {
+            Invalid label. Start with a lowercase letter or digit and use only lowercase letters,
+            digits, hyphens or underscores (32 characters max).
+          } @else if (form.controls.purpose.invalid) {
+            Shorten the purpose to 500 characters or fewer.
+          }
+        </span>
+      </form>
+    </section>
   `,
 })
 export class AccountsPage implements OnInit {
   private readonly api = inject(OwnerApi);
   private readonly oauth = inject(MastodonOAuth);
 
+  protected readonly busy = signal('');
+  protected readonly warning = signal('');
+  protected readonly saved = signal('');
+  protected readonly permissions = [
+    {
+      id: 'approver',
+      label: 'Approver',
+      help: 'Grants full admin sign-in while this account is active. A trusted Courier contact with this permission can reply STOP to pause delivery. Configured owners keep sign-in access even when this is off.',
+    },
+    {
+      id: 'courier_ok',
+      label: 'Courier may DM',
+      help: 'Allows the Courier bot to send direct messages to this account. The bot must also follow it. Keep this off and leave the account unfollowed to keep it separate.',
+    },
+    {
+      id: 'discovery',
+      label: 'Discover people',
+      help: 'Lets Look suggest people from this account’s feeds and threads when you ask. You can review their posts before deciding whom to follow. Nobody is followed automatically.',
+    },
+    {
+      id: 'secondary_attention',
+      label: 'Secondary account alerts',
+      help: 'Lets Secretary check for unread direct conversations and unanswered mentions when asked. It leaves read markers alone. No automatic alerts are sent. Unavailable for configured owner accounts.',
+    },
+  ] as const;
   protected readonly capabilities = CAPABILITIES;
   protected readonly accounts = signal<Account[]>([]);
   protected readonly error = signal<string | null>(null);
@@ -146,7 +255,7 @@ export class AccountsPage implements OnInit {
   async load(): Promise<void> {
     await this.run(async () => {
       this.accounts.set(await this.api.listAccounts());
-    });
+    }, 'Loading accounts…');
   }
 
   toggle(cap: Capability): void {
@@ -157,6 +266,7 @@ export class AccountsPage implements OnInit {
   }
 
   async connect(): Promise<void> {
+    if (this.form.invalid) return;
     const v = this.form.getRawValue();
     await this.run(() =>
       this.oauth.beginConnect(v.instance, {
@@ -167,22 +277,41 @@ export class AccountsPage implements OnInit {
     );
   }
 
+  protected change(a: Account, id: (typeof this.permissions)[number]['id']): void {
+    void this.update(a, { [id]: !a[id] });
+  }
   async update(account: Account, patch: AccountPatch): Promise<void> {
     await this.run(async () => {
       this.replace(await this.api.updateAccount(account.id, patch));
+      this.saved.set('Permissions saved for ' + account.label + '.');
     });
   }
 
   async verify(account: Account): Promise<void> {
     await this.run(async () => {
-      this.replace(await this.api.verifyAccount(account.id));
+      const checked = await this.api.verifyAccount(account.id);
+      this.replace(checked);
+      if (checked.health === 'ok') this.saved.set(account.label + ' is healthy.');
+      else
+        this.warning.set(
+          account.label +
+            ' reported ' +
+            checked.health +
+            '. Check the instance and account authorization.',
+        );
     });
   }
 
   async revoke(account: Account): Promise<void> {
     if (!confirm(`Revoke good_bot's access to ${account.handle}?`)) return;
     await this.run(async () => {
-      this.replace((await this.api.revokeAccount(account.id)).account);
+      const result = await this.api.revokeAccount(account.id);
+      this.replace(result.account);
+      if (!result.revoked_upstream)
+        this.warning.set(
+          'Local access removed. Revoke the app in Mastodon’s authorized applications too.',
+        );
+      else this.saved.set('Access revoked for ' + account.label + '.');
     });
   }
 
@@ -190,6 +319,7 @@ export class AccountsPage implements OnInit {
     if (!confirm(`Remove ${account.handle} and everything good_bot stored about it?`)) return;
     await this.run(async () => {
       await this.api.purgeAccount(account.id);
+      this.saved.set(account.label + ' removed.');
       this.accounts.update((list) => list.filter((a) => a.id !== account.id));
     });
   }
@@ -198,18 +328,18 @@ export class AccountsPage implements OnInit {
     this.accounts.update((list) => list.map((a) => (a.id === account.id ? account : a)));
   }
 
-  private async run(work: () => Promise<void>): Promise<void> {
+  private async run(work: () => Promise<void>, activity = 'Updating account…'): Promise<void> {
+    if (this.busy()) return;
+    this.busy.set(activity);
+    this.saved.set('');
+    this.warning.set('');
     this.error.set(null);
     try {
       await work();
     } catch (err) {
-      this.error.set(
-        err instanceof ApiError
-          ? `Error: ${err.code}`
-          : err instanceof Error
-            ? err.message
-            : 'Unknown error',
-      );
+      this.error.set(feedback(err));
+    } finally {
+      this.busy.set('');
     }
   }
 }

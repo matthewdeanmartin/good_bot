@@ -1,60 +1,21 @@
+import { Notice } from '../ui/notice';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { API_BASE } from '../core/config';
 
 @Component({
   selector: 'app-help',
-  imports: [RouterLink],
+  imports: [RouterLink, Notice],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styles: `
-    article {
-      max-width: 48rem;
-      margin: auto;
-    }
-    h3 {
-      margin-top: 2rem;
-    }
-    pre {
-      background: #153143;
-      color: #f1faf8;
-      padding: 1rem;
-      border-radius: 0.5rem;
-      overflow: auto;
-    }
-    code {
-      overflow-wrap: anywhere;
-    }
-    aside {
-      border-left: 0.3rem solid #11635e;
-      background: #eef7f5;
-      padding: 0.75rem 1rem;
-    }
-    aside p {
-      margin: 0.3rem 0;
-    }
-    fieldset {
-      display: flex;
-      gap: 1rem;
-      flex-wrap: wrap;
-    }
-    summary {
-      cursor: pointer;
-      font-weight: 600;
-      padding: 0.5rem 0;
-    }
-    .warning {
-      color: #902338;
-    }
-  `,
   template: `
     <article>
-      <a routerLink="/">← Back to Good Bot</a>
+      <a class="usa-link" routerLink="/">← Back to Good Bot</a>
       <h2>Deploy Good Bot to Cloudflare</h2>
       <p>
         The admin site stays on this computer. Cloudflare runs the Worker, stores account data in D1
         and queues inbox checks every 15 minutes.
       </p>
-      <aside>
+      <app-notice>
         <p>
           <strong>This site currently uses</strong> <code>{{ api }}</code>
         </p>
@@ -62,7 +23,7 @@ import { API_BASE } from '../core/config';
           You can read this guide while signed out or while the Worker is offline. No commands run
           from this page.
         </p>
-      </aside>
+      </app-notice>
       <h3>1. Prepare locally</h3>
       <p>
         Open Git Bash at the repository root. Use Node 26, npm 12, GNU Make, Go and uv. On a fresh
@@ -79,26 +40,28 @@ make audit</pre>
       </p>
 
       <h3>2. Choose a destination</h3>
-      <fieldset>
+      <fieldset class="usa-fieldset">
         <legend>Show commands for</legend>
-        <label
-          ><input
+        <div class="usa-radio">
+          <input
+            class="usa-radio__input"
+            id="Staging"
             type="radio"
             name="destination"
             [checked]="!production()"
             (change)="production.set(false)"
-          />
-          Staging</label
-        >
-        <label
-          ><input
+          /><label class="usa-radio__label" for="Staging">Staging</label>
+        </div>
+        <div class="usa-radio">
+          <input
+            class="usa-radio__input"
+            id="Production"
             type="radio"
             name="destination"
             [checked]="production()"
             (change)="production.set(true)"
-          />
-          Production</label
-        >
+          /><label class="usa-radio__label" for="Production">Production</label>
+        </div>
       </fieldset>
       @let flag = production() ? '' : ' ENV=staging';
       @let prefix = production() ? '' : 'env.staging.';
@@ -107,10 +70,10 @@ make audit</pre>
         <code>{{ production() ? 'good_bot' : 'good_bot_staging' }}</code> · Queue
         <code>{{ production() ? 'good-bot-prep' : 'good-bot-prep-staging' }}</code>
       </p>
-      <p class="warning">
+      <app-notice kind="warning">
         <strong>Omitting ENV selects production.</strong> This selector changes the examples only.
         Use separate databases, queues and keys for each environment.
-      </p>
+      </app-notice>
       <h3>3. Create the resources once</h3>
       <p>The next commands change your Cloudflare account. Skip resources that already exist.</p>
       <pre>
@@ -221,10 +184,19 @@ make secrets-list{{ flag }}</pre>
       </details>
       <p>
         Cloudflare documentation ·
-        <a href="https://developers.cloudflare.com/workers/wrangler/environments/">Environments</a>
-        · <a href="https://developers.cloudflare.com/workers/configuration/secrets/">Secrets</a> ·
-        <a href="https://developers.cloudflare.com/d1/reference/migrations/">D1 migrations</a> ·
-        <a href="https://developers.cloudflare.com/queues/get-started/">Queues</a>
+        <a class="usa-link" href="https://developers.cloudflare.com/workers/wrangler/environments/"
+          >Environments</a
+        >
+        ·
+        <a class="usa-link" href="https://developers.cloudflare.com/workers/configuration/secrets/"
+          >Secrets</a
+        >
+        ·
+        <a class="usa-link" href="https://developers.cloudflare.com/d1/reference/migrations/"
+          >D1 migrations</a
+        >
+        ·
+        <a class="usa-link" href="https://developers.cloudflare.com/queues/get-started/">Queues</a>
       </p>
     </article>
   `,

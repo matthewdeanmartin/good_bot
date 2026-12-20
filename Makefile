@@ -74,6 +74,9 @@ help:
 	@echo "    make dev               Run the Worker on 127.0.0.1:8787 (local D1, worker/.dev.vars)"
 	@echo "    make dev-vars          Write worker/.dev.vars for local dev (DEV_OWNER=user@host)"
 	@echo "    make master-key        Print a fresh TOKEN_MASTER_KEY (for make secrets)"
+	@echo "    make theme             Compile the shared USWDS theme and build identity"
+	@echo "    make storybook         Serve Angular stories on 127.0.0.1:6006"
+	@echo "    make storybook-build   Build the offline component catalogue"
 	@echo "    make owner-ui          Serve the localhost Owner UI (WORKER_ORIGIN selects the API)"
 	@echo "    make mocks             Run the base mock fixture (2 origins) until Ctrl-C"
 	@echo "    make mocks-scale       Run the 20-account mock fixture (3 origins) until Ctrl-C"
@@ -190,7 +193,14 @@ site-cert:
 .PHONY: test-site
 test-site:
 	node --test scripts/owner-proxy.test.mjs
-site-build:
+.PHONY: theme storybook storybook-build
+theme:
+	cd $(UI) && npm run theme
+storybook:
+	cd $(UI) && npm run storybook
+storybook-build:
+	cd $(UI) && npm run storybook:build
+site-build: theme
 	cd $(UI) && npx ng build --output-path ../.run/owner-ui --define "GOOD_BOT_API=$$(node -p 'JSON.stringify(new URL(process.env.WORKER_ORIGIN).origin)')"
 	node -e "require('node:fs').writeFileSync('.run/owner-ui/api-origin',new URL(process.env.WORKER_ORIGIN).origin)"
 site:
@@ -198,7 +208,7 @@ site:
 SITE_ORIGIN ?= https://goodbot.local
 site-api: dev-vars d1-migrate-local
 	cd $(WORKER) && npx wrangler dev --ip 127.0.0.1 --port 8787 --var OWNER_UI_ORIGIN:$(SITE_ORIGIN)
-owner-ui:
+owner-ui: theme
 	cd $(UI) && npx ng serve --define "GOOD_BOT_API=$$(node -p 'JSON.stringify(new URL(process.env.WORKER_ORIGIN).origin)')"
 mocks:
 	cd $(HARNESS) && npm run mocks
