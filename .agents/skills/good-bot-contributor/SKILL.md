@@ -5,10 +5,8 @@ description: Change, test or troubleshoot the good_bot repository, including its
 
 # Contribute to good_bot
 
-Read the applicable AGENTS.md files, then check the decision in
-`spec/README.md` §10, the relevant sprint under `spec/sprints/` and
-`SECURITY.md`. Keep changed decisions and their tests together. Inspect
-`git status` before editing so unrelated work stays separate.
+[Contributing](../../../CONTRIBUTING.md) links to project conventions and
+design decisions. These troubleshooting notes are available when useful.
 
 ## Trace the boundary first
 

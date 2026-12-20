@@ -240,7 +240,7 @@ text plus structured content, fit the budgets, and fence untrusted text.
 | `accounts(cursor?)` | Optional signed continuation | Owned accounts in label order. Enrollment has no fixed account count. Each response fits the tool budget. |
 | `server_info()` | All connections | Environment, endpoint, Worker release, build ID and time, supported protocols, live tool names |
 | `version()` | n/a | Current release, environment, build ID, build time and features |
-| `read(source, via?, cursor?, replies?, boosts?, since?, until?)` | `home`, `list:<name>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows` | Up to 10 posts with reply and boost filters, one bookmark per page or up to five follow events newest first |
+| `read(source, via?, cursor?, replies?, boosts?, since?, until?)` | `home`, `list:<name>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows`, `post:<ref>`, `rest:<ref>`, `full:<ref>` | Up to 10 posts with reply and boost filters, up to four bookmarks per page or up to five follow events newest first |
 | `thread(ref, via?, mode?, cursor?, since?, until?)` | `conversation` (default) or `self` | Paged, parent-linked posts with focus and owned-account markers |
 | `who(ref_or_handle, via?)` | n/a | Profile summary, relationship to each owned account, memory entry, `#nobot` flag |
 | `search(q, kind?, via?, author?, since?, until?, cursor?)` | n/a | Accounts, tags and posts as that instance sees them. Full-text post search covers only what the instance indexes (opted-in posts). |
@@ -303,6 +303,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D29 | A continuation cursor always implies truncated=true. A bounded sample may be truncated even without a continuation. |
 | D30 | Capture interaction metadata before reaction rollup only for discovery-enabled owned accounts. Secretary and Courier may review, save decisions and refine private criteria. Default to three candidates a day. No follow, notification write or automatic model call. |
 | D31 | Run bounded deterministic screening before issuing reviews. Only the owner may configure defaults, per-account filters, exceptions and the shared daily cap. See [screening](sprints/follow-review.md). |
+| D32 | Include validated public permalinks. Preview 600 Unicode characters and allow explicit single-post expansion with read. Bookmark continuation uses the server's bookmark cursor and coverage.has_more. See [Look](sprints/sprint03.md). |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

@@ -1,3 +1,4 @@
+import { permalink } from './post';
 import { UpstreamError } from '../mastodon/client';
 import { array, object, fenced } from './format';
 import type { Row } from './format';
@@ -197,6 +198,7 @@ export async function stories(
       author: fenced(object(g.anchor['account'])['acct'], 64),
       visibility: g.anchor['visibility'],
       cw: fenced(g.anchor['spoiler_text'], 100),
+      ...permalink(g.anchor, r.instance),
       excerpt: fenced(g.anchor['content'], 140),
     }),
     { ...coverage, groups: entries.length },

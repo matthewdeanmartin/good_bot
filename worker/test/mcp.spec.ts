@@ -1086,7 +1086,7 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.10.1',
+        version: '0.11.0',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;
@@ -1585,21 +1585,118 @@ describe('Look through owned accounts', () => {
     expect((await tool('read', opts)).error).toBe('insufficient_scope');
     expect(calls).toHaveLength(n);
   });
+  it('previews complete Unicode characters and opens only the requested remainder via the bound instance', async () => {
+    const text = '🌻'.repeat(600) + 'More writing '.repeat(1600);
+    const url = 'https://remote.example/@author/232323';
+    const long = {
+      ...post,
+      url,
+      account: { ...profile, acct: 'author@remote.example' },
+      content: '<p>' + text.trim() + '</p>',
+    };
+    reply = (u) =>
+      u.pathname.includes('search')
+        ? { statuses: [long] }
+        : u.pathname.endsWith('/context')
+          ? {}
+          : u.pathname.includes('/statuses/')
+            ? long
+            : [long];
+    const hit = (
+      await rpc('tools/call', { name: 'search', arguments: { q: 'writing', kind: 'statuses' } })
+    ).structuredContent.rows[0]!;
+    expect(hit).toMatchObject({
+      permalink: url,
+      text: { untrusted: '🌻'.repeat(600) },
+      more_text: true,
+    });
+    const ref = String(hit['ref']);
+    for (const mode of ['post', 'rest', 'full']) {
+      const count = calls.length;
+      const response = await rpc('tools/call', {
+        name: 'read',
+        arguments: { source: mode + ':' + ref },
+      });
+      expect(response.structuredContent.rows[0]).toMatchObject({
+        permalink: url,
+        text: {
+          untrusted:
+            mode === 'post'
+              ? '🌻'.repeat(600)
+              : mode === 'full'
+                ? text.trim()
+                : text.slice(1200).trim(),
+        },
+      });
+      expect(calls).toHaveLength(count + 1);
+      expect(calls.at(-1)?.url.href).toBe('https://social.example/api/v1/statuses/27?');
+    }
+    expect((await tool('digest')).rows[0]?.['permalink']).toBe(url);
+    expect((await tool('thread', { ref, mode: 'self' })).rows[0]?.['permalink']).toBe(url);
+    expect((await tool('read', { source: 'rest:' + ref, via: 'b1' })).error).toBe(
+      'forbidden_by_policy',
+    );
+    expect((await tool('read', { source: 'full:' + ref, replies: 'none' })).error).toBe(
+      'invalid_arguments',
+    );
+    reply = () => ({ ...long, visibility: 'direct' });
+    expect((await tool('read', { source: 'full:' + ref })).error).toBe('forbidden_by_policy');
+    reply = () => ({ ...long, id: '234' });
+    expect((await tool('read', { source: 'post:' + ref })).error).toBe('instance_unavailable');
+  });
+  it('only links a public canonical URL matching the author', async () => {
+    const url = 'https://social.example/@a1/27';
+    for (const v of [
+      { url, visibility: 'unlisted' },
+      { url, visibility: 'private' },
+      { url, visibility: 'direct' },
+      ...[
+        'http://social.example/@a1/27',
+        url + '?token=x',
+        'https://evil.example/@a1/27',
+        'https://social.example/@other/27',
+        'https://user@social.example/@a1/27',
+      ].map((url) => ({ url })),
+    ]) {
+      reply = () => [{ ...post, ...v }];
+      expect((await tool('read', { source: 'home' })).rows[0]).not.toHaveProperty('permalink');
+    }
+    reply = () => [{ ...post, url }];
+    expect((await tool('read', { source: 'home' })).rows[0]).toHaveProperty('permalink', url);
+  });
   it('uses the bookmark cursor from Link without following the supplied location', async () => {
+    const saved = Array.from({ length: 7 }, (_, i) => ({
+      ...post,
+      id: String(i + 40),
+      content: 'saved ' + String(i) + 'x'.repeat(420),
+    }));
+    reply = (u) => {
+      const max = Number(u.searchParams.get('max_id') ?? 1000);
+      const index = 1000 - max;
+      expect(u.hostname).toBe('social.example');
+      expect(u.searchParams.get('limit')).toBe('1');
+      return Response.json([saved[index]], {
+        headers:
+          index < 6
+            ? { Link: '<https://external.example/path?max_id=' + String(max - 1) + '>; rel="next"' }
+            : {},
+      });
+    };
+    let page = await tool('read', { source: 'bookmarks' });
+    const all = [...page.rows];
+    expect(page).toMatchObject({ truncated: true, coverage: { has_more: true } });
+    while (page.cursor && all.length < 8) {
+      page = await tool('read', { source: 'bookmarks', cursor: page.cursor });
+      all.push(...page.rows);
+    }
+    expect(all.map((r) => r['text'])).toEqual(saved.map((s) => ({ untrusted: s.content })));
+    expect(page).toMatchObject({ truncated: false, coverage: { has_more: false } });
+    expect(page.cursor).toBeUndefined();
     reply = () =>
       Response.json([post], {
         headers: { Link: '<https://external.example/path?max_id=999>; rel="next"' },
       });
-    const first = await tool('read', { source: 'bookmarks' });
-    expect(first.truncated).toBe(true);
-    expect(first.cursor).toMatch(/^999\./);
-    reply = () => [post];
-    const last = await tool('read', { source: 'bookmarks', cursor: first.cursor });
-    expect(last.truncated).toBe(false);
-    expect(last.cursor).toBeUndefined();
-    expect(calls.at(-1)?.url.href).toBe(
-      'https://social.example/api/v1/bookmarks?limit=1&max_id=999',
-    );
+    expect((await tool('read', { source: 'bookmarks' })).error).toBe('invalid_cursor');
     await env.DB.prepare(
       "UPDATE owned_accounts SET scopes_granted='read:statuses' WHERE label='a1'",
     ).run();
@@ -1654,12 +1751,17 @@ describe('Look through owned accounts', () => {
         expect(result.rows[0]?.['cw']).toEqual({ untrusted: visible(s, 120) });
         if (direct) expect(result.rows[0]).not.toHaveProperty('text');
         else if (field === 'quote')
-          expect(result.rows[0]?.['quote']).toMatchObject({ text: { untrusted: visible(s, 80) } });
+          expect(result.rows[0]?.['quote']).toMatchObject({
+            text: { untrusted: Array.from(visible(s, 262144)).slice(0, 600).join('') },
+          });
         else if (field === 'poll_option')
           expect(result.rows[0]?.['poll']).toEqual([{ untrusted: visible(s, 40) }]);
         else if (field === 'alt_text')
           expect(result.rows[0]?.['alt']).toEqual([{ untrusted: visible(s, 60) }]);
-        else expect(result.rows[0]?.['text']).toEqual({ untrusted: visible(s) });
+        else
+          expect(result.rows[0]?.['text']).toEqual({
+            untrusted: Array.from(visible(s, 262144)).slice(0, 600).join(''),
+          });
       }
       expect(JSON.stringify(result)).not.toContain(marker);
     }

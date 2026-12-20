@@ -64,7 +64,7 @@ Each page reads live context. A missing cursor anchor yields `invalid_cursor`.
 ### Budgets in CI
 
 A snapshot of the real discovery response for each connection, tokenized (≤ 2,000).
-A result-size test for every tool (4 KiB by default, 8 KiB hard maximum).
+A result-size test for every tool (4 KiB by default, up to 8 KiB for self threads or a large first preview, with explicit single-post expansion below).
 
 ## Out of scope
 
@@ -125,3 +125,24 @@ and §5.9 (cross-token).
 D26 combines the three tool families at /mcp/look. The combined response
 must fit the previous three catalogues’ total of 3,256 tokens. Keep the
 2,000-token check for each legacy endpoint. See [route cleanup](../FIX_ROUTES.md).
+
+## Post reading in 0.11
+
+Use `permalink` for a canonical public HTTPS Mastodon status URL matching
+the author's account and host. Never fetch the URL or derive the remote ID
+from a local ID. Omit other URL forms. Boosts carry the original link on
+the nested post. Private, direct and unlisted statuses have no permalink.
+
+The first 600 Unicode code points of sanitized text are the preview.
+`more_text` signals additional text independently of page continuation.
+`read` with source `post:<ref>` gives that preview, `rest:<ref>` returns
+everything after it, and `full:<ref>` returns the whole current text. Use
+the ref's account and current status visibility. Suppress direct messages.
+Each expansion reads just one status live, so edits can change the text.
+Only explicit rest and full reads may exceed 8 KiB, bounded by the existing
+256 KiB upstream response cap and JSON encoding. Never cache expanded text.
+
+Read up to four single-bookmark pages per call. Stop before advancing
+past a row that won't fit. Use the next bookmark ID from Link, never the
+post ID. Return coverage.has_more with a signed cursor when more is available,
+including after filtering. Reject repeating upstream cursors.

@@ -1,3 +1,4 @@
+import { body, permalink } from './post';
 import { z } from 'zod';
 import { buildInfo } from '../version';
 import { UpstreamError, mastodonRead } from '../mastodon/client';
@@ -85,7 +86,7 @@ const descriptions: Record<Name, string> = {
   review_people: 'Compare account refs, relationships and sample posts.',
   research: 'Expand status refs with parent context, grouped by thread.',
   accounts: 'List owned accounts by label. Pass the returned cursor for more.',
-  read: 'Read home, bookmarks (saved posts), follows (newest follow notifications, pass ref to review_people), local, tag:<tag>, list:<name> or account:<ref>. via selects account label. Posts: replies=self keeps originals and self-replies, none hides replies. boosts=exclude hides boosts. Repeat filters with cursor.',
+  read: 'Read home, bookmarks, follows (newest first), local, tag:name, list:name, account:ref or post:ref (600 chars). For more_text use rest:ref or full:ref. replies=self keeps self replies, none hides all. boosts=exclude. Repeat filters with cursor.',
   thread:
     'Read linked posts around a status ref. mode=self follows only connected posts by its author. Follow parent_ref and created_at. Repeat ref and mode with cursor for more.',
   who: 'Look up an account ref or handle and its relationships.',
@@ -151,6 +152,9 @@ export async function look(
           'feed_filters',
           'follow_notifications',
           'bookmarks',
+          'public_permalinks',
+          'post_preview',
+          'bookmark_paging',
           'parent_refs',
           'paged_threads',
           'self_threads',
@@ -168,12 +172,18 @@ export async function look(
   let truncated = false;
   let next: string | undefined;
   // Reserve room for a signed cursor in both copies of the result.
-  const budget = name === 'thread' && args['mode'] === 'self' ? 8192 : 4096;
+  let budget = name === 'thread' && args['mode'] === 'self' ? 8192 : 4096;
   const coverage: Row | undefined = ['read', 'thread', 'search'].includes(name)
     ? { scanned: 0 }
     : undefined;
   const reserve = coverage || build ? '0'.repeat(84) : undefined;
   const add = (row: Row) => {
+    if (
+      !rows.length &&
+      'cw' in row &&
+      size(packet([row], false, reserve, build, coverage)) > budget
+    )
+      budget = 8192;
     if (
       !rows.length &&
       size(packet([row], false, reserve, build, coverage)) > budget &&
@@ -192,6 +202,7 @@ export async function look(
         focus: row['focus'],
         cw: row['cw'],
         visibility: row['visibility'],
+        permalink: row['permalink'],
         omitted: 'row_too_large',
       };
       truncated = true;
@@ -233,7 +244,11 @@ export async function look(
   const accounts = await listAccounts(env.DB, owner);
   const source = args['source'] ?? args['seed'] ?? '';
   const who = args['ref_or_handle'] ?? '';
+  const part = name === 'read' ? /^(post|rest|full):(r_[A-Za-z0-9_-]{16})$/.exec(source) : null;
+  if (part && (args['cursor'] || args['boosts'] || args['replies'] || opts.since || opts.until))
+    throw new Refusal('invalid_arguments');
   const refKey =
+    part?.[2] ??
     args['ref'] ??
     (source.startsWith('account:')
       ? source.slice(8)
@@ -248,7 +263,7 @@ export async function look(
         env.DB,
         owner,
         refKey,
-        name === 'thread' || name === 'research' || source.startsWith('thread:')
+        part || name === 'thread' || name === 'research' || source.startsWith('thread:')
           ? 'status'
           : 'account',
       )
@@ -397,7 +412,8 @@ export async function look(
       ...(visibility === 'direct'
         ? {}
         : {
-            text: fenced(s['content'], nested ? 80 : 240),
+            ...permalink(s, sourceLabel.instance),
+            ...body(s),
             ...(!nested && s['reblog'] ? { boost: await status(s['reblog'], true) } : {}),
             ...(!nested && object(s['quote'])['quoted_status']
               ? { quote: await status(object(s['quote'])['quoted_status'], true) }
@@ -410,6 +426,26 @@ export async function look(
               .map((v) => fenced(object(v)['title'], 40)),
           }),
     };
+  }
+  if (part && bound) {
+    const post = object(await get('/api/v1/statuses/' + bound.remote_id));
+    if (post['id'] !== bound.remote_id) throw new Refusal('instance_unavailable');
+    const visibility = post['visibility'];
+    if (visibility !== 'public' && visibility !== 'unlisted' && visibility !== 'private')
+      throw new Refusal('forbidden_by_policy');
+    const selection = part[1] === 'rest' ? 'rest' : part[1] === 'full' ? 'full' : 'post';
+    return packet([
+      {
+        ...sourceLabel,
+        ref: refKey,
+        visibility,
+        author: fenced(object(post['account'])['acct'], 96),
+        created_at: createdAt(post['created_at']),
+        cw: fenced(post['spoiler_text'], 120),
+        ...permalink(post, account.instance),
+        ...body(post, selection),
+      },
+    ]);
   }
   if (name === 'read') {
     const replies = args['replies'] ?? 'all';
@@ -475,6 +511,51 @@ export async function look(
       if (boosts === 'exclude') params['exclude_reblogs'] = 'true';
       if (replies === 'none') params['exclude_replies'] = 'true';
     }
+    if (source === 'bookmarks' && coverage) {
+      // Mastodon paginates by bookmark ID, not status ID. Advance only
+      // after the associated row fits, including when filters skip it.
+      const seen = new Set<string>();
+      const cursors = new Set<string>();
+      let after = params['max_id'] ?? '';
+      coverage['has_more'] = false;
+      for (let i = 0; i < 4; i++) {
+        if (after) {
+          params['max_id'] = after;
+          cursors.add(after);
+        }
+        let link = '';
+        const page = await get(path, params, (h) => {
+          link = pageLink(h);
+        });
+        if (!Array.isArray(page) || page.length > 1) throw new Refusal('instance_unavailable');
+        if (!page.length) {
+          after = '';
+          break;
+        }
+        const v = object(page[0]);
+        const id = remoteId(v['id']);
+        if (
+          !seen.has(id) &&
+          inWindow(v, opts) &&
+          includePost(v, replies, boosts) &&
+          !add(await status(v))
+        )
+          break;
+        seen.add(id);
+        coverage['scanned'] = i + 1;
+        if (link && cursors.has(link)) throw new Refusal('invalid_cursor');
+        after = link;
+        if (!after) break;
+      }
+      coverage['has_more'] = !!after;
+      return packet(
+        rows,
+        truncated,
+        after ? await cursor(key, scope, after) : undefined,
+        undefined,
+        coverage,
+      );
+    }
     let linkId = '';
     const page = array(
         await get(path, params, (h) => {
@@ -495,7 +576,6 @@ export async function look(
       }
       last = id;
     }
-    if (source === 'bookmarks') last = linkId;
     if (last && (page.length >= Number(params['limit']) || overflow || linkId))
       next = await cursor(key, scope, last);
   } else if (name === 'thread' && bound) {

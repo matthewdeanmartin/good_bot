@@ -196,7 +196,14 @@ Use `courier_search` to sample public posts. Use `courier_mute` with a
 fully qualified author handle and `muted: true` to silence spam and
 notifications on the bot, then repeat the query. Set `muted: false` to undo.
 Owned-account searches remain independent. A cursor always indicates another
-page to request, including when reading bookmarks.
+page to request, including when reading bookmarks. Bookmark pages also
+report `coverage.has_more`. Repeat the same filters with the returned cursor.
+
+Public posts can include a validated `permalink`. Use that link first in a
+digest. Long posts show 600 characters with `more_text:true`. Use `read`
+with `source:"rest:<ref>"` for the remaining text or `source:"full:<ref>"`
+for the entire post. For a short digest excerpt start with `post:<ref>`.
+Use the returned status ref in place of <ref>.
 
 ## Try the Look connection locally
 

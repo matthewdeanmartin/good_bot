@@ -1,3 +1,4 @@
+import { permalink } from './post';
 import { z } from 'zod';
 import { readOwnerConfig } from '../owner/config';
 import { credentials, listAccounts } from '../owner/accounts';
@@ -250,6 +251,7 @@ export async function followReview(
         created_at: createdAt(post['created_at']),
         reply: !!post['in_reply_to_id'],
         cw: fenced(post['spoiler_text'], 40),
+        ...permalink(post, account.instance),
         text: fenced(post['content'], 120),
       });
       if (size(packet([row], false, undefined, undefined, coverage)) > 4096) {

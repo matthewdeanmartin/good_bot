@@ -1,3 +1,4 @@
+import { permalink } from './post';
 import { UpstreamError } from '../mastodon/client';
 import { array, object, fenced, visible, Refusal } from './format';
 import type { Row } from './format';
@@ -6,13 +7,14 @@ import { batchPage, resolve } from './browse';
 import type { Reader } from './browse';
 import type { sample } from './stories';
 
-function excerpt(s: Row) {
+function excerpt(s: Row, instance: string) {
   if (!['public', 'unlisted', 'private'].includes(String(s['visibility'])))
     return { omitted: true };
   return {
     author: fenced(object(s['account'])['acct'], 60),
     created_at: createdAt(s['created_at']),
     cw: fenced(s['spoiler_text'], 60),
+    ...permalink(s, instance),
     text: fenced(s['content'], 140),
   };
 }
@@ -36,9 +38,9 @@ export async function research(r: Reader, refs: string[], scope: string[], start
         ref: refs[i],
         via: r.via,
         related_refs: matches,
-        ...excerpt(s),
-        parent: parent ? excerpt(parent) : null,
-        boost: s['reblog'] ? excerpt(object(s['reblog'])) : undefined,
+        ...excerpt(s, r.instance),
+        parent: parent ? excerpt(parent, r.instance) : null,
+        boost: s['reblog'] ? excerpt(object(s['reblog']), r.instance) : undefined,
       });
     } catch (e) {
       if (!(e instanceof UpstreamError)) throw e;
@@ -136,7 +138,7 @@ export async function people(
             ...base,
             reason: c.reason,
             evidence: await r.reference('status', c.example['id']),
-            example: excerpt(c.example),
+            example: excerpt(c.example, r.instance),
           };
         const statuses = array(await r.get('/api/v1/accounts/' + id + '/statuses', { limit: '10' }))
           .map(object)
@@ -162,6 +164,7 @@ export async function people(
             originals.slice(0, 3).map(async (s) => ({
               ref: await r.reference('status', s['id']),
               cw: fenced(s['spoiler_text'], 48),
+              ...permalink(s, r.instance),
               text: fenced(s['content'], 80),
             })),
           ),

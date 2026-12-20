@@ -185,3 +185,12 @@ reply, one recent like and one person you already follow. Verify only the
 recent like can reach Dot. Change filters on a secondary account, inspect
 a high-volume exclusion, allow one exception and restore defaults. Confirm
 the primary account stayed unchanged and no Mastodon writes occurred.
+
+## Long reading and saved posts
+
+Seed seven bookmarks with one long multilingual post and a private post.
+Page to the end using the signed cursor, even across an empty filtered page.
+Verify the public link in search, thread and digest leads to the author’s
+post, with no link on private rows. Check that a 600-character preview and
+one remainder read concatenate to the current cleaned text. Repeat with a
+different account and a direct message to verify refusal.

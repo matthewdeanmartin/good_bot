@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4668`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4662`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -48,7 +48,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read home, bookmarks (saved posts), follows (newest follow notifications, pass ref to review_people), local, tag:<tag>, list:<name> or account:<ref>. via selects account label. Posts: replies=self keeps originals and self-replies, none hides replies. boosts=exclude hides boosts. Repeat filters with cursor.",
+      "description": "Read home, bookmarks, follows (newest first), local, tag:name, list:name, account:ref or post:ref (600 chars). For more_text use rest:ref or full:ref. replies=self keeps self replies, none hides all. boosts=exclude. Repeat filters with cursor.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
