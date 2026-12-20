@@ -393,7 +393,8 @@ describe('scheduled account prep', () => {
           .all()
       ).results,
     ).toEqual([
-      { health: 'instance_down', n: 6 },
+      { health: 'host_backoff', n: 5 },
+      { health: 'notifications_network', n: 1 },
       { health: 'ok', n: 7 },
       { health: 'rate_limited', n: 7 },
     ]);
@@ -502,6 +503,60 @@ describe('scheduled account prep', () => {
     ).toBe('identity_changed');
   });
 
+  it('retries oversized pages at the same cursor, preserving the reduced backlog and rate budget', async () => {
+    const job = (await seed())[0]!;
+    respond = (u) => {
+      if (u.pathname.endsWith('notifications')) return Response.json([]);
+      if (u.searchParams.get('limit') === '40') return new Response('x'.repeat(262145));
+      return Response.json(
+        Array.from({ length: 10 }, (_, i) => ({ id: String(i + 1), last_status: null })),
+        { headers: { Link: '<https://a.example/api/v1/conversations?min_id=999>; rel=prev' } },
+      );
+    };
+    await poll(env, job, deps);
+    expect(
+      requests
+        .slice(1)
+        .map(({ url }) => [url.searchParams.get('min_id'), url.searchParams.get('limit')]),
+    ).toEqual([
+      ['0', '40'],
+      ['0', '10'],
+    ]);
+    expect(await loadCursor(db, job, 'conversations')).toMatchObject({
+      position: '999',
+      backlog: 1,
+      pages: 1,
+    });
+    expect(await db.prepare('SELECT used FROM poll_hosts').first('used')).toBe(3);
+    expect(await db.prepare('SELECT outcome,detail FROM audit_log').first()).toEqual({
+      outcome: 'retry',
+      detail: 'oversized',
+    });
+  });
+  it('isolates invalid conversation cursors and clears health after recovery', async () => {
+    const job = (await seed())[0]!;
+    respond = (u) =>
+      Response.json(u.pathname.endsWith('notifications') ? [] : [{ id: '1', last_status: null }], {
+        headers: { Link: '<https://private.example/?min_id=secret>; rel="prev"' },
+      });
+    await poll(env, job, deps);
+    const health = () =>
+      db.prepare('SELECT health FROM owned_accounts WHERE id=?').bind(job.account).first('health');
+    expect(await health()).toBe('conversations_invalid_cursor');
+    expect(await db.prepare('SELECT retry_at FROM poll_hosts').first('retry_at')).toBe(0);
+    expect(await db.prepare('SELECT action,detail FROM audit_log').first()).toEqual({
+      action: 'poll.conversations',
+      detail: 'invalid_cursor',
+    });
+    expect(await loadCursor(db, job, 'conversations')).toMatchObject({
+      position: '0',
+      revision: 0,
+    });
+    now += 900;
+    respond = () => Response.json([]);
+    await poll(env, { ...job, tick: now }, deps);
+    expect(await health()).toBe('ok');
+  });
   it('uses only conversation Link cursor values, deduplicates DMs and ages acknowledged text', async () => {
     const job = (await seed())[0]!;
     const dm = { ...status, visibility: 'direct', content: '<b>private DM</b>' };

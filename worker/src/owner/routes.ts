@@ -293,6 +293,8 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
         purpose: { field: text(0, 500), required: false },
         approver: { field: bool, required: false },
         courier_ok: { field: bool, required: false },
+        secondary_attention: { field: bool, required: false },
+        discovery: { field: bool, required: false },
       },
       await jsonBody(c.req.raw),
     );
@@ -312,6 +314,8 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
       const taken = await findDuplicate(c.env.DB, OWNER_ID, '', '', body.value.label);
       if (taken !== null) return fail(409, 'label_taken');
     }
+    if (body.value.secondary_attention === true && c.var.config.ownerHandles.has(existing.handle))
+      return fail(409, 'primary_account');
     if (body.value.approver === true && existing.status !== 'active') {
       return fail(409, 'account_revoked');
     }

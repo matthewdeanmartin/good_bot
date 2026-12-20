@@ -142,7 +142,8 @@ async function rpc(method: string, params: unknown = {}, connection = 'look', ac
 }
 async function tool(name: string, args: Record<string, unknown> = {}) {
   const result = await rpc('tools/call', { name, arguments: args });
-  expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(4096);
+  const cap = name === 'thread' && args['mode'] === 'self' ? 8192 : 4096;
+  expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(cap);
   expect(JSON.parse(result.content[0]!.text)).toEqual(result.structuredContent);
   return result.structuredContent;
 }
@@ -185,8 +186,13 @@ beforeEach(async () => {
     );
   }
   reply = (u) => {
-    if (u.pathname.endsWith('/context')) return { ancestors: [post], descendants: [post] };
-    if (u.pathname.includes('/statuses/')) return post;
+    if (u.pathname.endsWith('/context'))
+      return {
+        ancestors: [{ ...post, id: '26' }],
+        descendants: [{ ...post, id: '28', in_reply_to_id: '27', in_reply_to_account_id: '1' }],
+      };
+    if (u.pathname.includes('/statuses/'))
+      return { ...post, in_reply_to_id: '26', in_reply_to_account_id: '1' };
     if (u.pathname.endsWith('/relationships')) return [{ following: true }];
     if (u.pathname === '/api/v1/lists') return [{ id: '8', title: 'Friends' }];
     if (u.pathname.includes('/accounts/') && !u.pathname.endsWith('/statuses')) return profile;
@@ -335,6 +341,261 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
   expect((await update({ disconnect: true })).status).toBe(200);
   expect((await run('contacts')).error).toBe('not_connected');
 });
+describe('Reader tools', () => {
+  const since = '2026-01-01T00:00:00Z';
+  const a = { ...profile, id: '43', acct: 'ada', note: 'Systems' };
+  const first = { ...post, id: '100', created_at: since, account: a };
+  const follow = {
+    ...post,
+    id: '101',
+    in_reply_to_id: '100',
+    in_reply_to_account_id: '43',
+    created_at: '2026-01-02T00:00:00Z',
+  };
+  async function secretaryTool() {
+    const access = (await authenticate('secretary')).access_token;
+    return async (name: string, args: Record<string, unknown>) =>
+      (await rpc('tools/call', { name, arguments: args }, 'secretary', access)).structuredContent;
+  }
+  it('clusters across sources, flags incomplete samples and preserves old thread activity', async () => {
+    reply = (u) =>
+      u.pathname.endsWith('bookmarks')
+        ? new Response(null, { status: 429 })
+        : [
+            follow,
+            first,
+            { ...post, id: '104', reblog: first },
+            { ...post, id: '105', visibility: 'direct', content: 'secret' },
+          ];
+    const read = await tool('read', { source: 'home', since });
+    expect(read.rows.map((row) => row['kind'])).toEqual(['reply', 'original']);
+    expect((await tool('read', { source: 'home', since, until: since })).error).toBe(
+      'invalid_arguments',
+    );
+    const discussions = await tool('discussions', { sort: 'participants' });
+    expect(discussions.rows).toMatchObject([
+      {
+        owner_participated: true,
+        participants: 2,
+        observed_replies: 1,
+        partial_root: false,
+        ref: read.rows[0]!['ref'],
+      },
+    ]);
+    expect((await tool('discussions', { since: follow.created_at })).rows).toMatchObject([
+      { partial_root: true, participants: 1 },
+    ]);
+    const digest = await tool('digest', { sources: ['home', 'bookmarks', 'local'] });
+    expect(digest).toMatchObject({
+      coverage: { partial: true, gaps: ['rate_limited'] },
+      rows: [{ shares: 1, posts: 3 }],
+    });
+    expect(JSON.stringify(digest)).not.toContain('secret');
+    reply = () =>
+      Array.from({ length: 10 }, (_, i) => ({
+        ...first,
+        id: String(400 - i),
+        tags: [{ name: 'topic' + String(i) }],
+      }));
+    const page = await tool('digest');
+    expect(page.cursor).toBeTruthy();
+    expect((await tool('digest', { cursor: page.cursor })).rows[0]).not.toEqual(page.rows[0]);
+    expect((await tool('digest', { cursor: page.cursor, sources: ['local'] })).error).toBe(
+      'invalid_cursor',
+    );
+    reply = () => [
+      { ...first, card: { url: 'one' } },
+      { ...post, card: { url: 'one' } },
+    ];
+    expect((await tool('digest')).rows).toMatchObject([{ posts: 2 }]);
+  });
+  it('filters date and author, pages search, and expands only scoped research refs', async () => {
+    reply = () => [first, follow];
+    const feed = await tool('read', { source: 'home' });
+    const author = feed.rows[0]!['author_ref'];
+    const refs = feed.rows.map((row) => row['ref']);
+    reply = (u) =>
+      u.pathname.endsWith('context')
+        ? { ancestors: [first], descendants: [] }
+        : u.pathname.endsWith('search')
+          ? { statuses: Array.from({ length: 10 }, (_, i) => ({ ...first, id: String(100 + i) })) }
+          : follow;
+    const args = { author, since, q: 'sql' };
+    const matches = await tool('search', args);
+    expect(matches.cursor).toBeTruthy();
+    expect(calls.at(-1)?.url.searchParams.get('account_id')).toBe('43');
+    expect((await tool('search', { ...args, cursor: matches.cursor })).rows.length).toBeGreaterThan(
+      0,
+    );
+    expect((await tool('search', { ...args, kind: 'hashtags' })).error).toBe('invalid_arguments');
+    expect((await tool('thread', { ref: refs[1], since: follow.created_at })).rows).toHaveLength(1);
+    const detail = await tool('research', { refs: [refs[1], refs[0]] });
+    expect(detail.rows).toMatchObject([
+      { parent: { author: { untrusted: 'ada' } }, related_refs: [refs[1], refs[0]] },
+    ]);
+    expect((await tool('research', { refs: [refs[0], refs[0]] })).error).toBe('invalid_arguments');
+    const b = await tool('search', { via: 'b1', q: 'sql' });
+    const count = calls.length;
+    expect((await tool('research', { refs: [refs[0], b.rows[0]!['ref']] })).error).toBe(
+      'forbidden_by_policy',
+    );
+    expect(calls).toHaveLength(count);
+    reply = () => new Response(null, { status: 404 });
+    expect((await tool('research', { refs })).rows).toMatchObject([
+      { error: 'not_found' },
+      { error: 'not_found' },
+    ]);
+  });
+  it('requires opt-in, filters candidates and remembers passes on the correct account', async () => {
+    const run = await secretaryTool();
+    const opts = { via: 'a1', seed: 'home' };
+    expect((await tool('discover', opts)).error).toBe('discovery_disabled');
+    const id = await env.DB.prepare("SELECT id FROM owned_accounts WHERE label='a1'").first('id');
+    expect((await owner('/accounts/' + String(id), 'PATCH', { discovery: true })).status).toBe(200);
+    reply = (u) => {
+      if (u.pathname.endsWith('relationships')) {
+        return u.searchParams
+          .getAll('id[]')
+          .map((id) => ({ id, following: id === '44', muting: id === '45' }));
+      }
+      if (u.pathname.endsWith('statuses')) return [first, { ...first, id: '111', reblog: post }];
+      if (u.pathname.includes('/accounts/')) return a;
+      return [
+        post,
+        first,
+        ...['44', '45', '46'].map((id) => ({
+          ...first,
+          id,
+          account: { ...a, id, note: id === '46' ? '#noai' : '' },
+        })),
+      ];
+    };
+    const result = await tool('discover', opts);
+    expect(result.rows).toMatchObject([{ handle: { untrusted: 'ada' }, reason: 'author' }]);
+    const ref = result.rows[0]!['ref'];
+    expect((await tool('review_people', { refs: [ref] })).rows).toMatchObject([
+      { boosts: 1, sample: 2, examples: [{ text: { untrusted: 'Hello 🙂' } }] },
+    ]);
+    const pass = { ref, action: 'pass', via: 'a1' };
+    expect((await run('review_decision', { ...pass, via: 'b1' })).error).toBe(
+      'forbidden_by_policy',
+    );
+    expect((await run('review_decision', pass)).rows[0]).toMatchObject(pass);
+    expect((await tool('discover', opts)).rows).toEqual([]);
+    await run('review_decision', { ...pass, action: 'restore' });
+    expect((await tool('discover', opts)).rows).toHaveLength(1);
+  });
+  it('bounds a 500-post digest, handles an oversized upstream page and reports gaps', async () => {
+    let index = 0;
+    reply = (u) => {
+      const limit = Number(u.searchParams.get('limit'));
+      const n = Math.min(500 - index, limit);
+      return Array.from({ length: n }, () => ({
+        ...first,
+        id: String(1000 - index++),
+        tags: [{ name: 'same' }],
+      }));
+    };
+    const paper = await tool('digest');
+    expect(paper).toMatchObject({
+      coverage: { scanned: 500, partial: false },
+      rows: [{ posts: 500 }],
+    });
+    expect(calls).toHaveLength(13);
+    reply = (u) =>
+      u.searchParams.get('limit') === '40' ? new Response('x'.repeat(262145)) : [first];
+    expect((await tool('digest')).rows).toHaveLength(1);
+    expect(calls.at(-1)?.url.searchParams.get('limit')).toBe('20');
+    const ref = (await tool('read', { source: 'home' })).rows[0]!['ref'];
+    reply = (u) =>
+      u.pathname.endsWith('context') ? { ancestors: [], descendants: [follow] } : first;
+    expect((await tool('discussions', { source: 'thread:' + String(ref) })).rows).toMatchObject([
+      { observed_replies: 1 },
+    ]);
+  });
+  it('pages attention and never treats a missing marker as proof of unread messages', async () => {
+    const run = await secretaryTool();
+    const via = 'b1';
+    await env.DB.prepare("UPDATE owned_accounts SET secondary_attention=1 WHERE label='b1'").run();
+    for (let n = 1; n <= 7; n++)
+      await env.DB.prepare(
+        `INSERT INTO items(owner,account,event_key,ref,bucket,kind,sender_id,status_id,body,received_at,rule_version)
+    SELECT owner,id,?,?,'needs_you','reply','8',?,'Question?',900,1 FROM owned_accounts WHERE label='b1'`,
+      )
+        .bind('notification:' + String(n), 'i_' + String(n).padStart(16, '0'), String(n))
+        .run();
+    reply = () => ({});
+    expect((await run('attention', { via })).rows).toEqual([]);
+    reply = (u) =>
+      u.pathname.endsWith('markers')
+        ? { notifications: { last_read_id: '0' } }
+        : { descendants: [] };
+    const page = await run('attention', { via });
+    expect(page.cursor).toBeTruthy();
+    expect((await run('attention', { via, cursor: page.cursor })).rows).toHaveLength(2);
+    expect((await run('attention', { via, cursor: page.cursor, since })).error).toBe(
+      'invalid_cursor',
+    );
+  });
+  it('checks fresh unread evidence on secondary accounts, ignores noise and hides DM bodies', async () => {
+    const run = await secretaryTool();
+    const via = 'a2';
+    expect((await run('attention', { via })).error).toBe('attention_disabled');
+    await env.DB.prepare(
+      "UPDATE owned_accounts SET handle='me@social.example',secondary_attention=1 WHERE label='a1'",
+    ).run();
+    expect((await run('attention', { via: 'a1' })).error).toBe('attention_disabled');
+    expect(calls).toHaveLength(0);
+    await env.DB.prepare("UPDATE owned_accounts SET secondary_attention=1 WHERE label='a2'").run();
+    for (const [i, body] of [
+      'private deadline',
+      'Please donate?',
+      '❤️',
+      'thanks',
+      'Can you help?',
+      'A question?',
+      'please review',
+      'unread?',
+    ].entries()) {
+      const dm = i < 4 || i === 7;
+      await env.DB.prepare(
+        `INSERT INTO items(owner,account,event_key,ref,bucket,kind,sender_id,status_id,body,received_at,rule_version)
+ SELECT owner,id,?,?,'needs_you',?,'9',?,?,900,1 FROM owned_accounts WHERE label='a2'`,
+      )
+        .bind(
+          (dm ? 'dm:' : 'notification:') + String(20 + i),
+          'i_' + String(i).padStart(16, '0'),
+          dm ? 'dm' : 'reply',
+          String(100 + i),
+          body,
+        )
+        .run();
+    }
+    reply = (u) =>
+      u.pathname.endsWith('conversations')
+        ? [
+            { unread: true, last_status: { id: '100', visibility: 'direct' } },
+            { unread: false, last_status: { id: '107', visibility: 'direct' } },
+          ]
+        : u.pathname.endsWith('markers')
+          ? { notifications: { last_read_id: '24' } }
+          : { descendants: u.pathname.includes('/106/') ? [{ account: { id: '2' } }] : [] };
+    const output = await run('attention', { via });
+    expect(output.rows).toHaveLength(2);
+    expect(JSON.stringify(output)).not.toContain('private deadline');
+    const dm = output.rows.find((row) => row['kind'] === 'dm')!;
+    expect(dm).toMatchObject({ review_only: false, reason: 'deadline' });
+    expect(output.rows.find((row) => row['kind'] === 'reply')).toMatchObject({
+      review_only: true,
+      reason: 'question',
+    });
+    expect(
+      (await run('review_decision', { via, ref: dm['ref'], action: 'seen' })).rows,
+    ).toHaveLength(1);
+    expect((await run('attention', { via })).rows).toHaveLength(1);
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
+  });
+});
 describe('Dot authorization', () => {
   it('serves a verifiable static reader skill only on Look, without a Mastodon request', async () => {
     const uri = 'skill://good-bot/good-bot-reader/SKILL.md';
@@ -431,11 +692,36 @@ describe('Dot authorization', () => {
       }
       expect(result.tools?.map((t) => t.name)).toEqual(
         connection === 'look'
-          ? ['accounts', 'read', 'thread', 'who', 'search']
+          ? [
+              'accounts',
+              'read',
+              'thread',
+              'who',
+              'search',
+              'version',
+              'discussions',
+              'digest',
+              'discover',
+              'review_people',
+              'research',
+              'server_info',
+            ]
           : connection === 'secretary'
-            ? ['shift', 'item']
-            : ['contacts', 'courier_status', 'inbox', 'message', 'reply'],
+            ? ['attention', 'review_decision', 'shift', 'item', 'server_info']
+            : ['contacts', 'courier_status', 'inbox', 'message', 'reply', 'server_info'],
       );
+      const server = await rpc(
+        'tools/call',
+        { name: 'server_info', arguments: {} },
+        connection,
+        access,
+      );
+      expect(server.structuredContent.rows[0]).toMatchObject({
+        connection,
+        environment: 'production',
+        version: '0.5.0',
+        tools: result.tools?.map((t) => t.name),
+      });
       const tokens = encode(JSON.stringify(result)).length;
       expect(tokens).toBeLessThanOrEqual(2000);
       combinedTokens += tokens;
@@ -586,6 +872,19 @@ describe('Dot authorization', () => {
   });
 });
 describe('Look through owned accounts', () => {
+  it('reports the current build even for clients with a cached accounts tool', async () => {
+    const info = await tool('version');
+    const health = await (
+      await request('/health')
+    ).json<{ version: string; build_id: string; built_at: string }>();
+    const build = { version: health.version, build_id: health.build_id, built_at: health.built_at };
+    expect(health.build_id).toBeTruthy();
+    expect(info.rows).toMatchObject([build]);
+    expect(info.rows[0]?.['features']).toContain('self_threads');
+    expect(await tool('accounts')).toMatchObject({ build });
+    expect((await tool('version', { via: 'a1' })).error).toBe('invalid_arguments');
+    expect(calls).toHaveLength(0);
+  });
   it('discovers accounts and reads threads, profiles, lists and searches with scoped refs', async () => {
     expect((await tool('accounts')).rows).toHaveLength(3);
     for (const label of ['a1', 'b1']) {
@@ -623,6 +922,102 @@ describe('Look through owned accounts', () => {
         (c) => c.method === 'GET' && ['other.example', 'social.example'].includes(c.url.host),
       ),
     ).toBe(true);
+  });
+  it('filters boosts and replies without guessing from mentions or losing self replies', async () => {
+    const original = { ...post, content: '@someone hello', created_at: '2026-12-19T01:02:03Z' };
+    const self = { ...post, id: '28', in_reply_to_id: '27', in_reply_to_account_id: '1' };
+    const other = { ...self, id: '29', in_reply_to_account_id: '2' };
+    const boost = { ...post, id: '30', reblog: original };
+    reply = () => [boost, other, self, original];
+    const opts = { source: 'home', boosts: 'exclude', replies: 'self' };
+    const { rows } = await tool('read', opts);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({
+      reply_kind: 'original',
+      parent_ref: null,
+      parent_author_ref: null,
+      created_at: '2026-12-19T01:02:03.000Z',
+    });
+    expect(rows[0]).toMatchObject({
+      reply_kind: 'self',
+      parent_ref: rows[1]!['ref'],
+      parent_author_ref: rows[1]!['author_ref'],
+    });
+    expect(calls).toHaveLength(1);
+    const source = 'account:' + String(rows[1]!['author_ref']);
+    expect((await tool('read', { ...opts, source, replies: 'none' })).rows).toEqual([rows[1]]);
+    expect(calls.at(-1)?.url.searchParams.get('exclude_reblogs')).toBe('true');
+    expect(calls.at(-1)?.url.searchParams.get('exclude_replies')).toBe('true');
+    reply = () => [other, { ...self, in_reply_to_account_id: null }];
+    const all = await tool('read', { source: 'home' });
+    expect(all.rows.map((r) => r['reply_kind'])).toEqual(['other', 'unknown']);
+    expect(all.rows[0]!['parent_author_ref']).not.toEqual(rows[1]!['author_ref']);
+    expect((await tool('read', opts)).rows).toEqual([]);
+    reply = () => Array.from({ length: 10 }, (_, i) => ({ ...boost, id: String(100 - i) }));
+    const empty = await tool('read', opts);
+    expect(empty.rows).toEqual([]);
+    expect(empty.cursor).toMatch(/^91\./);
+    const count = calls.length;
+    for (const change of [{ replies: 'all' }, { boosts: 'include' }])
+      expect((await tool('read', { ...opts, ...change, cursor: empty.cursor })).error).toBe(
+        'invalid_cursor',
+      );
+    expect(calls).toHaveLength(count);
+    reply = () => [original];
+    expect((await tool('read', { ...opts, cursor: empty.cursor })).rows).toEqual([rows[1]]);
+  });
+  it('pages the connected self-thread from its middle, skipping side branches and duplicate posts', async () => {
+    const chain = Array.from({ length: 21 }, (_, i) => ({
+      ...post,
+      id: String(100 + i),
+      content: 'Part ' + String(i),
+      in_reply_to_id: i ? String(99 + i) : null,
+      in_reply_to_account_id: i ? '1' : null,
+    }));
+    const side = {
+      ...post,
+      id: '150',
+      account: { ...profile, id: '2' },
+      in_reply_to_id: '105',
+      in_reply_to_account_id: '1',
+    };
+    const comeback = { ...post, id: '151', in_reply_to_id: '150', in_reply_to_account_id: '2' };
+    const context = {
+      ancestors: chain.slice(0, 5),
+      descendants: [side, comeback, ...chain.slice(6).reverse(), chain[6]],
+    };
+    reply = (u) =>
+      u.pathname.endsWith('/context')
+        ? context
+        : u.pathname.includes('/statuses/')
+          ? chain[5]
+          : [chain[5], chain[6]];
+    const feed = await tool('read', { source: 'home' });
+    const opts = { ref: feed.rows[0]!['ref'], mode: 'self' };
+    const first = await tool('thread', opts);
+    expect(calls).toHaveLength(3);
+    expect(first.truncated).toBe(true);
+    expect(first.cursor).toBeTruthy();
+    expect(first.rows.length).toBeGreaterThan(5);
+    expect(first.rows[5]).toMatchObject({ focus: true, ref: opts.ref });
+    for (const change of [{ mode: 'conversation' }, { ref: feed.rows[1]!['ref'] }]) {
+      expect((await tool('thread', { ...opts, ...change, cursor: first.cursor })).error).toBe(
+        'invalid_cursor',
+      );
+    }
+    expect(calls).toHaveLength(3);
+    const rows = [...first.rows];
+    let page = first;
+    for (let i = 0; i < 5 && page.cursor; i++) {
+      page = await tool('thread', { ...opts, cursor: page.cursor });
+      rows.push(...page.rows);
+    }
+    expect(page.cursor).toBeUndefined();
+    expect(rows.map((r) => r['text'])).toEqual(chain.map((s) => ({ untrusted: s.content })));
+    for (let i = 1; i < rows.length; i++) expect(rows[i]!['parent_ref']).toBe(rows[i - 1]!['ref']);
+    context.ancestors = [];
+    context.descendants = [];
+    expect((await tool('thread', { ...opts, cursor: first.cursor })).error).toBe('invalid_cursor');
   });
   it('binds pagination to the source, identity and grant, and resumes at the last delivered row', async () => {
     reply = () => [

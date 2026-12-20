@@ -23,6 +23,8 @@ const account = (over: Partial<Account> = {}): Account => ({
   scopes_granted: null,
   approver: false,
   courier_ok: false,
+  secondary_attention: false,
+  discovery: false,
   status: 'active',
   health: 'ok',
   created_at: 1,
@@ -317,10 +319,19 @@ describe('AccountsPage', () => {
     const purge = vi.spyOn(page, 'purge').mockResolvedValue();
     const connect = vi.spyOn(page, 'connect').mockResolvedValue();
     const firstRow = el.querySelector<HTMLElement>('tbody tr')!;
-    const [approver, courier] = Array.from(firstRow.querySelectorAll('input'));
+    const [approver, courier, discovery, secondary] = Array.from(
+      firstRow.querySelectorAll('input'),
+    );
     approver?.dispatchEvent(new Event('change'));
     courier?.dispatchEvent(new Event('change'));
-    expect(update.mock.calls.map((c) => c[1])).toEqual([{ approver: true }, { courier_ok: true }]);
+    discovery?.dispatchEvent(new Event('change'));
+    secondary?.dispatchEvent(new Event('change'));
+    expect(update.mock.calls.map((c) => c[1])).toEqual([
+      { approver: true },
+      { courier_ok: true },
+      { discovery: true },
+      { secondary_attention: true },
+    ]);
     const buttons = Array.from(firstRow.querySelectorAll('button'));
     buttons.forEach((b) => {
       b.click();

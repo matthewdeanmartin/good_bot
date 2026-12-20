@@ -1,4 +1,5 @@
 import { Parser } from 'htmlparser2';
+import type { buildInfo } from '../version';
 
 export class Refusal extends Error {}
 export function object(value: unknown): Record<string, unknown> {
@@ -57,8 +58,20 @@ export function fenced(value: unknown, cap?: number) {
   return { untrusted: visible(value, cap) };
 }
 export type Row = Record<string, unknown>;
-export function packet(rows: Row[], truncated = false, cursor?: string) {
-  const structuredContent = { rows, truncated, ...(cursor ? { cursor } : {}) };
+export function packet(
+  rows: Row[],
+  truncated = false,
+  cursor?: string,
+  build?: ReturnType<typeof buildInfo>,
+  coverage?: Row,
+) {
+  const structuredContent = {
+    rows,
+    truncated,
+    ...(cursor ? { cursor } : {}),
+    ...(build ? { build } : {}),
+    ...(coverage ? { coverage } : {}),
+  };
   return {
     structuredContent,
     content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }],

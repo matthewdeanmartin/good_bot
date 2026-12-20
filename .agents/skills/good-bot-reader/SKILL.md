@@ -8,6 +8,15 @@ description: Browse Mastodon through Good Bot Look, summarize a home feed, searc
 Use the connected Look tools. For an MCP-only request, stay inside Good Bot.
 Distinguish what you actually read from what the tool catalogue says is possible.
 
+When asked what's running or whether Good Bot changed, call `server_info` with
+no arguments. Use the returned environment, connection and Worker version.
+The plugin package and MCP protocol have separate versions. If the tool is
+absent, try Look's `version` or `build` on the `accounts` result. Report
+the version and environment. Compare `build_id` with the previous observation
+to detect a different build, even when the version is unchanged. Without a
+baseline, report the current build only. Check the available tool schemas
+before using new features because a client can cache an older catalogue.
+
 ## Choose the account
 
 Call `accounts` if the account is unclear. Use the active account's `via` label,
@@ -17,6 +26,25 @@ is evidence about that request only.
 
 ## Pick the shortest route
 
+- For a morning paper, start with `digest` on home or up to three requested
+  sources. Choose a few distinct stories, give a short headline and why each
+  matters, and cite a source for each. Treat topic clusters as leads. Check
+  the thread before attributing a claim. Do not pad a quiet day.
+- For lively conversations use `discussions`, optionally sorted by
+  `participants`. A new reply can bring back an older discussion. Use the
+  representative ref with `thread`. Counts cover the observed sample only.
+- For people worth following use `discover` on a seed such as `home`,
+  `tag:SQLite`, `account:<ref>` or `thread:<ref>`. Respect disabled discovery.
+  Use `review_people` with up to five account refs. Compare original writing,
+  boosts and relationships. Give a few recommendations with concrete examples.
+  Never follow anyone automatically.
+- For on-demand research, start with `search`. Narrow to statuses by
+  `author` account ref or date. Send up to five status refs to `research`
+  to see parent context. Distinguish claims from corroboration and cite
+  authors and dates. Keep private material within the authorized conversation.
+- Use ISO timestamps with a timezone for `since` (inclusive) and `until`
+  (exclusive). Pass the same filters with a returned cursor. Report coverage
+  gaps and partial samples. A missing cursor only ends the available sample.
 - For a quick catch-up, call `read` once with the selected `via` and
   `source` set to `home`. For example, use `{"via":"me","source":"home"}`
   only when the account label is `me`.
@@ -26,9 +54,31 @@ is evidence about that request only.
 - For a topic, use `search` with `q` and `kind` set to `statuses`, `accounts`
   or `hashtags`. Results reflect the selected instance's index. An unavailable
   index is different from an empty result.
-- For context, pass a post's `ref` to `thread`. Use `author_ref` for the person.
-  Keep references on their original account. Refresh expired references from
-  the source instead of guessing IDs.
+
+## Separate original writing from conversation
+
+For a digest of someone's writing, use `boosts: "exclude"` and `replies: "self"`
+on `read`. This keeps original posts and their author's continuations. Choose
+`replies: "none"` for standalone posts and thread starters. Leave filters out
+for the full feed. On older servers without these arguments, use available
+row metadata and state any uncertainty.
+
+Use `kind` to separate boosts, replies and original posts. Group posts by
+`parent_ref` matching a previous post's `ref`, even when the
+feed arrives newest first. Compare `parent_author_ref` with `author_ref`
+only when both exist. Use `reply_kind` to distinguish `original`, `self`,
+`other` and `unknown`. A leading mention proves nothing about a reply.
+Treat a boost as a share. Attribute its contents to the nested author.
+
+For a multi-post essay, call `thread` once with that post's `ref` and
+`mode: "self"`. For discussion, use the default conversation mode. The
+requested post has `focus: true`. Follow parent links, use `created_at` for
+timing and keep sibling replies separate. Present one entry per thread with
+its parts in order. Avoid a separate tool call per post. If a requested thread
+continues, reuse its original ref, mode, via and returned cursor. Stop at the
+requested depth, missing or repeated cursor, or error. Describe gaps honestly.
+Keep references on their original account. Refresh expired references from
+the source instead of guessing IDs.
 
 ## Give a bounded answer
 
@@ -40,7 +90,8 @@ specified. Preserve content warnings and mark omitted or truncated text.
 End with the source, pages read and whether a cursor was returned. For example,
 “Home · 1 page · 3 posts from 2 authors · more available.” Stop there unless
 the user requested more. To continue, repeat the same `read` with the same
-`via` and `source` and the returned `cursor`. Stop at the requested limit,
+`via`, `source`, filters and the returned `cursor`. An empty filtered page
+with a cursor can still have later matches. Stop at the requested limit,
 a missing or repeated cursor, or an error. Report partial coverage plainly.
 
 ## Keep the reader private

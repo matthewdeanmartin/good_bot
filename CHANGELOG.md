@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Send and reply to direct messages through a pinned, owner-controlled courier with emergency pause and local HTTPS administration.
 - Read Cloudflare deployment help at /help without signing in, with separate staging and production commands.
 - Add contributor and Mastodon reader skills and serve the reader through Look MCP discovery.
+- Filter Mastodon boosts and replies, see post timestamps and parent links, and page through conversations or connected self-threads in Look.
+- Report the running version and Cloudflare build in Look version, accounts and the health endpoint.
+- Add server_info on all MCP connections, grouped discussions, morning digests, account discovery and review, batch research, time filters and opt-in secondary inbox triage in Good Bot 0.5.0.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.
@@ -29,7 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The Worker no longer fails to start under wrangler dev (the entry module exported non-handler values).
+- Retry oversized Mastodon poll pages and report stream-specific failures in account health and owner audit.
 
 ### Changed
 - Remember HTTPS owner sessions across tabs and browser restarts for up to 30 days, with a seven-day idle timeout.
 - Discover MCP tools before connecting, with OAuth challenges for every protected call and discovery activity in Audit.
+- Keep integration tests local while GitHub Actions runs checks, audits and workflow verification.

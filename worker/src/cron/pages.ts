@@ -43,8 +43,9 @@ export async function commitPage(
   link: string,
   ownedId: string,
   now: number,
+  pageSize = 40,
 ) {
-  if (!Array.isArray(raw) || raw.length > 40) throw new UpstreamError('bad_response');
+  if (!Array.isArray(raw) || raw.length > pageSize) throw new UpstreamError('bad_response');
   const entries: unknown[] = raw;
   let position = previous.position;
   const seen = new Set<string>();
@@ -62,12 +63,13 @@ export async function commitPage(
   }
   if (stream === 'conversations' && entries.length) {
     // Conversation IDs identify threads. The API's pagination key is separate.
-    const href = /<([^>]+)>;\s*rel="prev"/i.exec(link)?.[1];
-    if (!href || !URL.canParse(href)) throw new UpstreamError('bad_response');
-    position = id(new URL(href).searchParams.get('min_id'));
-    if (!newer(position, previous.position)) throw new UpstreamError('bad_response');
+    const href = /<([^>]+)>\s*;\s*rel=(?:"prev"|prev)(?=\s*[,;]|\s*$)/i.exec(link)?.[1];
+    const next = href && URL.canParse(href) && new URL(href).searchParams.get('min_id');
+    if (!next || !/^[1-9]\d{0,39}$/.test(next) || !newer(next, previous.position))
+      throw new UpstreamError('bad_response', undefined, 'invalid_cursor');
+    position = next;
   }
-  const more = entries.length === 40;
+  const more = entries.length === pageSize;
   if (more && position === previous.position) throw new UpstreamError('bad_response');
   const guard = 'owner=?1 AND account=?2 AND stream=?3 AND revision=?4 AND ' + live;
   const match = [j.owner, j.account, stream, previous.revision];

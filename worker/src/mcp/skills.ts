@@ -25,7 +25,7 @@ export const readerCapabilities = {
   extensions: { 'io.modelcontextprotocol/skills': {} },
 };
 export const readerInstructions =
-  ' Look is read-only. For a general digest, default to one page and one item per original author. Report whether more is available, then stop unless asked to continue. Reader guide: ' +
+  ' Look is read-only. Use server_info for the deployed version. For a morning paper start with digest, for active threads use discussions, for people use discover then review_people, and for research use search then research. For a general digest, default to one page and one item per original author. For original writing use read with boosts=exclude and replies=self. Group by parent_ref and use thread mode=self for connected parts. Report whether more is available, then stop unless asked to continue. Reader guide: ' +
   uri;
 
 async function manifest() {

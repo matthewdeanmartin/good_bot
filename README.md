@@ -96,6 +96,31 @@ path with disposable accounts on two local instances.
 
 ## Agent skills
 
+Ask “Call server_info and report the environment, connection, server version
+and build ID.” All three connections report their live tool names and supported
+MCP protocol versions. Look also retains the `version` tool. A client
+with an older tool list can check `accounts.build`. Compare with `/health` on
+the same Worker to confirm which deployment answered.
+
+### Try the 0.5 reader
+
+| Ask Dot | MCP calls |
+| --- | --- |
+| Give me a short morning paper from home, with sources. | `digest`, then `thread` for context |
+| Which conversations were active yesterday? | `discussions` with a date window |
+| Show me three interesting authors and examples of their writing. | `discover`, then `review_people` |
+| What are people saying about SQLite? | `search`, then `research` on selected refs |
+
+In **Accounts** on goodbot.local, enable **Discover people** per account to
+allow suggestions. **Secondary account alerts** is a separate opt-in. It
+lets an authorized Secretary client call `attention` when asked. It never
+schedules a wake-up or sends a notification by itself. Bootstrap owner accounts
+are excluded. Both settings default to off.
+
+Secretary can use `review_decision` to remember an explicit `pass` on a person,
+mark a surfaced inbox item `seen`, or `restore` either. These choices live in
+Good Bot. Mastodon's read state and follow list stay unchanged.
+
 - [Good Bot reader](.agents/skills/good-bot-reader/SKILL.md) guides a Look
   session. Try “Catch me up on my Mastodon home feed, one item per author.
   Stop after one page and tell me if there's more.”
@@ -176,4 +201,4 @@ run `make site-build WORKER_ORIGIN=https://your-worker.example` followed by
 | Owner UI | ESLint (angular-eslint, strict type-checked, OnPush required), `tsc` strict with strict templates, Vitest with ≥90% coverage, a production build within bundle budgets |
 | Harness | `tsc` strict, ESLint, unit tests with ≥95% coverage, corpus coverage of every untrusted field |
 
-CI also runs `make audit` (npm audit, high and above) and `make test-integration`.
+CI also runs `make audit` (npm audit, high and above). Run `make test-integration` locally only.

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { buildInfo } from '../version';
 import { UpstreamError, mastodonRead } from '../mastodon/client';
 import { parseInstance } from '../mastodon/instance';
 import { credentials, listAccounts } from '../owner/accounts';
@@ -7,49 +8,111 @@ import type { Deps } from '../owner/routes';
 import { array, fenced, object, packet, Refusal, size, visible } from './format';
 import type { Row } from './format';
 import { cursor, saveRef, loadRef } from './refs';
+import { conversation, createdAt, includePost, remoteId, replyKind } from './conversation';
 
+import { feedPath, inWindow, pageLink, position, resolve, windowScope } from './browse';
+import { sample, stories } from './stories';
+import { checkBatch, people, research } from './review';
+const continuation = z
+  .string()
+  .regex(/^\d{1,40}\.[A-Za-z0-9_-]{43}$/)
+  .optional();
 const via = z
   .string()
   .regex(/^[a-z0-9][a-z0-9_-]{0,31}$/)
   .optional();
 const ref = z.string().regex(/^r_[A-Za-z0-9_-]{16}$/);
 const handle = /^@?[a-zA-Z0-9_]+(?:@[a-zA-Z0-9.-]+(?::[0-9]{1,5})?)?$/;
+const dates = {
+  since: z.iso.datetime({ offset: true }).optional(),
+  until: z.iso.datetime({ offset: true }).optional(),
+};
+const paging = { via, cursor: continuation };
+const sourceSchema = z.string().min(1).max(100);
+const batch = z.array(ref).min(1).max(5);
 const schemas = {
   accounts: z.strictObject({}),
   read: z.strictObject({
-    source: z.string().min(1).max(100),
+    source: sourceSchema,
+    ...dates,
     via,
-    cursor: z
-      .string()
-      .regex(/^\d{1,40}\.[A-Za-z0-9_-]{43}$/)
-      .optional(),
+    cursor: continuation,
+    replies: z.enum(['all', 'self', 'none']).optional(),
+    boosts: z.enum(['include', 'exclude']).optional(),
   }),
-  thread: z.strictObject({ ref, via }),
+  thread: z.strictObject({
+    ref,
+    ...dates,
+    via,
+    cursor: continuation,
+    mode: z.enum(['conversation', 'self']).optional(),
+  }),
   who: z.strictObject({ ref_or_handle: z.string().min(1).max(260), via }),
   search: z.strictObject({
+    ...dates,
+    cursor: continuation,
+    author: ref.optional(),
     q: z.string().trim().min(1).max(160),
     kind: z.enum(['accounts', 'statuses', 'hashtags']).optional(),
     via,
   }),
+  version: z.strictObject({}),
+  discussions: z.strictObject({
+    ...paging,
+    ...dates,
+    source: sourceSchema.optional(),
+    sort: z.enum(['recent', 'participants']).optional(),
+  }),
+  digest: z.strictObject({
+    ...paging,
+    ...dates,
+    sources: z.array(sourceSchema).min(1).max(3).optional(),
+  }),
+  discover: z.strictObject({ ...paging, ...dates, seed: sourceSchema }),
+  review_people: z.strictObject({ ...paging, refs: batch }),
+  research: z.strictObject({ ...paging, refs: batch }),
 };
 type Name = keyof typeof schemas;
 const descriptions: Record<Name, string> = {
+  discussions: 'Group active threads by latest reply or participants in a feed.',
+  digest: 'Cluster stories from up to three read sources. Defaults to home.',
+  discover: 'Suggest people from home, tag:name, thread:ref or account:ref. Opt-in.',
+  review_people: 'Compare account refs, relationships and sample posts.',
+  research: 'Expand status refs with parent context, grouped by thread.',
   accounts: 'List owned accounts and labels.',
-  read: 'Read home, bookmarks, local, tag:<tag>, list:<name> or account:<ref>. Use via for an account label.',
-  thread: 'Read a conversation using an account-scoped status ref.',
+  read: 'Read home, bookmarks, local, tag:<tag>, list:<name> or account:<ref>. Use via for an account label. replies=self keeps originals and self-replies, none keeps originals. boosts=exclude hides boosts. Defaults include all. Repeat filters with cursor.',
+  thread:
+    'Read linked posts around a status ref. mode=self follows only connected posts by its author. Follow parent_ref and created_at. Repeat ref and mode with cursor for more.',
   who: 'Look up an account ref or handle and its relationships.',
   search: 'Search the selected instance for accounts, hashtags and indexed statuses.',
+  version:
+    'Report the running Good Bot version, build ID, build time and features. Compare build IDs to detect changes.',
 };
 export const catalogue = Object.entries(schemas).map(([name, schema]) => ({
   name,
   description: descriptions[name as Name],
-  inputSchema: { ...z.toJSONSchema(schema), type: 'object' as const },
+  inputSchema: {
+    type: 'object' as const,
+    additionalProperties: false,
+    properties: Object.fromEntries(
+      Object.entries<z.ZodType>(schema.shape).map(([k, v]) => {
+        const spec = z.toJSONSchema(v, { target: 'openapi-3.0' });
+        return [
+          k,
+          k === 'since' || k === 'until'
+            ? { type: 'string', format: 'date-time' }
+            : k === 'cursor' || k === 'via'
+              ? { type: 'string' }
+              : spec,
+        ];
+      }),
+    ),
+    required: Object.entries<z.ZodType>(schema.shape)
+      .filter(([, v]) => !v.safeParse(undefined).success)
+      .map(([k]) => k),
+  },
   annotations: { readOnlyHint: true },
 }));
-function remoteId(v: unknown): string {
-  if (typeof v !== 'string' || !/^\d{1,40}$/.test(v)) throw new Refusal('instance_unavailable');
-  return v;
-}
 
 export async function look(
   env: Env,
@@ -62,29 +125,75 @@ export async function look(
   if (!Object.hasOwn(schemas, name)) throw new Refusal('forbidden_by_policy');
   const parsed = schemas[name as Name].safeParse(input);
   if (!parsed.success) throw new Refusal('invalid_arguments');
-  const args: Record<string, string | undefined> = parsed.data;
+  const args: Record<string, string | undefined> = Object.fromEntries(
+    Object.entries(parsed.data).filter((e): e is [string, string] => typeof e[1] === 'string'),
+  );
+  const opts = { since: args['since'], until: args['until'] };
+  if (opts.since && opts.until && Date.parse(opts.since) >= Date.parse(opts.until))
+    throw new Refusal('invalid_arguments');
+  const refs = 'refs' in parsed.data ? parsed.data.refs : [];
+  const sources =
+    'sources' in parsed.data
+      ? (parsed.data.sources ?? ['home'])
+      : [args['seed'] ?? args['source'] ?? 'home'];
+  if (name === 'version')
+    return packet([
+      {
+        ...buildInfo(env),
+        features: [
+          'reader_skill',
+          'feed_filters',
+          'parent_refs',
+          'paged_threads',
+          'self_threads',
+          'discussions',
+          'digest',
+          'discover',
+          'review_people',
+          'research',
+          'server_info',
+        ],
+      },
+    ]);
+  const build = name === 'accounts' ? buildInfo(env) : undefined;
   const accounts = await listAccounts(env.DB, owner);
   const rows: Row[] = [];
   let truncated = false;
   let next: string | undefined;
-  const add = (row: Row, prepend = false) => {
-    if (!rows.length && size(packet([row], true, next)) > 3900 && 'cw' in row) {
+  // Reserve room for a signed cursor in both copies of the result.
+  const budget = name === 'thread' && args['mode'] === 'self' ? 8192 : 4096;
+  const coverage: Row | undefined = ['read', 'thread', 'search'].includes(name)
+    ? { scanned: 0 }
+    : undefined;
+  const reserve = coverage ? '0'.repeat(84) : undefined;
+  const add = (row: Row) => {
+    if (
+      !rows.length &&
+      size(packet([row], false, reserve, build, coverage)) > budget &&
+      'cw' in row
+    ) {
       row = {
         via: row['via'],
         instance: row['instance'],
         ref: row['ref'],
+        author_ref: row['author_ref'],
+        parent_ref: row['parent_ref'],
+        parent_author_ref: row['parent_author_ref'],
+        created_at: row['created_at'],
+        reply_kind: row['reply_kind'],
+        kind: row['kind'],
+        focus: row['focus'],
         cw: row['cw'],
         visibility: row['visibility'],
         omitted: 'row_too_large',
       };
       truncated = true;
     }
-    if (size(packet([...rows, row], true, next)) > 3900) {
+    if (size(packet([...rows, row], false, reserve, build, coverage)) > budget) {
       truncated = true;
       return false;
     }
-    if (prepend) rows.unshift(row);
-    else rows.push(row);
+    rows.push(row);
     return true;
   };
   if (name === 'accounts') {
@@ -96,20 +205,35 @@ export async function look(
           purpose: fenced(a.purpose, 120),
           capabilities: a.capabilities,
           health: a.health,
+          discovery: a.discovery,
+          secondary_attention: a.secondary_attention,
           status: a.status,
         })
       )
         break;
-    return packet(rows, truncated);
+    return packet(rows, truncated, undefined, build);
   }
-  const source = args['source'] ?? '';
+  const source = args['source'] ?? args['seed'] ?? '';
   const who = args['ref_or_handle'] ?? '';
   const refKey =
     args['ref'] ??
-    (source.startsWith('account:') ? source.slice(8) : ref.safeParse(who).success ? who : '');
+    (source.startsWith('account:')
+      ? source.slice(8)
+      : source.startsWith('thread:')
+        ? source.slice(7)
+        : ref.safeParse(who).success
+          ? who
+          : (refs[0] ?? args['author'] ?? ''));
 
   const bound = refKey
-    ? await loadRef(env.DB, owner, refKey, name === 'thread' ? 'status' : 'account')
+    ? await loadRef(
+        env.DB,
+        owner,
+        refKey,
+        name === 'thread' || name === 'research' || source.startsWith('thread:')
+          ? 'status'
+          : 'account',
+      )
     : null;
   const viaLabel = args['via'];
   const account = viaLabel
@@ -139,11 +263,15 @@ export async function look(
             : source.startsWith('list:')
               ? ['read:lists', 'read:statuses']
               : ['read:statuses'];
+    if (name === 'discover' || name === 'review_people')
+      required.push('read:accounts', 'read:follows', 'read:statuses');
+    if (sources.includes('bookmarks')) required.push('read:bookmarks');
+    if (sources.some((s) => s.startsWith('list:'))) required.push('read:lists');
     if (!instance || !creds || !required.every((scope) => a.scopes_granted?.includes(scope)))
       throw new Refusal('insufficient_scope');
     return (
       path: string,
-      params: Record<string, string> = {},
+      params: Record<string, string> | URLSearchParams = {},
       onHeaders?: (headers: Headers) => void,
     ) =>
       mastodonRead(
@@ -156,9 +284,50 @@ export async function look(
       );
   }
   const get = await reader(account);
-  const reference = (kind: string, id: unknown) =>
-    saveRef(env.DB, owner, account.id, account.instance, kind, remoteId(id));
+  const cache = new Map<string, Promise<string>>();
+  const reference = (kind: string, id: unknown) => {
+    const remote = remoteId(id);
+    const k = kind + ':' + remote;
+    const saved =
+      cache.get(k) ?? saveRef(env.DB, owner, account.id, account.instance, kind, remote);
+    cache.set(k, saved);
+    return saved;
+  };
   const sourceLabel = { via: account.label, instance: account.instance };
+  const r = {
+    get,
+    reference,
+    key,
+    grant,
+    owner,
+    db: env.DB,
+    account: account.id,
+    instance: account.instance,
+    via: account.label,
+  };
+  if (['digest', 'discussions', 'discover', 'review_people', 'research'].includes(name)) {
+    const scope = windowScope(
+      [
+        owner,
+        account.id,
+        account.instance,
+        grant,
+        name,
+        JSON.stringify(sources),
+        JSON.stringify(refs),
+        args['sort'] ?? 'recent',
+      ],
+      opts,
+    );
+    const start = await position(key, scope, args['cursor']);
+    checkBatch(refs);
+    if (name === 'research') return research(r, refs, scope, start);
+    if (name === 'review_people') return people(r, refs, scope, start);
+    if (name === 'discover' && !account.discovery) throw new Refusal('discovery_disabled');
+    const data = await sample(r, sources, opts, name === 'digest');
+    if (name === 'discover') return people(r, refs, scope, start, data);
+    return stories(r, data, name === 'digest', args['sort'], scope, start);
+  }
   async function profile(raw: unknown) {
     const a = object(raw);
     return {
@@ -185,6 +354,15 @@ export async function look(
     return {
       ...sourceLabel,
       ref: await reference('status', s['id']),
+      created_at: createdAt(s['created_at']),
+      parent_ref:
+        s['in_reply_to_id'] == null ? null : await reference('status', s['in_reply_to_id']),
+      parent_author_ref:
+        s['in_reply_to_account_id'] == null
+          ? null
+          : await reference('account', s['in_reply_to_account_id']),
+      reply_kind: replyKind(s),
+      kind: s['reblog'] ? 'boost' : replyKind(s) === 'original' ? 'original' : 'reply',
       author: fenced(author['acct'], 80),
       author_ref: await reference('account', author['id']),
       owned: accounts.some(
@@ -214,66 +392,68 @@ export async function look(
     };
   }
   if (name === 'read') {
-    const scope = [owner, account.id, account.instance, grant, source];
+    const replies = args['replies'] ?? 'all';
+    const boosts = args['boosts'] ?? 'include';
+    const scope = windowScope([owner, account.id, account.instance, grant, source], opts);
+    if (replies !== 'all' || boosts !== 'include') scope.push(replies, boosts);
     const params: Record<string, string> = { limit: source === 'bookmarks' ? '1' : '10' };
     if (args['cursor']) {
       const [id = '', sig = ''] = args['cursor'].split('.');
       await cursor(key, scope, id, sig);
       params['max_id'] = id;
     }
-    let path: string;
-    if (source === 'home') path = '/api/v1/timelines/home';
-    else if (source === 'bookmarks') path = '/api/v1/bookmarks';
-    else if (source === 'local') {
-      path = '/api/v1/timelines/public';
-      params['local'] = 'true';
-    } else if (/^tag:[\p{L}\p{N}_]+$/u.test(source))
-      path = '/api/v1/timelines/tag/' + encodeURIComponent(source.slice(4));
-    else if (source.startsWith('account:') && bound)
-      path = '/api/v1/accounts/' + bound.remote_id + '/statuses';
-    else if (source.startsWith('list:') && source.length > 5) {
-      const list = array(await get('/api/v1/lists')).find(
-        (v) => object(v)['title'] === source.slice(5),
-      );
-      if (!list) throw new Refusal('not_found');
-      path = '/api/v1/timelines/list/' + remoteId(object(list)['id']);
-    } else throw new Refusal('invalid_arguments');
-    // Bookmark pagination uses bookmark IDs, which differ from status IDs.
-    // Extract only the decimal max_id and rebuild all requests at the pinned origin.
-    let bookmarkId = '';
+    const path = await feedPath(r, source, params);
+    if (source.startsWith('account:')) {
+      if (boosts === 'exclude') params['exclude_reblogs'] = 'true';
+      if (replies === 'none') params['exclude_replies'] = 'true';
+    }
+    let linkId = '';
     const page = array(
-        await get(path, params, (headers) => {
-          const target = /<([^>]+)>;\s*rel="next"/i.exec(headers.get('Link') ?? '')?.[1];
-          if (target && URL.canParse(target)) {
-            const id = new URL(target).searchParams.get('max_id') ?? '';
-            if (/^\d{1,40}$/.test(id)) bookmarkId = id;
-          }
+        await get(path, params, (h) => {
+          linkId = pageLink(h);
         }),
       ),
       seen = new Set<string>();
-    let last = '';
+    if (coverage) coverage['scanned'] = page.length;
+    let last = '',
+      overflow = false;
     for (const v of page.slice(0, 10)) {
       const id = remoteId(object(v)['id']);
       if (seen.has(id)) continue;
       seen.add(id);
-      if (!add(await status(v))) break;
+      if (inWindow(v, opts) && includePost(object(v), replies, boosts) && !add(await status(v))) {
+        overflow = true;
+        break;
+      }
       last = id;
     }
-    if (source === 'bookmarks') last = bookmarkId;
-    if (last && (page.length >= Number(params['limit']) || rows.length < seen.size))
+    if (source === 'bookmarks') last = linkId;
+    if (last && (page.length >= Number(params['limit']) || overflow || linkId))
       next = await cursor(key, scope, last);
   } else if (name === 'thread' && bound) {
     const path = '/api/v1/statuses/' + bound.remote_id;
-    const root = await get(path),
-      context = object(await get(path + '/context'));
-    const ancestors = array(context['ancestors']),
-      descendants = array(context['descendants']);
-    truncated = ancestors.length > 3 || descendants.length > 6;
-    add(await status(root));
-    for (const v of ancestors.slice(-3).reverse()) {
-      if (!add(await status(v), true)) break;
+    const mode = args['mode'] ?? 'conversation';
+    const scope = windowScope(
+      [owner, account.id, account.instance, grant, 'thread', refKey, mode],
+      opts,
+    );
+    const [anchor = '', signature = ''] = (args['cursor'] ?? '').split('.');
+    if (anchor) await cursor(key, scope, anchor, signature);
+    const focus = object(await get(path));
+    if (focus['id'] !== bound.remote_id) throw new Refusal('instance_unavailable');
+    const posts = conversation(focus, object(await get(path + '/context')), mode === 'self');
+    if (coverage) coverage['scanned'] = posts.length;
+    const start = anchor ? posts.findIndex((p) => p['id'] === anchor) + 1 : 0;
+    if (anchor && !start) throw new Refusal('invalid_cursor');
+    let delivered = '';
+    for (const post of posts.slice(start)) {
+      if (!inWindow(post, opts)) continue;
+      if (!add({ ...(await status(post)), focus: post === focus })) {
+        if (delivered) next = await cursor(key, scope, delivered);
+        break;
+      }
+      delivered = remoteId(post['id']);
     }
-    for (const v of descendants.slice(0, 6)) if (!add(await status(v))) break;
   } else if (name === 'who') {
     if (!bound && !handle.test(who)) throw new Refusal('invalid_arguments');
     const raw = object(
@@ -311,33 +491,52 @@ export async function look(
       }
     }
   } else {
-    const kind = args['kind'];
+    const author = args['author'];
+    const kind = args['kind'] ?? (author || opts.since || opts.until ? 'statuses' : '');
+    if ((author || opts.since || opts.until) && kind !== 'statuses')
+      throw new Refusal('invalid_arguments');
+    const scope = windowScope(
+      [owner, account.id, account.instance, grant, 'search', args['q'] ?? '', kind, author ?? ''],
+      opts,
+    );
+    const offset = await position(key, scope, args['cursor']);
     const result = object(
       await get('/api/v2/search', {
         q: args['q'] ?? '',
         limit: '10',
         resolve: 'false',
+        offset: String(Math.floor(offset / 30) * 10),
         ...(kind ? { type: kind } : {}),
+        ...(author ? { account_id: await resolve(r, author, 'account') } : {}),
       }),
     );
-    for (const group of ['accounts', 'statuses', 'hashtags']) {
-      if (kind && kind !== group) continue;
-      for (const v of array(result[group]).slice(0, 10)) {
-        if (
-          rows.length >= 10 ||
-          !add(
-            group === 'accounts'
-              ? await profile(v)
-              : group === 'statuses'
-                ? await status(v)
-                : { ...sourceLabel, tag: fenced(object(v)['name'], 80) },
-          )
-        ) {
-          truncated = true;
-          break;
-        }
+    const groups = ['accounts', 'statuses', 'hashtags'].filter((g) => !kind || kind === g);
+    const matches = groups.flatMap((group) =>
+      array(result[group])
+        .slice(0, 10)
+        .map((v) => ({ group, v })),
+    );
+    if (coverage) coverage['scanned'] = matches.length;
+    for (const [i, { group, v }] of matches.entries()) {
+      if (i < offset % 30 || !inWindow(v, opts)) continue;
+      if (author && object(object(v)['account'])['id'] !== bound?.remote_id) continue;
+      if (
+        rows.length >= 10 ||
+        !add(
+          group === 'accounts'
+            ? await profile(v)
+            : group === 'statuses'
+              ? await status(v)
+              : { ...sourceLabel, tag: fenced(object(v)['name'], 80) },
+        )
+      ) {
+        next = await cursor(key, scope, String(offset - (offset % 30) + i));
+        truncated = true;
+        break;
       }
     }
+    if (!next && groups.some((g) => array(result[g]).length >= 10))
+      next = await cursor(key, scope, String(offset - (offset % 30) + 30));
   }
-  return packet(rows, truncated, next);
+  return packet(rows, truncated, next, undefined, coverage);
 }

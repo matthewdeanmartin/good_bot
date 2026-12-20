@@ -175,7 +175,7 @@ describe('mastodon client', () => {
     });
     const fetch = () => Promise.resolve(new Response(body, { headers: { 'Content-Length': '1' } }));
     await expect(verifyCredentials(fetch, 'https://x.example', 't')).rejects.toEqual(
-      new UpstreamError('bad_response'),
+      new UpstreamError('bad_response', undefined, 'oversized'),
     );
     expect(cancelled).toBe(true);
   });
@@ -188,7 +188,7 @@ describe('mastodon client', () => {
     });
     await expect(
       verifyCredentials(() => Promise.resolve(new Response(body)), 'https://x.example', 't'),
-    ).rejects.toEqual(new UpstreamError('unavailable'));
+    ).rejects.toEqual(new UpstreamError('unavailable', undefined, 'body_read'));
     await expect(
       verifyCredentials(() => Promise.resolve(new Response(null)), 'https://x.example', 't'),
     ).rejects.toEqual(new UpstreamError('bad_response'));

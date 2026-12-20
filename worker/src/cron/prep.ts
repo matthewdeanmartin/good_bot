@@ -7,6 +7,8 @@ import { Backoff, rateWindow, recordFailure, recordWindow, reserve } from './bud
 import { commitPage, loadCursor } from './pages';
 import type { Job } from './pages';
 import { notificationTypes } from './triage';
+import type { Stream } from './triage';
+import { audit } from '../audit';
 
 const day = 86400;
 export async function enqueueTick(
@@ -17,6 +19,9 @@ export async function enqueueTick(
   await db.batch([
     db.prepare('DELETE FROM shift_packets WHERE created_at<=?').bind(tick - 7 * day),
     db.prepare('DELETE FROM items WHERE acked_at<=?').bind(tick - 37 * day),
+    db.prepare(
+      "DELETE FROM reader_decisions WHERE kind='seen' AND NOT EXISTS (SELECT 1 FROM items i WHERE i.owner=reader_decisions.owner AND i.account=reader_decisions.account AND i.ref=reader_decisions.ref)",
+    ),
     db
       .prepare(
         'UPDATE items SET body=NULL,snippet=NULL,cw=NULL WHERE acked_at<=? AND body IS NOT NULL',
@@ -69,18 +74,22 @@ export async function poll(env: Env, j: Job, deps: Deps) {
     await reserve(db, j, instance.host, now);
     let headers = new Headers();
     retryAt = 0;
-    const value = await read((h) => {
-      headers = h;
-      const retry = h.get('Retry-After') ?? '';
-      const seconds = /^\d+$/.test(retry) ? Number(retry) : Date.parse(retry) / 1000 - now;
-      if (Number.isFinite(seconds) && seconds > 0)
-        retryAt = Math.min(253402300799, now + Math.ceil(seconds));
-      const window = rateWindow(h, now);
-      if (window?.remaining === 0) retryAt = Math.max(retryAt, window.reset);
-    });
-    await recordWindow(db, j, rateWindow(headers, now));
-    return { value, headers };
+    try {
+      const value = await read((h) => {
+        headers = h;
+        const retry = h.get('Retry-After') ?? '';
+        const seconds = /^\d+$/.test(retry) ? Number(retry) : Date.parse(retry) / 1000 - now;
+        if (Number.isFinite(seconds) && seconds > 0)
+          retryAt = Math.min(253402300799, now + Math.ceil(seconds));
+        const window = rateWindow(h, now);
+        if (window?.remaining === 0) retryAt = Math.max(retryAt, window.reset);
+      });
+      return { value, headers };
+    } finally {
+      await recordWindow(db, j, rateWindow(headers, now));
+    }
   };
+  let stage: Stream | 'verify' = 'verify';
   try {
     const now = deps.now();
     if (creds.row.health === 'identity_changed' || (creds.row.last_verified_at ?? 0) <= now - day) {
@@ -100,6 +109,8 @@ export async function poll(env: Env, j: Job, deps: Deps) {
         .run();
     }
     for (const stream of ['notifications', 'conversations'] as const) {
+      stage = stream;
+      let pageSize = 40;
       const limit = stream === 'notifications' ? 3 : 1;
       for (let page = 0; page < limit; page++) {
         const state = await loadCursor(db, j, stream);
@@ -110,12 +121,40 @@ export async function poll(env: Env, j: Job, deps: Deps) {
         )
           break;
         const received = deps.now();
-        const params = new URLSearchParams({ limit: '40', min_id: state.position });
+        const params = new URLSearchParams({ limit: String(pageSize), min_id: state.position });
         if (stream === 'notifications')
           for (const kind of notificationTypes) params.append('types[]', kind);
-        const { value: raw, headers } = await request((h) =>
-          mastodonRead(deps.fetch, instance.baseUrl, creds.token, '/api/v1/' + stream, params, h),
-        );
+        // Retry the same cursor within the existing host and token budgets.
+        const fetchPage = () =>
+          request((h) =>
+            mastodonRead(deps.fetch, instance.baseUrl, creds.token, '/api/v1/' + stream, params, h),
+          );
+        let result;
+        for (;;) {
+          try {
+            result = await fetchPage();
+            break;
+          } catch (error) {
+            if (
+              !(error instanceof UpstreamError) ||
+              error.reason !== 'oversized' ||
+              pageSize === 1 ||
+              retryAt > deps.now()
+            )
+              throw error;
+            pageSize = Math.max(1, Math.floor(pageSize / 4));
+            params.set('limit', String(pageSize));
+            await audit(db, deps.now(), {
+              owner: j.owner,
+              actor: 'cron',
+              action: 'poll.' + stage,
+              target: j.account,
+              outcome: 'retry',
+              detail: 'oversized',
+            });
+          }
+        }
+        const { value: raw, headers } = result;
         polled = true;
         if (
           !(await commitPage(
@@ -127,6 +166,7 @@ export async function poll(env: Env, j: Job, deps: Deps) {
             headers.get('Link') ?? '',
             ownedId,
             received,
+            pageSize,
           ))
         )
           break;
@@ -141,6 +181,6 @@ export async function poll(env: Env, j: Job, deps: Deps) {
         .run();
   } catch (error) {
     if (!(error instanceof UpstreamError || error instanceof Backoff)) throw error;
-    await recordFailure(db, j, instance.host, error, deps.now(), retryAt);
+    await recordFailure(db, j, instance.host, error, deps.now(), retryAt, stage);
   }
 }

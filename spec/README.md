@@ -212,9 +212,12 @@ Owner UI (localhost) ──/owner API, ──────▶│ cron + Queues: p
 
 | Connection | Tools |
 |---|---|
-| **Look** (read only, via owned accounts, no anonymous egress) | `accounts`, `read`, `thread`, `who`, `search` |
-| **Secretary** (no direct Mastodon writes) | `shift`, `item`, `digest`, `review_my_posts`, `watch`, `watches`, `unwatch`, `discover`, `memory_find`, `memory_note`, `propose`, `proposals` |
-| **Courier** | `message`, `contacts`, `courier_status`, `inbox`, `reply` |
+| **Look** (read only, via owned accounts) | `server_info`, `accounts`, `read`, `thread`, `who`, `search`, `version`, `discussions`, `digest`, `discover`, `review_people`, `research` |
+| **Secretary** (no direct Mastodon writes) | `server_info`, `shift`, `item`, `attention`, `review_decision` |
+| **Courier** | `server_info`, `message`, `contacts`, `courier_status`, `inbox`, `reply` |
+
+These are the live 0.5 connections. Other tools in §9 are roadmap items.
+See [reader operations](sprints/reader-0.5.md) for limits and examples.
 
 ## 9. Tools
 
@@ -224,16 +227,23 @@ text plus structured content, fit the budgets, and fence untrusted text.
 | Tool | Args | Returns |
 |---|---|---|
 | `accounts()` | n/a | Owned accounts: label, instance, purpose, capabilities, health |
-| `read(source, via?, cursor?)` | `home`, `list:<name>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks` | ≤10 rows, deduped |
-| `thread(ref, via?)` | n/a | Flattened conversation, with owned-account posts marked |
+| `server_info()` | All connections | Environment, endpoint, Worker release, build ID and time, supported protocols, live tool names |
+| `version()` | n/a | Current release, environment, build ID, build time and features |
+| `read(source, via?, cursor?, replies?, boosts?, since?, until?)` | `home`, `list:<name>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks` | ≤10 deduplicated rows with parent links and optional reply and boost filters |
+| `thread(ref, via?, mode?, cursor?, since?, until?)` | `conversation` (default) or `self` | Paged, parent-linked posts with focus and owned-account markers |
 | `who(ref_or_handle, via?)` | n/a | Profile summary, relationship to each owned account, memory entry, `#nobot` flag |
-| `search(q, kind?, via?)` | n/a | Accounts, tags and posts as that instance sees them. Full-text post search covers only what the instance indexes (opted-in posts). |
+| `search(q, kind?, via?, author?, since?, until?, cursor?)` | n/a | Accounts, tags and posts as that instance sees them. Full-text post search covers only what the instance indexes (opted-in posts). |
 | `shift(ack?)` | n/a | **Call first.** Per-account counts, top items across accounts, watch hits, proposal results, a **memory brief** (VIPs active today, due reminders), `next_wake_hint` |
 | `item(ref)` | n/a | Full detail of one item, including full DM text |
-| `digest(source?, since?)` | n/a | "What you missed", clustered, with refs |
+| `digest(sources?, via?, since?, until?, cursor?)` | Up to three feeds | Sampled stories clustered by thread, preview URL or tag |
+| `discussions(source?, via?, sort?, since?, until?, cursor?)` | recent or participants | Active conversations with status refs and observed counts |
+| `review_people(refs, via?, cursor?)` | Account refs | Profiles, relationships and posting samples |
+| `research(refs, via?, cursor?)` | Status refs | Excerpts and context grouped by discussion |
+| `attention(via, since?, cursor?)` | Opted-in secondary account | Unread DM signals and review-only notification candidates |
+| `review_decision(via, ref, action)` | pass, seen or restore | Local receipt |
 | `review_my_posts(since?)` | n/a | Wrong-account and tone findings, by account |
 | `watch(kind, value, via?, note?)` / `watches()` / `unwatch(id)` | kind ∈ `tag`, `query`, `account` | Creates or lists watches. Hits arrive in `shift`. ≤ 50 watches. |
-| `discover(seed, via?)` | seed ∈ `vip_boosts`, `thread:<ref>`, `tag:<tag>`, `watch:<id>` | ≤10 candidate accounts with reasons. Already-reviewed and passed candidates are excluded. |
+| `discover(seed, via?, since?, until?, cursor?)` | Feed or thread source | Opt-in candidate suggestions and evidence |
 | `memory_find(q?, tier?, kind?, cursor?)` | n/a | Paged People/posts memory rows, with provenance |
 | `memory_note(ref, fields)` | n/a | Upsert with `bot` provenance. It never overwrites `owner` values. |
 | `propose(account, action, target, reason, duration?)` | see §6 | Proposal ID and whether it's allowed |
@@ -274,6 +284,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D23 | Initial Courier supports one explicit target plus mandatory owner copies. Only enrolled accounts count as self. Use `inbox` and `reply(ref,text,request)` for direct replies, and `message(to,text,request)` for new messages. Rich links, person grouping and proposal attachments are future work. |
 | D20 | The Owner UI uses Angular ≥ 22.2. |
 | D21 | **Supported servers: Mastodon 4.x and 5.x.** Connecting an account needs 4.3+, because only 4.3+ reports an app's scopes, and a token whose scopes can't be checked is refused (`scopes_unverifiable`). |
+| D25 | Read-only digest and discovery run on Look. Secondary inbox checks and explicit review decisions require Secretary. Neither enables autonomous delivery. |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

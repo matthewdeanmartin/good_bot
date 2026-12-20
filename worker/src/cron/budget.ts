@@ -1,5 +1,7 @@
 import { UpstreamError } from '../mastodon/client';
 import type { Job } from './pages';
+import type { Stream } from './triage';
+import { audit } from '../audit';
 
 export class Backoff extends Error {
   constructor(
@@ -70,7 +72,9 @@ export async function recordFailure(
   error: UpstreamError | Backoff,
   now: number,
   retryAt: number,
+  stage: Stream | 'verify',
 ) {
+  const reason = error instanceof Backoff ? error.health : (error.reason ?? error.code);
   const health =
     error instanceof Backoff
       ? error.health
@@ -78,7 +82,7 @@ export async function recordFailure(
         ? 'unauthorized'
         : error.code === 'rate_limited'
           ? 'rate_limited'
-          : 'instance_down';
+          : stage + '_' + reason;
   const until =
     error instanceof Backoff
       ? error.until
@@ -91,14 +95,25 @@ export async function recordFailure(
       .prepare("UPDATE owned_accounts SET health=? WHERE owner=? AND id=? AND status='active'")
       .bind(health, j.owner, j.account),
   ];
-  if (error instanceof UpstreamError && (health === 'instance_down' || health === 'rate_limited')) {
+  if (
+    error instanceof UpstreamError &&
+    (reason === 'network' || reason === 'rate_limited' || reason.startsWith('http_5'))
+  ) {
     statements.push(
       db
         .prepare(
           'UPDATE poll_hosts SET retry_at=max(retry_at,?),reason=? WHERE owner=? AND instance=?',
         )
-        .bind(until, health, j.owner, host),
+        .bind(until, health === 'rate_limited' ? health : 'host_backoff', j.owner, host),
     );
   }
   await db.batch(statements);
+  await audit(db, now, {
+    owner: j.owner,
+    actor: 'cron',
+    action: 'poll.' + stage,
+    target: j.account,
+    outcome: 'failed',
+    detail: reason,
+  });
 }

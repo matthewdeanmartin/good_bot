@@ -6,8 +6,7 @@ import { mcpRoutes } from './mcp/routes';
 import type { Deps } from './owner/routes';
 import { ownerRoutes } from './owner/routes';
 
-export const SERVICE = 'good_bot';
-export const VERSION = '0.3.0';
+import { buildInfo } from './version';
 
 const defaultDeps: Deps = {
   fetch: (input, init) => fetch(input, init),
@@ -29,7 +28,7 @@ export function createApp(overrides: Partial<Deps> = {}): Hono<{ Bindings: Env }
 
   app.get('/health', async (c) => {
     const schema = await readSchemaVersion(c.env.DB);
-    const body = { service: SERVICE, version: VERSION, environment: c.env.ENVIRONMENT, schema };
+    const body = { ...buildInfo(c.env), schema };
     if (schema === null) {
       // Reachable but not usable: tell the operator to run `make d1-migrate`.
       return c.json({ status: 'degraded', reason: 'schema_missing', ...body }, 503);

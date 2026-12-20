@@ -226,6 +226,13 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
         'thread',
         'who',
         'search',
+        'version',
+        'discussions',
+        'digest',
+        'discover',
+        'review_people',
+        'research',
+        'server_info',
       ]);
       const result = await client.callTool({ name: 'accounts', arguments: {} });
       expect(result.isError).toBe(true);
@@ -243,8 +250,23 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
       'thread',
       'who',
       'search',
+      'version',
+      'discussions',
+      'digest',
+      'discover',
+      'review_people',
+      'research',
+      'server_info',
     ]);
-    async function read(name: string, args: Record<string, string>) {
+    const serverInfo = await client.callTool({ name: 'server_info', arguments: {} });
+    expect(serverInfo.structuredContent).toMatchObject({
+      rows: [{ connection: 'look', version: '0.5.0', endpoint: '/mcp/look' }],
+    });
+    const release = await client.callTool({ name: 'version', arguments: {} });
+    expect(release.structuredContent).toMatchObject({
+      rows: [{ version: client.getServerVersion()?.version }],
+    });
+    async function read(name: string, args: Record<string, string | string[]>) {
       const result = await client.callTool({ name, arguments: args });
       expect(result.isError).not.toBe(true);
       return (
@@ -274,12 +296,36 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
         }),
       });
       expect(seed.ok).toBe(true);
+      const parent = (await seed.json()) as { id: string };
+      const part = await fetch(base + '/api/v1/statuses', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + a.token },
+        body: new URLSearchParams({
+          status: 'Follow-up on ' + a.username,
+          visibility: 'public',
+          in_reply_to_id: parent.id,
+        }),
+      });
+      expect(part.ok).toBe(true);
       const rows = await read('read', { source: 'local', via: a.username });
       const root = rows.find((row) =>
         row.text.untrusted.includes('Sprint three on ' + a.username),
       )!;
+      const digest = await read('digest', { via: a.username });
+      expect(Array.isArray(digest)).toBe(true);
+      const discussions = await read('discussions', { via: a.username, source: 'local' });
+      expect(discussions).toContainEqual(
+        expect.objectContaining({ via: a.username, observed_replies: 1 }),
+      );
+      const evidence = await read('research', { via: a.username, refs: [root.ref] });
+      expect(evidence[0]).toMatchObject({ ref: root.ref });
       const thread = await read('thread', { ref: root.ref });
       expect(thread).toContainEqual(expect.objectContaining({ via: a.username, ref: root.ref }));
+      const essay = await read('thread', { ref: root.ref, mode: 'self' });
+      expect(essay).toMatchObject([
+        { ref: root.ref, focus: true },
+        { parent_ref: root.ref, focus: false, text: { untrusted: 'Follow-up on ' + a.username } },
+      ]);
     }
     await client.close();
   });
@@ -319,7 +365,13 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
 
   it('resumes a Secretary shift in a fresh MCP client and opens private items on both origins', async () => {
     const first = await connectMcp('secretary');
-    expect((await first.listTools()).tools.map((t) => t.name)).toEqual(['shift', 'item']);
+    expect((await first.listTools()).tools.map((t) => t.name)).toEqual([
+      'attention',
+      'review_decision',
+      'shift',
+      'item',
+      'server_info',
+    ]);
     const packet = await first.callTool({ name: 'shift', arguments: {} });
     expect(JSON.stringify(packet)).not.toContain('prep fixture');
     await first.close();

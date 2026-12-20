@@ -14,6 +14,8 @@ export interface AccountView {
   scopes_granted: string[] | null;
   approver: boolean;
   courier_ok: boolean;
+  secondary_attention: boolean;
+  discovery: boolean;
   status: 'active' | 'revoked';
   health: string;
   created_at: number;
@@ -31,6 +33,8 @@ interface Row {
   scopes_granted: string | null;
   approver: number;
   courier_ok: number;
+  secondary_attention: number;
+  discovery: number;
   status: 'active' | 'revoked';
   health: string;
   created_at: number;
@@ -52,6 +56,8 @@ function view(r: Row): AccountView {
     scopes_granted: r.scopes_granted === null ? null : r.scopes_granted.split(' '),
     approver: r.approver === 1,
     courier_ok: r.courier_ok === 1,
+    secondary_attention: r.secondary_attention === 1,
+    discovery: r.discovery === 1,
     status: r.status,
     health: r.health,
     created_at: r.created_at,
@@ -182,6 +188,8 @@ export interface AccountPatch {
   purpose?: string;
   approver?: boolean;
   courier_ok?: boolean;
+  secondary_attention?: boolean;
+  discovery?: boolean;
 }
 
 export async function patchAccount(
@@ -195,7 +203,7 @@ export async function patchAccount(
   if (current === null) return null;
   await db
     .prepare(
-      `UPDATE owned_accounts SET label = ?3, purpose = ?4, approver = ?5, courier_ok = ?6, updated_at = ?7
+      `UPDATE owned_accounts SET label = ?3, purpose = ?4, approver = ?5, courier_ok = ?6, updated_at = ?7, secondary_attention=?8, discovery=?9
        WHERE owner = ?1 AND id = ?2`,
     )
     .bind(
@@ -206,6 +214,8 @@ export async function patchAccount(
       p.approver === undefined ? current.approver : Number(p.approver),
       p.courier_ok === undefined ? current.courier_ok : Number(p.courier_ok),
       now,
+      Number(p.secondary_attention ?? current.secondary_attention),
+      Number(p.discovery ?? current.discovery),
     )
     .run();
   return getAccount(db, owner, id);

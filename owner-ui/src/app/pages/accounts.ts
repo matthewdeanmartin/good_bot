@@ -14,6 +14,11 @@ import { ApiError, OwnerApi } from '../core/owner-api.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h2>Accounts</h2>
+    <p>
+      Discover people lets Look suggest accounts to review. Secondary account alerts let Secretary
+      check for unanswered questions and unread direct conversations. Owner sign-in accounts are
+      excluded. Both options start off.
+    </p>
     @if (error(); as message) {
       <p role="alert">{{ message }}</p>
     }
@@ -29,6 +34,8 @@ import { ApiError, OwnerApi } from '../core/owner-api.service';
           <th scope="col">Health</th>
           <th scope="col">Approver</th>
           <th scope="col">Courier may DM</th>
+          <th scope="col">Discover people</th>
+          <th scope="col">Secondary account alerts</th>
           <th scope="col">Actions</th>
         </tr>
       </thead>
@@ -57,6 +64,24 @@ import { ApiError, OwnerApi } from '../core/owner-api.service';
               />
             </td>
             <td>
+              <input
+                type="checkbox"
+                [checked]="a.discovery"
+                [disabled]="a.status !== 'active'"
+                [attr.aria-label]="'Discover people: ' + a.label"
+                (change)="update(a, { discovery: !a.discovery })"
+              />
+            </td>
+            <td>
+              <input
+                type="checkbox"
+                [checked]="a.secondary_attention"
+                [disabled]="a.status !== 'active'"
+                [attr.aria-label]="'Secondary account alerts: ' + a.label"
+                (change)="update(a, { secondary_attention: !a.secondary_attention })"
+              />
+            </td>
+            <td>
               @if (a.status === 'active') {
                 <button type="button" (click)="verify(a)">Check</button>
                 <button type="button" (click)="revoke(a)">Revoke</button>
@@ -66,7 +91,7 @@ import { ApiError, OwnerApi } from '../core/owner-api.service';
           </tr>
         } @empty {
           <tr>
-            <td colspan="7">No accounts connected yet.</td>
+            <td colspan="9">No accounts connected yet.</td>
           </tr>
         }
       </tbody>

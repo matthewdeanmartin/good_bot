@@ -62,6 +62,11 @@ During local development, `make poll-local` triggers one tick on a running
 
 The default schedule is every 15 minutes in each Wrangler environment. Each job
 allows three notification pages and one conversation page of up to 40 rows.
+Oversized responses retry the same cursor at smaller limits (40, 10, 2, 1)
+within the request budgets. Only committed pages count toward the page cap.
+Poll failures and size retries record the stage and a fixed reason in the
+owner audit. Account health identifies the failed stage for response errors.
+Only network failures, HTTP 5xx and rate limits trigger shared host backoff.
 A full final page flags a possible backlog until the next poll. The shared
 host budget is 120 polling requests per five minutes, with server backoff and
 per-token rate windows enforced before further reads.

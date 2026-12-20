@@ -16,6 +16,9 @@ compatibility_date = "2026-08-22"
 # table header belongs to that table.
 workers_dev = true
 
+[version_metadata]
+binding = "WORKER_VERSION"
+
 [[rules]]
 type = "Text"
 globs = ["**/*.md"]
@@ -73,6 +76,9 @@ migrations_dir = "migrations"
 name = "good-bot-staging"
 workers_dev = true
 preview_urls = false
+
+[env.staging.version_metadata]
+binding = "WORKER_VERSION"
 
 [env.staging.triggers]
 crons = ["*/15 * * * *"]

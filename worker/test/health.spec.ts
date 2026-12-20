@@ -2,7 +2,7 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import worker from '../src/index';
-import { SERVICE, VERSION } from '../src/app';
+import { SERVICE, VERSION } from '../src/version';
 import { readSchemaVersion } from '../src/health';
 
 async function call(path: string, overrides: Partial<Env> = {}): Promise<Response> {
@@ -24,8 +24,10 @@ describe('/health', () => {
       status: 'ok',
       service: SERVICE,
       version: VERSION,
+      build_id: env.WORKER_VERSION.id,
+      built_at: env.WORKER_VERSION.timestamp,
       environment: 'production',
-      schema: 6,
+      schema: 7,
     });
   });
 
@@ -70,7 +72,7 @@ describe('unknown routes', () => {
 
 describe('readSchemaVersion', () => {
   it('reads the latest applied version', async () => {
-    expect(await readSchemaVersion(env.DB)).toBe(6);
+    expect(await readSchemaVersion(env.DB)).toBe(7);
   });
 
   it('returns null for an empty bookkeeping table', async () => {

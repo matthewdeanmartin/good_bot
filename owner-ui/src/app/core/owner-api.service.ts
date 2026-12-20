@@ -31,6 +31,8 @@ export interface Account {
   scopes_granted: string[] | null;
   approver: boolean;
   courier_ok: boolean;
+  secondary_attention: boolean;
+  discovery: boolean;
   status: 'active' | 'revoked';
   health: string;
   created_at: number;
@@ -47,7 +49,12 @@ export interface ConnectRequest {
   client_secret: string;
 }
 
-export type AccountPatch = Partial<Pick<Account, 'label' | 'purpose' | 'approver' | 'courier_ok'>>;
+export type AccountPatch = Partial<
+  Pick<
+    Account,
+    'label' | 'purpose' | 'approver' | 'courier_ok' | 'secondary_attention' | 'discovery'
+  >
+>;
 
 /** An error from the Worker, carrying its fixed error code. */
 export interface CourierState {

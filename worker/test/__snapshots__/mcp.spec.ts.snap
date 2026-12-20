@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `1677`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `3244`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -19,9 +19,9 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       },
       "description": "List owned accounts and labels.",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object",
       },
       "name": "accounts",
@@ -44,13 +44,30 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read home, bookmarks, local, tag:<tag>, list:<name> or account:<ref>. Use via for an account label.",
+      "description": "Read home, bookmarks, local, tag:<tag>, list:<name> or account:<ref>. Use via for an account label. replies=self keeps originals and self-replies, none keeps originals. boosts=exclude hides boosts. Defaults include all. Repeat filters with cursor.",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "boosts": {
+            "enum": [
+              "include",
+              "exclude",
+            ],
+            "type": "string",
+          },
           "cursor": {
-            "pattern": "^\\d{1,40}\\.[A-Za-z0-9_-]{43}$",
+            "type": "string",
+          },
+          "replies": {
+            "enum": [
+              "all",
+              "self",
+              "none",
+            ],
+            "type": "string",
+          },
+          "since": {
+            "format": "date-time",
             "type": "string",
           },
           "source": {
@@ -58,8 +75,11 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
             "minLength": 1,
             "type": "string",
           },
+          "until": {
+            "format": "date-time",
+            "type": "string",
+          },
           "via": {
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
             "type": "string",
           },
         },
@@ -88,17 +108,33 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read a conversation using an account-scoped status ref.",
+      "description": "Read linked posts around a status ref. mode=self follows only connected posts by its author. Follow parent_ref and created_at. Repeat ref and mode with cursor for more.",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "cursor": {
+            "type": "string",
+          },
+          "mode": {
+            "enum": [
+              "conversation",
+              "self",
+            ],
+            "type": "string",
+          },
           "ref": {
             "pattern": "^r_[A-Za-z0-9_-]{16}$",
             "type": "string",
           },
+          "since": {
+            "format": "date-time",
+            "type": "string",
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string",
+          },
           "via": {
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
             "type": "string",
           },
         },
@@ -129,7 +165,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       },
       "description": "Look up an account ref or handle and its relationships.",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
           "ref_or_handle": {
@@ -138,7 +173,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
             "type": "string",
           },
           "via": {
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
             "type": "string",
           },
         },
@@ -169,9 +203,15 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       },
       "description": "Search the selected instance for accounts, hashtags and indexed statuses.",
       "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "author": {
+            "pattern": "^r_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
+          "cursor": {
+            "type": "string",
+          },
           "kind": {
             "enum": [
               "accounts",
@@ -185,8 +225,15 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
             "minLength": 1,
             "type": "string",
           },
+          "since": {
+            "format": "date-time",
+            "type": "string",
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string",
+          },
           "via": {
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
             "type": "string",
           },
         },
@@ -203,6 +250,304 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         },
       ],
     },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Report the running Good Bot version, build ID, build time and features. Compare build IDs to detect changes.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object",
+      },
+      "name": "version",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Group active threads by latest reply or participants in a feed.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "type": "string",
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string",
+          },
+          "sort": {
+            "enum": [
+              "recent",
+              "participants",
+            ],
+            "type": "string",
+          },
+          "source": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string",
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string",
+          },
+          "via": {
+            "type": "string",
+          },
+        },
+        "required": [],
+        "type": "object",
+      },
+      "name": "discussions",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Cluster stories from up to three read sources. Defaults to home.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "type": "string",
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string",
+          },
+          "sources": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string",
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "type": "array",
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string",
+          },
+          "via": {
+            "type": "string",
+          },
+        },
+        "required": [],
+        "type": "object",
+      },
+      "name": "digest",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Suggest people from home, tag:name, thread:ref or account:ref. Opt-in.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "type": "string",
+          },
+          "seed": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string",
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string",
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string",
+          },
+          "via": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "seed",
+        ],
+        "type": "object",
+      },
+      "name": "discover",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Compare account refs, relationships and sample posts.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "type": "string",
+          },
+          "refs": {
+            "items": {
+              "pattern": "^r_[A-Za-z0-9_-]{16}$",
+              "type": "string",
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array",
+          },
+          "via": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "refs",
+        ],
+        "type": "object",
+      },
+      "name": "review_people",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Expand status refs with parent context, grouped by thread.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "type": "string",
+          },
+          "refs": {
+            "items": {
+              "pattern": "^r_[A-Za-z0-9_-]{16}$",
+              "type": "string",
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array",
+          },
+          "via": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "refs",
+        ],
+        "type": "object",
+      },
+      "name": "research",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Running MCP server, environment, release, build and tools for this connection.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object",
+      },
+      "name": "server_info",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
   ],
 }
 `;
@@ -210,6 +555,101 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 2`] = `
 {
   "tools": [
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Check opted-in secondary accounts for meaningful unread DMs and replies. After-marker replies are review only.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "pattern": "^\\d{1,20}\\.[A-Za-z0-9_-]{43}$",
+            "type": "string",
+          },
+          "since": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "type": "string",
+          },
+          "via": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "via",
+        ],
+        "type": "object",
+      },
+      "name": "attention",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": false,
+      },
+      "description": "Record an explicit candidate pass or a surfaced attention item as seen, or restore it. Only changes Good Bot.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "pass",
+              "seen",
+              "restore",
+            ],
+            "type": "string",
+          },
+          "ref": {
+            "pattern": "^[ri]_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
+          "via": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "via",
+          "ref",
+          "action",
+        ],
+        "type": "object",
+      },
+      "name": "review_decision",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
     {
       "_meta": {
         "securitySchemes": [
@@ -298,6 +738,32 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "item",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Running MCP server, environment, release, build and tools for this connection.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object",
+      },
+      "name": "server_info",
       "securitySchemes": [
         {
           "scopes": [],
@@ -475,6 +941,32 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "reply",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Running MCP server, environment, release, build and tools for this connection.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object",
+      },
+      "name": "server_info",
       "securitySchemes": [
         {
           "scopes": [],

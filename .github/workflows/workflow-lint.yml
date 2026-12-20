@@ -28,16 +28,14 @@ jobs:
         with:
           version: '0.13.10'
           enable-cache: false
-      - name: Check workflow syntax
-        run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-          "$(go env GOPATH)/bin/actionlint"
+      - name: Check syntax and run the offline zizmor gate
+        run: make lint-actions
       - name: Verify action locks
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh extension install github/gh-actions-lock --pin v0.5.1
-          gh actions-lock --verify
+          make actions-lock-verify
       - name: Audit workflow security
         env:
           GH_TOKEN: ${{ github.token }}

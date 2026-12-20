@@ -3,8 +3,11 @@ import { audit } from '../audit';
 import { Refusal, size } from './format';
 import { accountPage, result, shift } from './shift';
 
+import { attentionSchema, decisionSchema } from './attention';
 const packetId = z.string().regex(/^p_[A-Za-z0-9_-]{16}$/);
 const schemas = {
+  attention: attentionSchema,
+  review_decision: decisionSchema,
   shift: z.strictObject({
     ack: packetId.optional(),
     start: packetId.optional(),
@@ -18,6 +21,10 @@ const schemas = {
   }),
 };
 const descriptions = {
+  attention:
+    'Check opted-in secondary accounts for meaningful unread DMs and replies. After-marker replies are review only.',
+  review_decision:
+    'Record an explicit candidate pass or a surfaced attention item as seen, or restore it. Only changes Good Bot.',
   shift:
     'Resume the current shift. Pass its packet ID as ack to acknowledge delivered items and get the continuation, or as start to begin the next shift.',
   item: 'Read a triage item and its locally collected thread context. Use next_offset to continue a long body.',
@@ -26,7 +33,7 @@ export const secretaryCatalogue = Object.entries(schemas).map(([name, schema]) =
   name,
   description: descriptions[name as keyof typeof schemas],
   inputSchema: { ...z.toJSONSchema(schema), type: 'object' as const },
-  annotations: { readOnlyHint: name === 'item' },
+  annotations: { readOnlyHint: name === 'item' || name === 'attention' },
 }));
 
 interface Detail {

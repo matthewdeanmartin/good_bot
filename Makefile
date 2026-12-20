@@ -1,7 +1,7 @@
 # good_bot: every command lives here. `make help` lists them.
 #
 # If you'd type a command twice, it gets a target. CI runs the same targets
-# (`make check`, `make audit`, `make test-integration`), so local and CI can't drift.
+# (`make check`, `make audit`). Integration tests run only on the developer machine.
 #
 # Setup targets (`make setup-*`, `make secrets`) create cloud resources or write
 # secrets; `make check` and `make deploy-check` are safe to run any time.

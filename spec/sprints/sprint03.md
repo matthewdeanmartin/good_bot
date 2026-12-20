@@ -38,9 +38,28 @@ makes it the safest way to prove the facade with a real Dot.
 
 ### Look tools
 
-`accounts`, `read(source, via?, cursor?)`, `thread(ref, via?)`,
+`version()`, `accounts`, `read(source, via?, cursor?, replies?, boosts?)`, `thread(ref, via?, mode?, cursor?)`,
 `who(ref_or_handle, via?)` and `search(q, kind?, via?)`. `via` defaults to the
 account the ref belongs to. There is no anonymous egress.
+
+Look's authenticated `version` tool returns one row with the release, environment,
+Cloudflare build ID and creation time, plus features. The same build metadata
+appears on `/health` and in the `build` field of `accounts`. Compare build IDs
+for changes between observations. The release is shared with MCP server info.
+
+All status rows include nullable UTC `created_at`, scoped `parent_ref` and
+`parent_author_ref`, and `reply_kind` (original, self, other or unknown).
+`read` includes all by default. Set `boosts` to `exclude` instead of `include`
+to hide shares. Set `replies` to `self` for originals and verified self-replies,
+`none` for originals, or `all`. For included boosts, filter the shared post.
+Repeat filters with the signed cursor even if a filtered page is empty.
+
+`thread` uses the selected status and its instance-visible context, with no
+per-parent reads. The conversation view includes detached context. Explicit
+`mode=self` follows only connected same-author posts and uses up to 8 KiB.
+Walk ancestors oldest first, mark the selected post with `focus`, then visit
+descendant branches parent-first. Continue using the same ref and mode.
+Each page reads live context. A missing cursor anchor yields `invalid_cursor`.
 
 ### Budgets in CI
 
@@ -69,14 +88,14 @@ sprint).
 The local harness signs in the owner, enrolls three accounts on two mock instances,
 exchanges a PKCE code for a Look token and uses the MCP SDK client to discover the
 catalogue and read a thread through each origin. The server identifies as
-good_bot 0.3.0. The client and server use MCP SDK 1.32.2. The Mastodon fixture
+good_bot 0.5.0. The client and server use MCP SDK 1.32.2. The Mastodon fixture
 uses mastodon_mock 0.8.0.
 
 Workers tests record injected upstream fetches and check account credentials,
 GET-only traffic, refusal before egress, private-text suppression, source labels,
 and the structured and text copies. Each discovery response has a snapshot and
-a 2,000-token ceiling measured with o200k_base. Test tool calls check a 4 KiB
-result budget. Run `make check` and `make test-integration` locally.
+a 2,000-token ceiling measured with o200k_base. Test tool calls check the
+4 KiB default and 8 KiB self-thread limit. Run `make check` and `make test-integration` locally.
 
 Refs default to their originating account. For a query with neither a ref nor
 a `via` label, Look uses the first active account in label order. Use `via`

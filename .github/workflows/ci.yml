@@ -1,13 +1,12 @@
 name: CI
 
 # The same Make targets run locally and here, so the two cannot drift.
-#   check        format, workflow lint, worker, owner-ui, harness (no network beyond installs)
+#   check        format, workflow lint, worker, owner-ui and harness unit tests
 #   audit        npm audit (high+) on runtime dependencies
-#   integration  the real Worker (wrangler dev) against real mastodon_mock servers via uvx
+#   Integration tests run locally only. CI never needs Cloudflare credentials.
 #
 # Actions use exact version tags; their commit SHAs are recorded in actions.lock
-# (`make actions-lock-verify`). No job here holds a deploy credential: deploys
-# are manual (`make deploy`) until sprint 13.
+# (`make actions-lock-verify`). Deployments are manual.
 
 on:
   push:
@@ -64,28 +63,3 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: make audit
-
-  integration:
-    name: make test-integration
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-          cache: npm
-          cache-dependency-path: |
-            worker/package-lock.json
-            harness/package-lock.json
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: '0.13.10'
-          enable-cache: false
-      # The integration suite runs the real Worker (wrangler dev) against the mocks.
-      - run: cd worker && npm ci
-      - run: cd harness && npm ci
-      - run: make test-integration

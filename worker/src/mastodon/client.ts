@@ -17,6 +17,8 @@ export class UpstreamError extends Error {
   constructor(
     readonly code: UpstreamCode,
     readonly retryAfter?: number,
+    readonly reason?:
+      'oversized' | 'invalid_cursor' | 'invalid_json' | 'network' | 'body_read' | `http_${number}`,
   ) {
     super(code);
   }
@@ -46,7 +48,7 @@ export async function call(
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {
-    throw new UpstreamError('unavailable');
+    throw new UpstreamError('unavailable', undefined, 'network');
   }
   onHeaders?.(res.headers);
   if (res.status === 401 || res.status === 403) throw new UpstreamError('unauthorized');
@@ -60,7 +62,7 @@ export async function call(
   }
   if (res.status === 422 && new URL(url).pathname === '/api/v2/search')
     throw new UpstreamError('index_unavailable');
-  if (!res.ok) throw new UpstreamError('unavailable');
+  if (!res.ok) throw new UpstreamError('unavailable', undefined, `http_${res.status}`);
   const body: ReadableStream<Uint8Array> | null = res.body;
   if (!body) throw new UpstreamError('bad_response');
   const decoder = new TextDecoder();
@@ -70,18 +72,18 @@ export async function call(
     for await (const chunk of body) {
       bytes += chunk.byteLength;
       // Exiting the iterator cancels the unread portion of the response.
-      if (bytes > MAX_BYTES) throw new UpstreamError('bad_response');
+      if (bytes > MAX_BYTES) throw new UpstreamError('bad_response', undefined, 'oversized');
       text += decoder.decode(chunk, { stream: true });
     }
     text += decoder.decode();
   } catch (error) {
     if (error instanceof UpstreamError) throw error;
-    throw new UpstreamError('unavailable');
+    throw new UpstreamError('unavailable', undefined, 'body_read');
   }
   try {
     return JSON.parse(text);
   } catch {
-    throw new UpstreamError('bad_response');
+    throw new UpstreamError('bad_response', undefined, 'invalid_json');
   }
 }
 
