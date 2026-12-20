@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4670`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4668`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -630,7 +630,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": false,
       },
-      "description": "Review interactions. status or next across accounts or via label (3/day total). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).",
+      "description": "Review interactions. status or next across accounts or via label (shared cap). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1153,7 +1153,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": false,
       },
-      "description": "Review interactions. status or next across accounts or via label (3/day total). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).",
+      "description": "Review interactions. status or next across accounts or via label (shared cap). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

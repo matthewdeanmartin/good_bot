@@ -178,4 +178,10 @@ Check status first. Use next and save one ticket at a time. Ask for the
 follow shortlist via history with a label and verdict. Give feedback such as
 “favor people who discuss maintaining existing software over launch posts.”
 Verify the rubric changes for that label and that another chat sees the new
-criteria. Verify a fourth request stops before fetching any profiles.
+criteria. With the default limit, verify a fourth request stops before fetching any profiles.
+
+In People, compare the waiting, ready and filtered counts. Seed one old
+reply, one recent like and one person you already follow. Verify only the
+recent like can reach Dot. Change filters on a secondary account, inspect
+a high-volume exclusion, allow one exception and restore defaults. Confirm
+the primary account stayed unchanged and no Mastodon writes occurred.

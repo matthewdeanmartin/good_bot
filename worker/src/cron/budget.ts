@@ -72,7 +72,7 @@ export async function recordFailure(
   error: UpstreamError | Backoff,
   now: number,
   retryAt: number,
-  stage: Stream | 'verify',
+  stage: Stream | 'verify' | 'discovery',
 ) {
   const reason = error instanceof Backoff ? error.health : (error.reason ?? error.code);
   const health =

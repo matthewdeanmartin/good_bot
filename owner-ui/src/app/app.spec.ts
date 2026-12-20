@@ -31,7 +31,7 @@ it('opens deployment help without a session or a Worker', async () => {
   expect(page.textContent).toContain('[[env.staging.d1_databases]]');
 });
 it('protects bundled owner sections', () => {
-  for (const path of ['courier', 'control', 'accounts', 'sign-in']) {
+  for (const path of ['courier', 'control', 'accounts', 'people', 'sign-in']) {
     const route = routes.find((r) => r.path === path)!;
     if (path !== 'sign-in') expect(route.canActivate).toEqual([signedIn]);
     expect(route.component).toBeDefined();
@@ -79,7 +79,14 @@ describe('App shell', () => {
     const labels = Array.from(el.querySelectorAll('nav li > a, nav li > span')).map((n) =>
       n.textContent.trim(),
     );
-    expect(labels).toEqual(['Accounts', 'Dot connections', 'Courier account', 'Audit', 'Control']);
+    expect(labels).toEqual([
+      'Accounts',
+      'Dot connections',
+      'Courier account',
+      'People',
+      'Audit',
+      'Control',
+    ]);
     expect(el.querySelector('nav a')?.getAttribute('href')).toBe('/accounts');
     el.querySelector<HTMLButtonElement>('header button')!.click();
     await new Promise((r) => setTimeout(r, 0));

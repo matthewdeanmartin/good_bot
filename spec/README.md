@@ -245,7 +245,7 @@ text plus structured content, fit the budgets, and fence untrusted text.
 | `review_people(refs, via?, cursor?)` | Account refs | Profiles, relationships and posting samples |
 | `research(refs, via?, cursor?)` | Status refs | Excerpts and context grouped by discussion |
 | `attention(via, since?, cursor?)` | Opted-in secondary account | Unread DM signals and review-only notification candidates |
-| `follow_review(action, via?, ticket?, verdict?, text?, cursor?)` | status, next, save, history, rubric | [Interaction review](sprints/follow-review.md) with three evaluations per Eastern day across all accounts |
+| `follow_review(action, via?, ticket?, verdict?, text?, cursor?)` | status, next, save, history, rubric | [Interaction review](sprints/follow-review.md) with an owner-set daily cap across accounts |
 | `review_decision(via, ref, action)` | pass, seen or restore | Local receipt |
 | `review_my_posts(since?)` | n/a | Wrong-account and tone findings, by account |
 | `watch(kind, value, via?, note?)` / `watches()` / `unwatch(id)` | kind ∈ `tag`, `query`, `account` | Creates or lists watches. Hits arrive in `shift`. ≤ 50 watches. |
@@ -295,7 +295,8 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D27 | Look may read live follow notifications with read:notifications, restricted to follow events on the selected account. No pending requests, inbox content or marker updates. Check current relationships via review_people before advising on a follow-back. |
 | D28 | On the managed endpoint only, an owner may authorize search and mutes for the same dedicated courier. Require Courier, approved pins and active controls. Only the courier may mute or unmute. Protect self, owners, linked accounts and approved contacts. Filter muted authors on courier searches. |
 | D29 | A continuation cursor always implies truncated=true. A bounded sample may be truncated even without a continuation. |
-| D30 | Capture interaction metadata before reaction rollup only for discovery-enabled owned accounts. Secretary and Courier may review, save decisions and refine private criteria. Limit the shared queue to three candidates a day. No follow, notification write or automatic model call. |
+| D30 | Capture interaction metadata before reaction rollup only for discovery-enabled owned accounts. Secretary and Courier may review, save decisions and refine private criteria. Default to three candidates a day. No follow, notification write or automatic model call. |
+| D31 | Run bounded deterministic screening before issuing reviews. Only the owner may configure defaults, per-account filters, exceptions and the shared daily cap. See [screening](sprints/follow-review.md). |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

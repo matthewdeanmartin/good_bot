@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read newest follow notifications through Look, review potential follow-backs, and find saved posts with bookmarks in Good Bot 0.7.0.
 - Enable opt-in courier-only search, mute and unmute for spam in Good Bot 0.8.0. Pages with a cursor now always report truncated.
 - Review up to three people per day across opted-in accounts, with private verdicts, reasons and an editable rubric in Good Bot 0.9.0.
+- Screen recent interactions before Dot reviews them, with owner filters, exceptions and a shared daily budget in People.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.

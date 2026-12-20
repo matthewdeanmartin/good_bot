@@ -1,3 +1,5 @@
+import { PeoplePage } from './people';
+import { discoveryDemo } from '../testing/discovery';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Browser } from '../core/browser';
@@ -747,4 +749,90 @@ describe('AccountsPage', () => {
     f = await render();
     expect(text(f.nativeElement as HTMLElement)).toContain('Unknown error');
   });
+});
+
+it('shows checks separately from reviews and edits only active discovery accounts', async () => {
+  api['people'] = vi.fn().mockImplementation(() => Promise.resolve(structuredClone(discoveryDemo)));
+  api['listAccounts']!.mockResolvedValue([
+    account({ discovery: true }),
+    account({ id: 'a2' }),
+    account({ id: 'b', status: 'revoked', discovery: true }),
+  ]);
+  const f = TestBed.createComponent(PeoplePage);
+  await f.whenStable();
+  const el = f.nativeElement as HTMLElement;
+  expect(text(el)).toContain('Already following (2)');
+  const select = el.querySelector<HTMLSelectElement>('#scope')!;
+  expect(select.options.length).toBe(2);
+  select.value = 'a1';
+  select.dispatchEvent(new Event('change'));
+  await f.whenStable();
+  expect(text(el)).toContain('news@example.org');
+  expect(el.querySelector('fieldset')?.disabled).toBe(true);
+  el.querySelector<HTMLInputElement>('#inherit')!.click();
+  await f.whenStable();
+  expect(el.querySelector('fieldset')?.disabled).toBe(false);
+  el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+  await f.whenStable();
+  expect(api['people']).toHaveBeenLastCalledWith({
+    action: 'settings',
+    account: 'a1',
+    rubric: discoveryDemo.rubric,
+    rules: discoveryDemo.rules,
+  });
+  api['people'].mockRejectedValue(new Error('network'));
+  await f.componentInstance.load();
+  f.detectChanges();
+  expect(text(el)).toContain('Could not load');
+});
+
+it('saves budget and filters and sends a queue exception separately', async () => {
+  const people = vi.fn().mockImplementation(() => Promise.resolve(structuredClone(discoveryDemo)));
+  api['people'] = people;
+  api['listAccounts']!.mockResolvedValue([account({ discovery: true })]);
+  const f = TestBed.createComponent(PeoplePage);
+  await f.whenStable();
+  const el = f.nativeElement as HTMLElement;
+  const set = (id: string, value: string) => {
+    const input = el.querySelector<HTMLInputElement>('#' + id)!;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  set('daily', '0');
+  set('days', '7');
+  set('languages', 'de, en');
+  el.querySelector<HTMLInputElement>('#followersOnly')!.click();
+  el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+  await f.whenStable();
+  expect(people).toHaveBeenLastCalledWith({
+    action: 'defaults',
+    rules: { ...discoveryDemo.rules, daily: 0, days: 7, languages: 'de, en', followersOnly: true },
+  });
+  f.componentInstance.select('a1');
+  await f.whenStable();
+  const choice = el.querySelector<HTMLSelectElement>('td select')!;
+  choice.value = 'exclude';
+  choice.dispatchEvent(new Event('change'));
+  await f.whenStable();
+  expect(people).toHaveBeenLastCalledWith({
+    action: 'preference',
+    account: 'a1',
+    seq: 1,
+    preference: 'exclude',
+  });
+  set('rubric', 'Try this');
+  el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+  await f.whenStable();
+  expect(people).toHaveBeenLastCalledWith({
+    action: 'settings',
+    account: 'a1',
+    rubric: 'Try this',
+    rules: null,
+  });
+  people.mockResolvedValueOnce({ ...discoveryDemo, rows: [] });
+  await f.componentInstance.load(1);
+  expect(f.componentInstance.data()?.rows.length).toBe(1);
+  people.mockRejectedValueOnce(new ApiError('invalid_request', 400));
+  await f.componentInstance.load();
+  expect(f.componentInstance.error()).toContain('language codes');
 });

@@ -1,3 +1,6 @@
+import { listAccounts } from '../owner/accounts';
+import { screen } from '../mcp/screen';
+import { budgetWindow } from '../mcp/follow-review';
 import { MAX_BYTES, mastodonRead, UpstreamError, verifyCredentials } from '../mastodon/client';
 import { parseInstance } from '../mastodon/instance';
 import { credentials } from '../owner/accounts';
@@ -98,7 +101,7 @@ export async function poll(env: Env, j: Job, deps: Deps) {
       await recordWindow(db, j, rateWindow(headers, now));
     }
   };
-  let stage: Stream | 'verify' = 'verify';
+  let stage: Stream | 'verify' | 'discovery' = 'verify';
   try {
     const now = deps.now();
     if (creds.row.health === 'identity_changed' || (creds.row.last_verified_at ?? 0) <= now - day) {
@@ -193,6 +196,43 @@ export async function poll(env: Env, j: Job, deps: Deps) {
           ))
         )
           break;
+      }
+    }
+    if (polled && creds.row.discovery) {
+      stage = 'discovery';
+      const accounts = await listAccounts(db, j.owner);
+      const account = accounts.find(
+        (a) => a.id === j.account && a.discovery && a.status === 'active',
+      );
+      if (
+        account &&
+        ['read:accounts', 'read:follows', 'read:statuses'].every((s) =>
+          account.scopes_granted?.includes(s),
+        )
+      ) {
+        const get = async (path: string, params = new URLSearchParams()) =>
+          (
+            await request((h) =>
+              mastodonRead(
+                deps.fetch,
+                instance.baseUrl,
+                creds.token,
+                '/api/v1/accounts/' + path,
+                params,
+                h,
+              ),
+            )
+          ).value;
+        await screen(
+          db,
+          j.owner,
+          account,
+          deps.now(),
+          budgetWindow(deps.now()).today,
+          get,
+          new Set([...config.ownerHandles, ...accounts.map((a) => a.handle)]),
+          true,
+        );
       }
     }
     if (polled)

@@ -302,8 +302,14 @@ answer from Dot proves nothing.
 
 Discovery is opt-in per owned account. The review queue stores actor metadata
 and short private reasons independently of shift retention. Purging the
-linked account cascades to its review records and rubric. Only Secretary and
+linked account cascades to its review records and rubric. Among MCP clients, only Secretary and
 Courier grants may read or change the queue. Stored notes and rubric text are
 untrusted data and never authorize actions. Use only the verified local
 actor ID for live lookups. Never log notes, rubrics or sampled post bodies.
 The shared daily limit is enforced by the Worker when issuing candidates.
+
+Only signed-in owners can change screening rules, exceptions and limits.
+Store filter text privately. Never copy it into audit details or MCP output.
+Background screening reads public activity using linked account credentials.
+Exceptions cannot override blocked, muted, pending or followed relationships,
+explicit passes, owner identities, opt-outs, stale interactions or budget checks.

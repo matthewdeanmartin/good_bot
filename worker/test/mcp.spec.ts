@@ -479,10 +479,20 @@ describe('Follow review', () => {
           followed_by: id === '18',
         }));
       const id = u.pathname.split('/')[4] ?? '0';
-      const account = { id, acct: 'user' + id, note: id === '17' ? '#noai' : 'Open source' };
+      const account = {
+        id,
+        created_at: '1969-01-01',
+        acct: 'user' + id,
+        note: id === '17' ? '#noai' : 'Open source',
+      };
       return u.pathname.endsWith('/statuses')
         ? [
-            { ...post, account },
+            ...Array.from({ length: 5 }, (_, i) => ({
+              ...post,
+              id: String(800 + i),
+              created_at: new Date((now - 1000 - i) * 1000).toISOString(),
+              account,
+            })),
             { ...post, account, visibility: 'private', content: 'not for review' },
           ]
         : account;
@@ -497,6 +507,7 @@ describe('Follow review', () => {
     const raw = events
       .map(([id, type], i) => ({
         id: String(first + i),
+        created_at: new Date(now * 1000).toISOString(),
         account: { id: String(id), acct: 'user' + String(id) },
         type: type === 'reply' ? 'mention' : type,
         status: { ...post, in_reply_to_id: type === 'reply' ? '2' : null },
@@ -533,7 +544,7 @@ describe('Follow review', () => {
       interaction: 'reply',
       touches: 3,
       handle: { untrusted: 'user18@social.example' },
-      sampled: 1,
+      sampled: 5,
       followed_by: true,
     });
     expect(JSON.stringify(candidate)).toContain('SQLite');
@@ -559,6 +570,81 @@ describe('Follow review', () => {
     await ingest('a1', [[18, 'reply']], 201);
     expect((await run('next')).rows[0]).toMatchObject({ previous: { verdict: 'wait' } });
     expect(calls.every((c) => c.method === 'GET')).toBe(true);
+  });
+  it('prioritizes fresh interactions, checks live relationships again and charges nothing for exclusions', async () => {
+    await init();
+    await ingest('a1', [
+      [18, 'reply'],
+      [19, 'favourite'],
+      [20, 'reply'],
+      [21, 'reply'],
+    ]);
+    await env.DB.prepare(
+      "UPDATE follow_candidates SET last_touch=CASE remote_id WHEN '18' THEN ?1 WHEN '20' THEN ?2 WHEN '21' THEN ?3 ELSE last_touch END",
+    )
+      .bind(now - 10 * 86400, now - 31 * 86400, now - 1200 * 86400)
+      .run();
+    expect((await run('status')).rows[0]).toMatchObject({
+      awaiting_screening: 2,
+      reasons: { stale: 2 },
+    });
+    expect((await run('next')).rows[0]).toMatchObject({
+      handle: { untrusted: 'user19@social.example' },
+    });
+    expect((await run('status')).rows[0]).toMatchObject({ qualified: 1, remaining: 2 });
+    const prior = reply;
+    reply = (u) =>
+      u.pathname.endsWith('/relationships')
+        ? [
+            {
+              id: '18',
+              following: true,
+              followed_by: true,
+              requested: false,
+              blocking: false,
+              blocked_by: false,
+              muting: false,
+            },
+          ]
+        : prior(u);
+    expect((await run('next')).rows).toHaveLength(0);
+    expect((await run('status')).rows[0]).toMatchObject({
+      qualified: 0,
+      reasons: { following: 1, stale: 2 },
+      remaining: 2,
+    });
+  });
+
+  it('enforces the owner budget, including zero, and rechecks relationships on exceptions', async () => {
+    await init();
+    await ingest('a1', [
+      [12, 'reply'],
+      [17, 'follow'],
+      [18, 'favourite'],
+    ]);
+    await env.DB.prepare("UPDATE follow_candidates SET preference='include'").run();
+    const configure = (daily: number) =>
+      env.DB.prepare("INSERT OR REPLACE INTO discovery_settings VALUES('owner','',?)")
+        .bind(JSON.stringify({ daily, age: 3650 }))
+        .run();
+    try {
+      await configure(0);
+      expect(await run('next')).toMatchObject({
+        rows: [],
+        coverage: { stop: 'daily_limit', remaining: 0 },
+      });
+      expect(calls).toHaveLength(0);
+      await configure(1);
+      expect((await run('next')).rows[0]).toMatchObject({
+        handle: { untrusted: 'user18@social.example' },
+      });
+      expect((await run('status')).rows[0]).toMatchObject({
+        remaining: 0,
+        reasons: { following: 1, unavailable_or_opted_out: 1 },
+      });
+    } finally {
+      await env.DB.prepare('DELETE FROM discovery_settings').run();
+    }
   });
   it('pages years of decisions by verdict and refuses a cursor under another label', async () => {
     await init();
@@ -1000,7 +1086,7 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.9.0',
+        version: '0.10.0',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;

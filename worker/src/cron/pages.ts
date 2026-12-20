@@ -77,6 +77,8 @@ export async function commitPage(
         1;
       if (
         strength &&
+        Number.isFinite(Date.parse(String(object(entry)['created_at']))) &&
+        item.received >= now - 90 * 86400 &&
         actor['id'] !== ownedId &&
         typeof handle === 'string' &&
         /^[a-z0-9_]+(?:@[a-z0-9.-]+)?$/i.test(handle) &&
@@ -132,8 +134,9 @@ export async function commitPage(
       AND EXISTS(SELECT 1 FROM owned_accounts WHERE owner=?1 AND id=?2 AND discovery=1)
       ON CONFLICT(owner,account,remote_id) DO UPDATE SET
       touches=touches+1, last_touch=max(last_touch,excluded.last_touch),handle=excluded.handle,
-      kind=CASE WHEN excluded.strength>=strength THEN excluded.kind ELSE kind END,
-      strength=max(strength,excluded.strength),
+      screening=NULL,checked=NULL,metrics=NULL,score=0,revision=revision+1,
+      kind=CASE WHEN excluded.last_touch>last_touch OR (excluded.last_touch=last_touch AND excluded.strength>=strength) THEN excluded.kind ELSE kind END,
+      strength=CASE WHEN excluded.last_touch>last_touch THEN excluded.strength WHEN excluded.last_touch=last_touch THEN max(strength,excluded.strength) ELSE strength END,
       eligible_at=CASE WHEN eligible_at IS NULL AND verdict IN ('wait','skip')
         AND excluded.strength>=4 AND excluded.last_touch>reviewed_at
         THEN reviewed_at+CASE verdict WHEN 'wait' THEN 604800 ELSE 2592000 END

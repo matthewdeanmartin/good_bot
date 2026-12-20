@@ -569,3 +569,50 @@ describe('accounts', () => {
     expect(res.raw).not.toMatch(/tok_|csecret/);
   });
 });
+
+it('limits discovery settings and exceptions to the owner and active opted-in account', async () => {
+  const run = (body: object) => c.call('POST', '/owner/people', body);
+  expect((await run({ action: 'view' })).status).toBe(401);
+  await c.signIn();
+  const res = await c.connect('tok_me', 'social.example', 'personal');
+  const account = (res.json['account'] as { id: string }).id;
+  await c.call('PATCH', '/owner/accounts/' + account, { discovery: true });
+  expect((await run({ action: 'view', account: 'wrong' })).status).toBe(400);
+  expect((await run({ action: 'defaults', rules: { daily: 11 } })).status).toBe(400);
+  expect((await run({ action: 'defaults', rules: { daily: 2, days: 7 } })).json).toMatchObject({
+    daily: 2,
+    rules: { days: 7 },
+  });
+  await env.DB.prepare(
+    `WITH RECURSIVE t(n) AS (SELECT 200 UNION ALL SELECT n+1 FROM t WHERE n<220)
+ INSERT INTO follow_candidates(owner,account,remote_id,handle,kind,last_touch,strength,metrics)
+ SELECT owner,id,CAST(n AS TEXT),'user'||n,'reply',?,6,'{"boosts":2}' FROM t,owned_accounts WHERE label='personal'`,
+  )
+    .bind(T0 - 8 * 86400)
+    .run();
+  const view = await run({ action: 'view', account });
+  expect(view.json).toMatchObject({ inherited: true, stats: { raw: 21, reasons: { stale: 21 } } });
+  const rows = view.json['rows'] as { seq: number }[];
+  expect(rows).toHaveLength(20);
+  expect(
+    (await run({ action: 'view', account, before: view.json['before'] })).json['rows'],
+  ).toHaveLength(1);
+  const update = { action: 'settings', account, rubric: 'Prefer original writing' };
+  expect((await run({ ...update, rules: { days: 14 } })).json).toMatchObject({
+    inherited: false,
+    daily: 2,
+    rubric: update.rubric,
+    stats: { awaiting_screening: 21 },
+  });
+  const hide = { action: 'preference', account, seq: rows[0]?.seq, preference: 'exclude' };
+  expect((await run(hide)).json).toMatchObject({ stats: { reasons: { owner_excluded: 1 } } });
+  expect((await run({ ...hide, seq: 999999 })).status).toBe(400);
+  expect((await run({ ...hide, preference: null })).json).toMatchObject({
+    stats: { awaiting_screening: 21 },
+  });
+  expect((await run({ ...update, rules: null })).json).toMatchObject({
+    inherited: true,
+    rules: { days: 7 },
+  });
+  await env.DB.prepare('DELETE FROM discovery_settings').run();
+});

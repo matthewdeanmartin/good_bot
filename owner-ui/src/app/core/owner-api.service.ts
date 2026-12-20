@@ -136,6 +136,9 @@ export class OwnerApi {
     return this.send('DELETE', '/owner/mcp/grants/' + encodeURIComponent(id));
   }
 
+  people(command: object) {
+    return this.send<Discovery>('POST', '/owner/people', command);
+  }
   courier(command?: object) {
     return this.send<CourierState>(command ? 'POST' : 'GET', '/owner/courier', command);
   }
@@ -217,4 +220,55 @@ export class OwnerApi {
       throw err;
     }
   }
+}
+
+export interface Discovery {
+  rules: {
+    days: number;
+    activeDays: number;
+    age: number;
+    originals: number;
+    boosts: number;
+    links: number;
+    volume: number;
+    languages: string;
+    avoidPosts: string;
+    avoidBio: string;
+    followersOnly: boolean;
+    ratio: boolean;
+    bots: boolean;
+    bridges: boolean;
+  };
+  daily: number;
+  used: number;
+  reset: number;
+  inherited: boolean;
+  rubric: string;
+  before: number | null;
+  stats: {
+    raw: number;
+    qualified: number;
+    awaiting_screening: number;
+    issued_today: number;
+    reviewed: number;
+    excluded: number;
+    reasons: Record<string, number>;
+  };
+  rows: {
+    seq: number;
+    handle: string;
+    kind: string;
+    state: string;
+    preference: string | null;
+    last_touch: number;
+    metrics: null | {
+      originals: number;
+      replies: number;
+      boosts: number;
+      links: number;
+      feed_24h: number;
+      replies_24h: number;
+      empty_bio: boolean;
+    };
+  }[];
 }

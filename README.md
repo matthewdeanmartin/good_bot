@@ -170,8 +170,9 @@ Enable **Discover people** on the accounts you want included. With Secretary
 or Courier, ask Dot to review people you don't follow who have interacted
 with you. Use `follow_review` with action `status` or `next` across accounts.
 Dot can save a short follow, wait or skip decision and revise a private
-rubric for each label. Three new evaluations per day are shared across all
-accounts. The budget resets at midnight Eastern. This is on demand. The
+rubric for each label. In [People](https://goodbot.local/people), see why people were
+excluded, tune default or account filters and set the daily allowance.
+The default is three new reviews shared across all accounts. The budget resets at midnight Eastern. This is on demand. The
 Worker never follows anyone. See the [review guide](spec/sprints/follow-review.md).
 
 ## Clean up spam in Dot’s search

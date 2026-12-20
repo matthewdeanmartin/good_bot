@@ -2,13 +2,15 @@ import { z } from 'zod';
 import { readOwnerConfig } from '../owner/config';
 import { credentials, listAccounts } from '../owner/accounts';
 import type { Deps } from '../owner/routes';
-import { mastodonRead, UpstreamError } from '../mastodon/client';
+import { mastodonRead } from '../mastodon/client';
 import { parseInstance } from '../mastodon/instance';
 import { randomToken } from '../util/b64';
-import { fenced, object, packet, Refusal, size, visible } from './format';
+import { fenced, packet, Refusal, size, visible } from './format';
 import type { Row } from './format';
 import { cursor, saveRef } from './refs';
-import { optedOut } from './review';
+import { screen } from './screen';
+import type { Candidate } from './screen';
+import { counts, pool, priority, rulesFor } from './discovery';
 import { createdAt, remoteId } from './conversation';
 
 export const followSchema = z.strictObject({
@@ -19,46 +21,21 @@ export const followSchema = z.strictObject({
   text: z.string().trim().min(1).max(400).optional(),
   cursor: z.string().max(84).optional(),
 });
-const initial =
+export const initial =
   'Would you want this person in your feed next week? Look for thoughtful exchanges, shared interests and recurring original writing. A like alone is insufficient.';
-const limit = 3;
+
 const calendar = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/New_York',
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
 });
-function budgetWindow(now: number) {
+export function budgetWindow(now: number) {
   const today = calendar.format(now * 1000);
   let reset = Math.floor(now / 3600) * 3600 + 3600;
   while (calendar.format(reset * 1000) === today) reset += 3600;
   return { today, reset };
 }
-interface Candidate {
-  seq: number;
-  remote_id: string;
-  handle: string;
-  kind: string;
-  last_touch: number;
-  touches: number;
-  verdict: string | null;
-  reason: string | null;
-  reviewed_at: number | null;
-  ticket: string | null;
-}
-const eligible = `c.owner=?1 AND c.account=?2 AND c.eligible_at<=?3 AND c.day IS NOT ?4
-  AND NOT EXISTS (SELECT 1 FROM reader_decisions d JOIN mcp_refs m USING(owner,account,ref)
-    WHERE d.owner=c.owner AND d.account=c.account AND d.kind='pass' AND m.kind='account' AND m.remote_id=c.remote_id)
-  AND NOT EXISTS (SELECT 1 FROM owned_accounts a WHERE a.owner=c.owner AND a.instance=?5 AND a.account_id=c.remote_id)`;
-const relationship = z.object({
-  id: z.string(),
-  following: z.boolean(),
-  followed_by: z.boolean(),
-  requested: z.boolean(),
-  blocking: z.boolean(),
-  blocked_by: z.boolean(),
-  muting: z.boolean(),
-});
 export async function followReview(
   env: Env,
   deps: Deps,
@@ -80,6 +57,7 @@ export async function followReview(
   const db = env.DB,
     now = deps.now(),
     { today, reset } = budgetWindow(now);
+  const { daily: limit } = await rulesFor(db, owner);
   const budget = async () => {
     const used = await db
       .prepare('SELECT count(*) n FROM follow_candidates WHERE owner=? AND day=?')
@@ -87,7 +65,7 @@ export async function followReview(
       .first<number>('n');
     return {
       daily_limit: limit,
-      remaining: limit - (used ?? 0),
+      remaining: Math.max(0, limit - (used ?? 0)),
       reset_at: new Date(reset * 1000).toISOString(),
     };
   };
@@ -96,31 +74,18 @@ export async function followReview(
   if (!label && action === 'next' && allowance.remaining <= 0)
     return packet([], false, undefined, undefined, { ...allowance, stop: 'daily_limit' });
   if (!label && action === 'status') {
-    const counts = await db
-      .prepare(
-        `SELECT count(DISTINCT a.id) AS accounts,
-      count(c.reviewed_at) AS reviewed,
-      count(CASE WHEN c.eligible_at<=?2 AND c.day IS NOT ?3 THEN 1 END) AS awaiting_screening
-      FROM owned_accounts a LEFT JOIN follow_candidates c ON c.account=a.id AND c.owner=a.owner
-      WHERE a.owner=?1 AND a.discovery=1 AND a.status='active'`,
-      )
-      .bind(owner, now, today)
-      .first();
-    return packet([{ ...counts, ...allowance }]);
+    return packet([{ ...(await counts(db, owner, now, today)), ...allowance }]);
   }
   const via =
     label ??
     (await db
       .prepare(
-        `SELECT a.label FROM follow_candidates c
-    JOIN owned_accounts a ON a.id=c.account AND a.owner=c.owner
-    WHERE c.owner=?1 AND a.status='active' AND a.discovery=1 AND c.eligible_at<=?2 AND c.day IS NOT ?3
-      AND NOT EXISTS (SELECT 1 FROM reader_decisions d JOIN mcp_refs m USING(owner,account,ref)
-        WHERE d.owner=c.owner AND d.account=c.account AND d.kind='pass' AND m.kind='account' AND m.remote_id=c.remote_id)
-      AND NOT EXISTS (SELECT 1 FROM owned_accounts o WHERE o.owner=c.owner AND o.instance=a.instance AND o.account_id=c.remote_id)
-    ORDER BY c.strength DESC,c.last_touch DESC,c.seq DESC LIMIT 1`,
+        pool +
+          "SELECT label FROM pool WHERE state IN ('pending','qualified')" +
+          priority +
+          ' LIMIT 1',
       )
-      .bind(owner, now, today)
+      .bind(owner, now, today, '')
       .first<string>('label'));
   if (!via) return packet([], false, undefined, undefined, { ...allowance, stop: 'empty' });
   const accounts = await listAccounts(db, owner);
@@ -189,18 +154,7 @@ export async function followReview(
       .prepare('SELECT rubric FROM follow_rubrics WHERE owner=? AND account=?')
       .bind(...key)
       .first<string>('rubric')) ?? initial;
-  const where = [...key, now, today, account.instance];
   if (action === 'status') {
-    const waiting = await db
-      .prepare('SELECT count(*) n FROM follow_candidates c WHERE ' + eligible)
-      .bind(...where)
-      .first<number>('n');
-    const done = await db
-      .prepare(
-        'SELECT count(*) n FROM follow_candidates WHERE owner=? AND account=? AND reviewed_at IS NOT NULL',
-      )
-      .bind(...key)
-      .first<number>('n');
     const open = (
       await db
         .prepare(
@@ -213,8 +167,7 @@ export async function followReview(
       {
         via,
         ...allowance,
-        awaiting_screening: waiting,
-        reviewed: done,
+        ...(await counts(db, owner, now, today, account.id)),
         rubric: fenced(rubric, 400),
         open: open.map((c) => ({ ticket: c.ticket, handle: fenced(address(c.handle), 96) })),
       },
@@ -222,17 +175,6 @@ export async function followReview(
   }
   if (allowance.remaining <= 0)
     return packet([], false, undefined, undefined, { ...allowance, stop: 'daily_limit' });
-  const pool = (
-    await db
-      .prepare(
-        'SELECT * FROM follow_candidates c WHERE ' +
-          eligible +
-          ' ORDER BY strength DESC,last_touch DESC,seq DESC LIMIT 24',
-      )
-      .bind(...where)
-      .all<Candidate>()
-  ).results;
-  if (!pool.length) return packet([], false, undefined, undefined, { ...allowance, stop: 'empty' });
   const config = await readOwnerConfig(env);
   if (!config) throw new Refusal('instance_unavailable');
   const creds = await credentials(db, config.masterKey, owner, account.id);
@@ -247,78 +189,32 @@ export async function followReview(
     throw new Refusal('insufficient_scope');
   const get = (path: string, params = new URLSearchParams()) =>
     mastodonRead(deps.fetch, instance.baseUrl, creds.token, '/api/v1/accounts/' + path, params);
-  const params = new URLSearchParams();
-  for (const person of pool) params.append('id[]', remoteId(person.remote_id));
-  const rels = z.array(relationship).parse(await get('relationships', params));
-  const omitted: number[] = [];
-  const choices = pool.filter((c) => {
-    const rel = rels.find((r) => r.id === c.remote_id);
-    if (!rel || rel.following || rel.requested || rel.blocking || rel.blocked_by || rel.muting) {
-      omitted.push(c.seq);
-      return false;
-    }
-    return true;
-  });
-  const defer = async () => {
-    if (omitted.length)
-      await db
-        .prepare(
-          'UPDATE follow_candidates SET eligible_at=? WHERE owner=? AND account=? AND seq IN (SELECT value FROM json_each(?)) AND eligible_at<=?',
-        )
-        .bind(now + 86400, ...key, JSON.stringify(omitted), now)
-        .run();
-  };
-  await defer();
-  omitted.length = 0;
-  for (const person of choices.slice(0, 3)) {
-    const id = remoteId(person.remote_id);
-    let a: Row;
-    try {
-      a = object(await get(id));
-    } catch (err) {
-      if (!(err instanceof UpstreamError) || err.code !== 'not_found') throw err;
-      omitted.push(person.seq);
-      continue;
-    }
-    if (a['id'] !== id || typeof a['acct'] !== 'string') throw new Refusal('instance_unavailable');
-    const handle = address(a['acct'].toLowerCase());
-    if (
-      !/^[a-z0-9_]+@[a-z0-9.-]+$/.test(handle) ||
-      handle.length > 260 ||
-      a['bot'] ||
-      a['moved'] ||
-      a['suspended'] ||
-      optedOut(a) ||
-      config.ownerHandles.has(handle) ||
-      accounts.some((o) => o.handle === handle)
-    ) {
-      omitted.push(person.seq);
-      continue;
-    }
-    const posts = z
-      .array(z.unknown())
-      .max(10)
-      .parse(await get(id + '/statuses', new URLSearchParams({ limit: '10' })))
-      .map(object)
-      .filter((p) => object(p['account'])['id'] === id && p['visibility'] === 'public');
-    const originals = posts.filter((p) => !p['reblog']);
+  const choices = await screen(
+    db,
+    owner,
+    account,
+    now,
+    today,
+    get,
+    new Set([...config.ownerHandles, ...accounts.map((o) => o.handle)]),
+  );
+  for (const { person, id, a, handle, posts, originals, metrics, followed_by } of choices) {
     const claim = randomToken(12);
     // One conditional write serializes competing grants and daily reservations.
     const result = await db
       .prepare(
         `UPDATE follow_candidates SET ticket=?1,day=?2,identity=?3,handle=?3
-      WHERE owner=?4 AND account=?5 AND seq=?6 AND eligible_at<=?7 AND day IS NOT ?2
-      AND (SELECT count(*) FROM follow_candidates WHERE owner=?4 AND day=?2)<?8
+      WHERE owner=?4 AND account=?5 AND seq=?6 AND revision=?9 AND screening='qualified' AND preference IS NOT 'exclude' AND eligible_at<=?7 AND day IS NOT ?2
+      AND (SELECT count(*) FROM follow_candidates WHERE owner=?4 AND day=?2)<min(?8,coalesce((SELECT json_extract(settings,'$.daily') FROM discovery_settings WHERE owner=?4 AND account=''),3))
       AND NOT EXISTS(SELECT 1 FROM follow_candidates WHERE owner=?4 AND day=?2 AND identity=?3)
       AND EXISTS(SELECT 1 FROM owned_accounts WHERE owner=?4 AND id=?5 AND status='active' AND discovery=1)`,
       )
-      .bind(claim, today, handle, ...key, person.seq, now, limit)
+      .bind(claim, today, handle, ...key, person.seq, now, limit, person.revision)
       .run();
     if (!result.meta.changes) {
-      omitted.push(person.seq);
       continue;
     }
-    await defer();
+
     const ref = await saveRef(db, owner, account.id, account.instance, 'account', id);
     const examples: Row[] = [];
     const row = {
@@ -330,7 +226,8 @@ export async function followReview(
       interaction: person.kind,
       touches: person.touches,
       last_touch: person.last_touch,
-      followed_by: rels.find((rel) => rel.id === id)?.followed_by,
+      followed_by,
+      metrics,
       sampled: posts.length,
       boosts: posts.length - originals.length,
       examples,
@@ -362,7 +259,7 @@ export async function followReview(
     }
     return packet([row], false, undefined, undefined, coverage);
   }
-  await defer();
+
   return packet([], false, undefined, undefined, {
     ...(await budget()),
     stop: 'no_match_in_sample',

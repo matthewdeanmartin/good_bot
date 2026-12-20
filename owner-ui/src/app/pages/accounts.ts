@@ -227,7 +227,7 @@ export class AccountsPage implements OnInit {
     {
       id: 'discovery',
       label: 'Discover people',
-      help: 'Lets Dot suggest people from feeds and threads. Saves who interacts with this account for private follow reviews. Dot can review up to three people daily across all accounts and keep verdicts and notes. Only you decide whom to follow.',
+      help: 'Lets Dot suggest people from feeds and threads. Saves who interacts with this account for private follow reviews. Good Bot checks public profiles and posts. Set filters and a shared daily review limit in People. Dot can save private verdicts and notes. Only you decide whom to follow.',
     },
     {
       id: 'secondary_attention',

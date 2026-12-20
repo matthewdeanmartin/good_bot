@@ -159,6 +159,7 @@ describe('OwnerApi', () => {
     const account = { id: 'a/1' };
     const cases: [Promise<unknown>, string, string, object | null][] = [
       [api.audit(), 'GET', '/owner/audit', { entries: [] }],
+      [api.people({ action: 'view' }), 'POST', '/owner/people', { daily: 3 }],
       [api.courier(), 'GET', '/owner/courier', { paused: false }],
       [api.courier({ paused: true }), 'POST', '/owner/courier', { paused: true }],
       [api.setRole('g/1', 'secretary'), 'PATCH', '/owner/mcp/grants/g%2F1', null],

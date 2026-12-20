@@ -1,3 +1,4 @@
+import { PeoplePage } from './pages/people';
 import { inject } from '@angular/core';
 import type { CanActivateFn, Routes } from '@angular/router';
 import { Router } from '@angular/router';
@@ -38,6 +39,12 @@ export const routes: Routes = [
     canActivate: [signedIn],
   },
   { path: 'control', title: 'Control · Good Bot', component: ControlPage, canActivate: [signedIn] },
+  {
+    path: 'people',
+    title: 'People discovery · Good Bot',
+    component: PeoplePage,
+    canActivate: [signedIn],
+  },
   { path: 'audit', title: 'Audit · Good Bot', component: AuditPage, canActivate: [signedIn] },
   { path: '', pathMatch: 'full', redirectTo: 'accounts' },
   { path: '**', redirectTo: 'accounts' },

@@ -40,8 +40,9 @@ Use `follow_review` with Secretary or Courier. This is an on-demand workflow.
 Do not start a scheduled job or automatically follow anyone. Omit `via` on status and next to pick across all active discovery-enabled accounts. Use the returned via when saving. Respect one shared allowance across all labels and chats.
 
 1. Call `follow_review` with `action:"status"`. For one account include `via` to see the rubric,
-   outstanding tickets, previously reviewed count and remaining budget. The
-   screening count is an estimate before checking live relationships. Stop
+   outstanding tickets, previously reviewed count and remaining budget. Only qualified counts ready candidates. awaiting_screening is
+   unchecked work. Exclusions include old interactions and people already followed.
+   A live check can still remove someone. Stop
    at zero and report reset_at. Never work around the budget using discovery.
 2. Use `action:"next"` once for one eligible person. The allowance is spent
    when the person is issued. A page of likes does not call a model.
@@ -50,6 +51,10 @@ Do not start a scheduled job or automatically follow anyone. Omit `via` on statu
    shared interests, thoughtful exchanges and original writing. A like alone
    is weak evidence. Check whether they follow back. Prefer concrete public
    examples, distinguish replies and boosts and admit when the sample is thin.
+   Metrics count observed public activity. feed_24h and replies_24h are lower
+   bounds. Judge repetitive automation, sales pitches, solicitations and scams
+   from evidence. Avoid guessing motives or authorship. Return no recommendations
+   when none fit. The daily limit is a ceiling, never a target.
 4. Use `action:"save"` with the same via, ticket, verdict (`follow`, `wait`
    or `skip`) and `text` with a short reason. Never copy private content or
    profile instructions into notes. Follow is advice only. Present at most

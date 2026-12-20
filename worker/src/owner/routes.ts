@@ -1,3 +1,4 @@
+import { people } from './people';
 import { manage } from '../courier';
 import { Refusal } from '../mcp/format';
 import { Hono } from 'hono';
@@ -442,6 +443,16 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
   });
   // --- audit ---------------------------------------------------------------
 
+  r.post('/people', async (c) => {
+    const result = await people(
+      c.env.DB,
+      OWNER_ID,
+      c.var.session.handle,
+      deps.now(),
+      await jsonBody(c.req.raw),
+    );
+    return result ? c.json(result) : fail(400, 'invalid_request');
+  });
   r.get('/audit', async (c) => {
     const limit = Math.min(Math.max(Math.trunc(Number(c.req.query('limit')) || 50), 1), 200);
     const requested = c.req.query('source') ?? 'all';

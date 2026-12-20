@@ -804,3 +804,48 @@ describe('scheduled account prep', () => {
     ).toThrow('bad_response');
   });
 });
+
+it('screens new interactions in background, ignores backfill and counts high volume across pages without issuing a ticket', async () => {
+  const job = (await seed())[0]!;
+  await db.prepare('UPDATE owned_accounts SET discovery=1 WHERE id=?').bind(job.account).run();
+  const date = new Date(now * 1000).toISOString();
+  respond = (u) => {
+    if (u.pathname.endsWith('/notifications'))
+      return Response.json([
+        { ...mention(12), created_at: date },
+        { ...mention(11), created_at: '2023-04-24' },
+        mention(10),
+      ]);
+    if (u.pathname.endsWith('/relationships'))
+      return Response.json([
+        {
+          id: '9',
+          following: false,
+          requested: false,
+          muting: false,
+          blocking: false,
+          blocked_by: false,
+          followed_by: true,
+        },
+      ]);
+    if (u.pathname.endsWith('/accounts/9'))
+      return Response.json({ ...account, created_at: '2014-01-01' });
+    if (u.pathname.endsWith('/statuses'))
+      return Response.json(
+        Array.from({ length: 10 }, (_, i) => ({
+          ...status,
+          id: String(Number(u.searchParams.get('max_id') ?? 100) - i - 1),
+          created_at: date,
+        })),
+      );
+    return Response.json([]);
+  };
+  await poll(env, job, deps);
+  const row = await db
+    .prepare('SELECT touches,screening,ticket,metrics FROM follow_candidates WHERE account=?')
+    .bind(job.account)
+    .first();
+  expect(row).toMatchObject({ touches: 1, screening: 'high_volume', ticket: null });
+  expect(row?.['metrics']).not.toContain('Hello');
+  expect(requests.filter((r) => r.url.pathname.endsWith('/statuses'))).toHaveLength(6);
+});
