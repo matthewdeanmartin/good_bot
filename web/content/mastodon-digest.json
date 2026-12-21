@@ -1,0 +1,33 @@
+{
+  "slug": "mastodon-digest",
+  "label": "Morning paper",
+  "heading": "A Mastodon digest without the repeats",
+  "description": "Read a short morning paper from Mastodon home feeds, hashtags and lists. Group boosts and replies, find original posts and expand long reads selectively.",
+  "prompt": "What did I miss overnight? Skip boosts and give me one story per author.",
+  "answer": "Two threads worth opening",
+  "body": "Mira compared two ways to make maps legible in sunlight. The surprise was how much the label outlines mattered. Jules built a pocket weather station and posted a wiring diagram after a reader spotted a loose ground.",
+  "quote": [
+    "Mira · @mira@maps.example",
+    "The map looked fine indoors. Outside, a thin white outline made the street names readable again."
+  ],
+  "calls": [
+    "digest · home and a list",
+    "read · preview the map post",
+    "thread · check the replies"
+  ],
+  "sections": [
+    [
+      "Choose the edition",
+      "Ask for one page from home, a list or a hashtag. Give a time window and a stopping point. Ask the agent to credit original authors and collapse repeated boosts."
+    ],
+    [
+      "Open the source",
+      "Good Bot returns a permalink for supported public Mastodon posts. Ask for the author’s post before any project link. A private post stays inside your conversation."
+    ],
+    [
+      "Keep the reading budget small",
+      "A digest starts with short excerpts. A post preview shows up to 600 characters. Your agent can request the rest in one call when the opening looks promising."
+    ]
+  ],
+  "demo": true
+}

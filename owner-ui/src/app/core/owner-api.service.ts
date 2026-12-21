@@ -20,6 +20,7 @@ export interface AuditEntry {
 }
 export type DotRole = 'look' | 'secretary' | 'courier';
 export interface Grant {
+  client_id?: string;
   role: DotRole;
   id: string;
   audience: string;

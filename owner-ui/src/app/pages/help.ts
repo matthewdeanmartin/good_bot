@@ -26,8 +26,9 @@ import { API_BASE } from '../core/config';
       </app-notice>
       <h3>1. Prepare locally</h3>
       <p>
-        Open Git Bash at the repository root. Use Node 26, npm 12, GNU Make, Go and uv. On a fresh
-        checkout, run <code>make install</code> first.
+        For a personal installation, use Bash (Git Bash on Windows), Node 26, npm 12, Git, GNU Make
+        and mkcert. Run <code>make personal-install</code>, then <code>make cf-login</code>. For the
+        full contributor checks below, add Go and uv and run <code>make install</code>.
       </p>
       <pre>
 make check
@@ -64,7 +65,7 @@ make audit</pre>
         </div>
       </fieldset>
       @let flag = production() ? '' : ' ENV=staging';
-      @let prefix = production() ? '' : 'env.staging.';
+
       <p aria-live="polite">
         Worker <code>{{ production() ? 'good-bot' : 'good-bot-staging' }}</code> · Database
         <code>{{ production() ? 'good_bot' : 'good_bot_staging' }}</code> · Queue
@@ -76,24 +77,26 @@ make audit</pre>
       </app-notice>
       <h3>3. Create the resources once</h3>
       <p>The next commands change your Cloudflare account. Skip resources that already exist.</p>
+      @if (!production()) {
+        <p>
+          For a new installation run <code>make provision ENV=staging</code>. This creates the
+          database and queue and saves an ignored local profile. Skip the manual steps below.
+        </p>
+      }
+      <p>
+        For manual setup create only missing resources. Use the database UUID when configuring the
+        profile.
+      </p>
       <pre>
 make setup-db{{ flag }}
-make setup-queue{{ flag }}</pre>
+make setup-queue{{ flag }}
+make configure{{ flag }}</pre>
       <p>
-        In <code>worker/wrangler.toml</code>, replace the all-zero <code>database_id</code> under
-        <code>[[{{ prefix }}d1_databases]]</code> with the ID Cloudflare printed.
+        Use <code>https://localhost:8443</code> for the portable console or
+        <code>https://goodbot.local</code> for the named site. Register each client ID with its
+        exact HTTPS OAuth callback. Leave the client list empty to disable agent authorization. Use
+        <code>make configure{{ flag }}</code> and redeploy to change it.
       </p>
-      <p>
-        Under <code>[{{ prefix }}vars]</code>, set <code>MCP_REDIRECT_URI</code> to the exact HTTPS
-        OAuth callback provided by your agent client. Good Bot accepts one registered callback.
-        Leave it blank to keep agent authorization disabled until you have it.
-      </p>
-      <p>
-        Keep <code>OWNER_UI_ORIGIN</code> set to <code>https://goodbot.local</code> and
-        <code>ALLOW_HTTP_LOOPBACK</code> set to <code>false</code>. The admin sign-in callback at
-        <code>/callback</code> is separate from the agent callback.
-      </p>
-
       <h3>4. Set the Worker secrets once</h3>
       <p>
         Run <code>make master-key</code> in a private terminal. Save the generated key in your
@@ -114,6 +117,12 @@ make secrets-list{{ flag }}</pre>
       </p>
 
       <h3>5. Deploy and check the Worker</h3>
+      @if (!production()) {
+        <p>
+          For a personal installation run <code>make personal-deploy ENV=staging</code>. For a full
+          contributor installation use the following command instead.
+        </p>
+      }
       <pre>make deploy{{ flag }}</pre>
       <p>
         This runs the checks, applies remote D1 migrations and publishes the Worker. Save the HTTPS
@@ -130,16 +139,18 @@ make secrets-list{{ flag }}</pre>
       <pre>make site-build WORKER_ORIGIN=https://your-worker.example</pre>
       <p>
         If the site is already running, reload this page and check the API address above. Otherwise
-        start it with <code>make site</code>. Open <code>https://goodbot.local</code> and sign in.
-        Enroll accounts separately in each environment. Start read-only and verify search and grant
-        revocation before allowing Dot to send messages.
+        trust your local mkcert CA, run <code>make site-cert</code> and start
+        <code>make portable</code> for https://localhost:8443 or <code>make site</code> for the
+        named site. Sign in at the origin you configured. Enroll accounts separately in each
+        environment. Start read-only and verify search and grant revocation before allowing Dot to
+        send messages.
       </p>
       <p>
         Connect once using <code>/mcp/look</code> on the Worker origin. Use the full endpoint as the
-        OAuth resource, client ID <code>good_bot_dot</code> and S256 PKCE. New connections start
-        with Look. In Dot connections, choose Secretary for notification review or Courier for
-        private messages and save the role. Keep the same URL. Configure approved recipients
-        separately under Courier account.
+        OAuth resource, your registered client ID (for example <code>good_bot_dot</code>) and S256
+        PKCE. New connections start with Look. In Dot connections, choose Secretary for notification
+        review or Courier for private messages and save the role. Keep the same URL. Configure
+        approved recipients separately under Courier account.
       </p>
 
       <h3>Later changes and troubleshooting</h3>
@@ -147,9 +158,9 @@ make secrets-list{{ flag }}</pre>
         <summary>ChatGPT reports “No tools available”</summary>
         <p>
           Open Good Bot in ChatGPT Plugins and select Refresh. For Look, the server URL and OAuth
-          resource both end in <code>/mcp/look</code>. Choose User-Defined OAuth Client, ID
-          <code>good_bot_dot</code>, no secret and token endpoint authentication <code>none</code>.
-          Leave the scope fields blank.
+          resource both end in <code>/mcp/look</code>. Choose User-Defined OAuth Client, your
+          registered ID, no secret and token endpoint authentication <code>none</code>. Leave the
+          scope fields blank.
         </p>
         <p>
           Look should list accounts, read, thread, who and search. Check Audit for

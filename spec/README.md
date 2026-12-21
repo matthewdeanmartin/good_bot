@@ -304,6 +304,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D30 | Capture interaction metadata before reaction rollup only for discovery-enabled owned accounts. Secretary and Courier may review, save decisions and refine private criteria. Default to three candidates a day. No follow, notification write or automatic model call. |
 | D31 | Run bounded deterministic screening before issuing reviews. Only the owner may configure defaults, per-account filters, exceptions and the shared daily cap. See [screening](sprints/follow-review.md). |
 | D32 | Include validated public permalinks. Preview 600 Unicode characters and allow explicit single-post expansion with read. Bookmark continuation uses the server's bookmark cursor and coverage.has_more. See [Look](sprints/sprint03.md). |
+| D33 | [Personal installations](../SELF_HOSTING.md) use isolated Cloudflare resources, a local console and a private list of exact public OAuth client ID and HTTPS callback pairs. All clients on one installation share the same owner boundary. See [future hosting](epic_hosted_service.md). |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

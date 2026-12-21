@@ -1,0 +1,26 @@
+{
+  "slug": "self-hosting",
+  "label": "Self-host",
+  "heading": "Self-host Good Bot on Cloudflare",
+  "description": "Install a personal Mastodon MCP server on Cloudflare Workers with D1, a queue and a local HTTPS console. Start with read-only access.",
+  "prompt": "How do I check my installation before connecting an agent?",
+  "answer": "Verify the Worker first",
+  "body": "Open the health page on your own Worker and confirm the environment is staging. Sign in to your local console and link one test account before granting an agent access.",
+  "quote": ["Personal installation", "One trusted owner group per deployment"],
+  "calls": ["GET /health · check version", "Local console · review account permissions"],
+  "sections": [
+    [
+      "Prepare your computer",
+      "Clone the repository. Install Git, Bash, Node 26, npm 12, GNU Make and mkcert. Run make personal-install and sign in to Wrangler with make cf-login."
+    ],
+    [
+      "Create the resources",
+      "Run make provision ENV=staging in your own Cloudflare account. Follow the installation guide to create and back up the encryption key, set secrets and deploy."
+    ],
+    [
+      "Open the console",
+      "Use the portable HTTPS console on localhost port 8443. Connect an account, register your agent’s exact callback and start with Look. Keep the installation guide handy for updates and recovery."
+    ]
+  ],
+  "demo": false
+}

@@ -1,0 +1,26 @@
+{
+  "slug": "chatgpt-mastodon",
+  "label": "Connect ChatGPT",
+  "heading": "Connect ChatGPT to Mastodon with Good Bot",
+  "description": "Set up a manual OAuth connection between a compatible ChatGPT client and your self-hosted Good Bot MCP server. Verify read access before enabling more tools.",
+  "prompt": "Which Mastodon account is connected? Check without posting anything.",
+  "answer": "One connected account",
+  "body": "I can see the account labeled garden on plants.example. The current role is Look. I haven’t opened your timeline or sent any messages.",
+  "quote": ["garden · plants.example", "Read-only access · one example account"],
+  "calls": ["server_info · inspect allowed tools", "accounts · read account labels"],
+  "sections": [
+    [
+      "Check client support",
+      "Good Bot has been used with ChatGPT Dot. Your client needs custom remote MCP, manual public OAuth registration, a resource parameter and S256 PKCE. Availability depends on your client and workspace."
+    ],
+    [
+      "Register the callback",
+      "Use your Worker’s /mcp/look URL. Choose the public client ID good_bot_dot or another ID you registered. Copy the exact HTTPS callback into the local configuration and redeploy. Leave the client secret empty."
+    ],
+    [
+      "Verify the grant",
+      "Approve the connection in the local console. Ask for server_info and accounts in a fresh chat. Seeing a tool list only confirms discovery. A successful accounts call confirms access."
+    ]
+  ],
+  "demo": false
+}

@@ -1,0 +1,33 @@
+{
+  "slug": "mastodon-research",
+  "label": "Research threads",
+  "heading": "Research a Mastodon conversation",
+  "description": "Search Mastodon through a connected account, inspect reply relationships and read long posts selectively using an MCP agent.",
+  "prompt": "What did people learn about night trains and bikes? Check the replies too.",
+  "answer": "The booking detail matters",
+  "body": "Rowan’s first post says the train takes bicycles. The follow-up explains that a passenger ticket alone doesn’t reserve a bike space. I found one first-hand trip report, so I’d check the operator before booking.",
+  "quote": [
+    "Rowan · @rowan@rail.example",
+    "Update after boarding: my bike reservation had a separate number. The conductor checked both."
+  ],
+  "calls": [
+    "search · night train bicycles",
+    "thread · trace parent references",
+    "read · remainder of the trip report"
+  ],
+  "sections": [
+    [
+      "Search from the right place",
+      "Select an account label. Its instance determines which public posts are indexed and visible. Compare results by repeating the same search through a second label."
+    ],
+    [
+      "Read the replies in context",
+      "Thread results include timestamps and parent references. Use self mode for connected posts by the same author. Detached or missing replies may leave gaps."
+    ],
+    [
+      "Know when to stop",
+      "Ask for a source link, a concrete example and what remains uncertain. A search sample is never a complete census of the Fediverse."
+    ]
+  ],
+  "demo": true
+}

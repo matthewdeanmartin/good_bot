@@ -313,3 +313,13 @@ Store filter text privately. Never copy it into audit details or MCP output.
 Background screening reads public activity using linked account credentials.
 Exceptions cannot override blocked, muted, pending or followed relationships,
 explicit passes, owner identities, opt-outs, stale interactions or budget checks.
+
+## Personal installations
+
+One deployment is one owner domain. Every approver can administer it. Use independent
+Workers, queues, D1 databases and master keys for unrelated users. Register clients
+in the ignored local profile, checking their HTTPS return addresses. New grants
+bind the client ID as well as the callback, audience and owner. Removing a pair
+blocks access and refresh after deployment. Revoke grants before reusing a pair.
+The original good_bot_dot callback variable remains available for local tests.
+The separate public site contains fictional examples and has no owner credentials.

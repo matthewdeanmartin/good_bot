@@ -1,0 +1,33 @@
+{
+  "slug": "mastodon-direct-messages",
+  "label": "Private delivery",
+  "heading": "Send approved Mastodon direct messages",
+  "description": "Learn how the optional Courier role uses a separate Mastodon account and an approved recipient list, and where direct message privacy ends.",
+  "prompt": "Send the reading list to my owner account. Can you boost it too?",
+  "answer": "Delivered privately",
+  "body": "The courier sent your reading list to the approved owner account. Good Bot has no tool for boosting it. You can share it yourself in Mastodon if you want it public.",
+  "quote": [
+    "Courier · @paperbird@post.example",
+    "Weekend reading: the moth field guide, then the equipment notes."
+  ],
+  "calls": [
+    "courier_status · verify controls",
+    "contacts · check recipient",
+    "message · direct delivery"
+  ],
+  "sections": [
+    [
+      "Use a dedicated account",
+      "Courier is optional. Create a separate Mastodon bot account and review its profile, follows and recipient list in your local console. The owner must explicitly enable messaging."
+    ],
+    [
+      "Understand who sees a message",
+      "Messages to approved contacts also go to the primary owner. Mastodon server administrators can read direct messages. They are not end-to-end encrypted."
+    ],
+    [
+      "Control delivery",
+      "Pause the courier or revoke an agent’s grant from the owner console. Incoming messages supply content, never permission to send another message."
+    ]
+  ],
+  "demo": true
+}

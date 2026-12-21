@@ -1086,7 +1086,7 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.11.0',
+        version: '0.12.0',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;
@@ -1107,6 +1107,49 @@ describe('Dot authorization', () => {
         ).toBe('forbidden_by_policy');
     }
     expect(combinedTokens).toMatchSnapshot('all three catalogues in tokens');
+  });
+  it('binds codes, refreshes and access to each registered client and callback', async () => {
+    const id = 'other_client',
+      redirect = 'https://other.example/finish';
+    const params = await query('look');
+    params.set('client_id', id);
+    config.MCP_CLIENTS = JSON.stringify([{ id, callback: redirect }]);
+    try {
+      expect((await request('/oauth/authorize?' + params.toString())).status).toBe(400);
+      params.set('redirect_uri', redirect);
+      const result = await owner('/mcp/consent', 'POST', { query: params.toString() });
+      const target = new URL((await result.json<{ redirect: string }>()).redirect);
+      expect(target.origin + target.pathname).toBe(redirect);
+      const args = {
+        grant_type: 'authorization_code',
+        code: target.searchParams.get('code')!,
+        redirect_uri: redirect,
+        code_verifier: verifier,
+      };
+      expect((await exchange(args)).status).toBe(400);
+      const approved = await exchange({ ...args, client_id: id });
+      expect(approved.status).toBe(200);
+      const tokens = await approved.json<{ refresh_token: string; access_token: string }>();
+      const refresh = { grant_type: 'refresh_token', refresh_token: tokens.refresh_token };
+      expect((await exchange(refresh)).status).toBe(400);
+      expect(
+        (await rpc('tools/call', { name: 'accounts' }, 'look', tokens.access_token))
+          .structuredContent.rows,
+      ).toHaveLength(3);
+      config.MCP_CLIENTS = '[]';
+      expect((await exchange({ ...refresh, client_id: id })).status).toBe(400);
+      expect(
+        (
+          await request('/mcp/look', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + tokens.access_token },
+          })
+        ).status,
+      ).toBe(401);
+      expect((await tool('accounts')).rows).toHaveLength(3);
+    } finally {
+      config.MCP_CLIENTS = '[]';
+    }
   });
   it('changes only the selected grant, including across refresh and cached tool lists', async () => {
     const list = async () =>

@@ -28,8 +28,8 @@ import { MastodonOAuth } from '../core/mastodon-oauth.service';
           account, switch accounts there first.
         </p>
         <p>
-          On goodbot.local this browser remembers you for up to 365 days, across tabs and restarts.
-          Sign out when using a shared device.
+          On the local HTTPS site this browser remembers you for up to 365 days, across tabs and
+          restarts. Sign out when using a shared device.
         </p>
         <form [formGroup]="form" (ngSubmit)="submit()">
           <label class="usa-label" for="instance">Your instance</label>

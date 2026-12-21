@@ -1,5 +1,7 @@
 # good_bot
 
+[Self-host Good Bot](SELF_HOSTING.md) · [Product site and documentation](web/README.md) · [MIT license](LICENSE) · [Example workflows](spec/use_case_journey.md)
+
 Dot's Mastodon secretary, behind a policy facade. Dot (the owner's OpenAI agent)
 never holds a Mastodon token: every call goes through good_bot, which asks *who
 are you, may you, and then I'll do it for you*.
@@ -238,27 +240,14 @@ back to `shift` to read more account counts before acknowledging. When `item` re
 
 ## First read-only staging deployment
 
-Use an authenticated Wrangler session for the intended Cloudflare account.
-Keep `ENV=staging` on every cloud command here. Omitting it selects production.
+Follow the [personal installation guide](SELF_HOSTING.md). Existing installations
+should run `make configure ENV=staging` once with their own database ID, local
+origin, client ID and callback. Keep the same key. Profiles are ignored by Git.
 
-1. Run `make setup-db ENV=staging`. Copy the returned database ID into
-   `[[env.staging.d1_databases]]` in `worker/wrangler.toml`. Set
-   `MCP_REDIRECT_URI` under `[env.staging.vars]` to the agent's exact HTTPS
-   OAuth callback. Leave HTTP loopback disabled on the Worker.
-2. Run `make setup-queue ENV=staging` once.
-3. Generate a dedicated key with `make master-key` in a private terminal.
-   Save it in a password manager. Run `make secrets ENV=staging` and provide
-   `OWNER_ACTORS` (your sign-in handle, e.g. `me@example.org`) and
-   `TOKEN_MASTER_KEY` at the prompts. Replacing the key makes existing
-   encrypted credentials unreadable.
-4. Run `make deploy ENV=staging` to check, migrate and deploy. Check
-   `/health` on the returned origin, then start the UI below. Sign in,
-   enroll disposable accounts and authorize `/mcp/look`. Test search and
-   thread reads on both instances, then revoke access and verify it stops.
+## Public site
 
-For an existing remote Worker, set its exact callback in its environment and
-run `make site-build WORKER_ORIGIN=https://your-worker.example` followed by
-`make site`. The local API process is unnecessary in this configuration.
+Run `make web-preview` and open http://127.0.0.1:4173/good_bot/.
+See [editing the site](web/README.md) for the content files and publishing steps.
 
 ## Quality gates (`make check`)
 

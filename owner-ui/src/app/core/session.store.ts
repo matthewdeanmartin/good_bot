@@ -14,7 +14,11 @@ export interface OwnerSession {
 @Injectable({ providedIn: 'root' })
 export class SessionStore {
   private readonly browser = inject(Browser);
-  readonly proxied = ['https://goodbot.local', 'https://127.0.0.2'].includes(this.browser.origin());
+  readonly proxied = [
+    'https://localhost:8443',
+    'https://goodbot.local',
+    'https://127.0.0.2',
+  ].includes(this.browser.origin());
   private readonly storage = this.proxied ? this.browser.local : this.browser.session;
   private readonly key = 'gb.session.' + inject(API_BASE);
   private readonly state = signal<OwnerSession | null>(this.proxied ? null : this.restore());

@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { audit } from '../audit';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -6,7 +7,23 @@ import type { Deps } from '../owner/routes';
 import { randomToken, sha256Hex, toB64u } from '../util/b64';
 
 export const connections = ['look', 'secretary', 'courier'] as const;
-const client = 'good_bot_dot';
+const registered = z
+  .array(
+    z.strictObject({
+      id: z.string().regex(/^[A-Za-z0-9._-]{1,100}$/),
+      callback: z.string().max(1024),
+    }),
+  )
+  .max(32);
+export function clients(env: Env) {
+  const list = registered.parse(JSON.parse(env.MCP_CLIENTS || '[]'));
+  if (env.MCP_REDIRECT_URI) list.push({ id: 'good_bot_dot', callback: env.MCP_REDIRECT_URI });
+  return list;
+}
+// Recheck the pair even on issued grants so removing a registration
+// disables its active tokens without affecting other clients.
+export const activeClient = `EXISTS (SELECT 1 FROM json_each(?) WHERE value->>'id'=mcp_grants.client_id AND value->>'callback'=mcp_grants.redirect_uri)`;
+
 const ttl = 900;
 const month = 30 * 86400;
 const originOf = (url: string) => new URL(url).origin;
@@ -19,14 +36,15 @@ function validRequest(env: Env, url: string, p: URLSearchParams): boolean {
   const callback = p.get('redirect_uri');
   return (
     !!callback &&
-    callback === env.MCP_REDIRECT_URI &&
+    clients(env).some((c) => c.callback === callback && c.id === p.get('client_id')) &&
     URL.canParse(callback) &&
     (new URL(callback).protocol === 'https:' ||
       (env.ALLOW_HTTP_LOOPBACK === 'true' &&
         new URL(callback).protocol === 'http:' &&
         new URL(callback).hostname === '127.0.0.1')) &&
     !new URL(callback).hash &&
-    p.get('client_id') === client &&
+    !new URL(callback).username &&
+    !new URL(callback).password &&
     p.get('response_type') === 'code' &&
     p.get('code_challenge_method') === 'S256' &&
     /^[A-Za-z0-9_-]{43}$/.test(p.get('code_challenge') ?? '') &&
@@ -49,7 +67,7 @@ export async function consent(
   await env.DB.batch([
     env.DB.prepare('DELETE FROM mcp_grants WHERE expires_at <= ?').bind(now),
     env.DB.prepare(
-      'INSERT INTO mcp_grants (id,owner,audience,redirect_uri,code_hash,challenge,expires_at,created_at) VALUES (?,?,?,?,?,?,?,?)',
+      'INSERT INTO mcp_grants (id,owner,audience,redirect_uri,code_hash,challenge,expires_at,created_at,client_id) VALUES (?,?,?,?,?,?,?,?,?)',
     ).bind(
       randomToken(),
       owner,
@@ -59,9 +77,10 @@ export async function consent(
       p.get('code_challenge'),
       now + 300,
       now,
+      p.get('client_id'),
     ),
   ]);
-  const callback = new URL(env.MCP_REDIRECT_URI);
+  const callback = new URL(p.get('redirect_uri') ?? '');
   callback.searchParams.set('code', code);
   if (p.has('state')) callback.searchParams.set('state', p.get('state') ?? '');
   return Response.json({ redirect: callback.href }, { headers: { 'Cache-Control': 'no-store' } });
@@ -117,7 +136,7 @@ export function oauthRoutes(deps: Deps) {
     const p = new URLSearchParams(new TextDecoder().decode(await c.req.arrayBuffer()));
     const audience = p.get('resource');
     if (
-      p.get('client_id') !== client ||
+      !clients(c.env).some((c) => c.id === p.get('client_id')) ||
       !connections.some((k) => resource(c.req.url, k) === audience) ||
       [...p.keys()].some((k) => p.getAll(k).length !== 1)
     )
@@ -133,6 +152,8 @@ export function oauthRoutes(deps: Deps) {
       OWNER_ID,
       audience,
       now,
+      p.get('client_id'),
+      JSON.stringify(clients(c.env)),
     ];
     let match: string;
     if (p.get('grant_type') === 'authorization_code') {
@@ -151,7 +172,9 @@ export function oauthRoutes(deps: Deps) {
       values.push(await sha256Hex(p.get('refresh_token') ?? ''));
     } else return c.json({ error: 'unsupported_grant_type' }, 400);
     const result = await c.env.DB.prepare(
-      'UPDATE mcp_grants SET code_hash=NULL,access_hash=?,access_until=?,refresh_hash=?,expires_at=? WHERE owner=? AND audience=? AND expires_at>? AND ' +
+      'UPDATE mcp_grants SET code_hash=NULL,access_hash=?,access_until=?,refresh_hash=?,expires_at=? WHERE owner=? AND audience=? AND expires_at>? AND client_id=? AND ' +
+        activeClient +
+        ' AND ' +
         match,
     )
       .bind(...values)

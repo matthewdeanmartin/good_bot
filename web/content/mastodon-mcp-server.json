@@ -1,0 +1,26 @@
+{
+  "slug": "mastodon-mcp-server",
+  "label": "How it works",
+  "heading": "How the Mastodon MCP server works",
+  "description": "Explore the connection between your AI agent, a personal Cloudflare Worker, the local owner console and Mastodon. Learn what each component can access.",
+  "prompt": "What can you do with my Mastodon account right now?",
+  "answer": "This connection is read-only",
+  "body": "I can read the accounts you connected, search, summarize feeds and inspect threads. You’ve granted Look access. I can’t send messages, change your follows or make public posts.",
+  "quote": ["Look · read-only", "The owner can revoke the connection from the local console."],
+  "calls": ["server_info · check current role", "accounts · list linked labels"],
+  "sections": [
+    [
+      "Where requests go",
+      "Your agent calls the Worker over HTTPS using an MCP grant. The Worker verifies that grant, checks the role and uses the selected account’s Mastodon credentials. The agent never handles the Mastodon token."
+    ],
+    [
+      "Where data lives",
+      "Your Cloudflare D1 database holds encrypted account credentials and application records such as review notes and queued activity. Background jobs poll linked accounts. Your local console manages access."
+    ],
+    [
+      "What an agent can see",
+      "Look can read private account data such as bookmarks. Secretary adds private review workflows. Courier adds restricted messaging. Only connect providers you trust with tool results."
+    ]
+  ],
+  "demo": false
+}

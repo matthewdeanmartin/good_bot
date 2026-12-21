@@ -15,6 +15,7 @@ compatibility_date = "2026-08-22"
 # Top-level keys must stay above the `[[...]]` tables: in TOML every key after a
 # table header belongs to that table.
 workers_dev = true
+preview_urls = false
 
 [version_metadata]
 binding = "WORKER_VERSION"
@@ -53,6 +54,7 @@ max_batch_timeout = 1
 required = ["OWNER_ACTORS", "TOKEN_MASTER_KEY"]
 
 [vars]
+MCP_CLIENTS = "[]"
 MCP_REDIRECT_URI = "" # Exact callback for the preregistered good_bot_dot client.
 ENVIRONMENT = "production"
 # The only origin allowed to call /owner/* (the localhost Owner UI, README §7).
@@ -64,7 +66,7 @@ ALLOW_HTTP_LOOPBACK = "false"
 #   OWNER_ACTORS      owner handles, e.g. "me@mastodon.social, proj@hachyderm.io"
 #   TOKEN_MASTER_KEY  base64 of 32 random bytes; wraps every stored Mastodon token
 
-# The real database_id is pasted in after `make setup-db`. The test pool ignores
+# The deploy config is rendered from an ignored local profile. The test pool ignores
 # it and provisions a local SQLite database per test worker.
 [[d1_databases]]
 binding = "DB"
@@ -96,7 +98,8 @@ max_batch_timeout = 1
 required = ["OWNER_ACTORS", "TOKEN_MASTER_KEY"]
 
 [env.staging.vars]
-MCP_REDIRECT_URI = "https://chatgpt.com/connector/oauth/4ekooS3GkRFI"
+MCP_CLIENTS = "[]"
+MCP_REDIRECT_URI = ""
 ENVIRONMENT = "staging"
 OWNER_UI_ORIGIN = "https://goodbot.local"
 ALLOW_HTTP_LOOPBACK = "false"
@@ -104,5 +107,5 @@ ALLOW_HTTP_LOOPBACK = "false"
 [[env.staging.d1_databases]]
 binding = "DB"
 database_name = "good_bot_staging"
-database_id = "5ef8c4f5-87b9-4008-a0ed-571b0a42312b"
+database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"

@@ -1,0 +1,33 @@
+{
+  "slug": "mastodon-follow-recommendations",
+  "label": "Find people",
+  "heading": "Who is worth following on Mastodon?",
+  "description": "Review people who interacted with you. Filter busy accounts and boosts before asking your agent to recommend a follow, with a daily budget you control.",
+  "prompt": "Who has interacted with my posts lately? Recommend at most one person.",
+  "answer": "I’d follow Nia",
+  "body": "Nia replied to your repair post with a useful test for a failing switch. Her recent writing includes a teardown and two thoughtful exchanges about fixing old radios. You don’t follow her on this account.",
+  "quote": [
+    "Nia · @nia@repair.example",
+    "Before replacing the switch, I checked continuity with the power disconnected. The fault was in the lead."
+  ],
+  "calls": [
+    "follow_review · status",
+    "follow_review · next",
+    "follow_review · save a private recommendation"
+  ],
+  "sections": [
+    [
+      "Start with interactions",
+      "Enable Discover people for an account. The Worker collects recent likes, boosts, follows, replies and mentions. It checks relationships and excludes people already followed on that account."
+    ],
+    [
+      "Spend reviews deliberately",
+      "Use People to tune activity, language, original posts and posting frequency. The default allowance is three reviews per Eastern day across all linked accounts. Automatic checks do not spend a review."
+    ],
+    [
+      "Keep the decision",
+      "With the Secretary role, ask your agent to save a follow, wait or skip verdict and a short reason. A later chat can read that history. You make the actual follow in Mastodon."
+    ]
+  ],
+  "demo": true
+}

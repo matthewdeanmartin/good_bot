@@ -408,7 +408,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
     c.json({
       grants: (
         await c.env.DB.prepare(
-          'SELECT id,audience,role,created_at,calls FROM mcp_grants WHERE owner=? AND access_hash IS NOT NULL AND expires_at>? ORDER BY created_at DESC',
+          'SELECT id,client_id,audience,role,created_at,calls FROM mcp_grants WHERE owner=? AND access_hash IS NOT NULL AND expires_at>? ORDER BY created_at DESC',
         )
           .bind(c.var.session.owner, deps.now())
           .all()

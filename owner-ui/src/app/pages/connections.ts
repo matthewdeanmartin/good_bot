@@ -15,7 +15,7 @@ import { SessionStore } from '../core/session.store';
   template: `
     @if (query) {
       <h2>Authorize Dot</h2>
-      <p>Allow the good_bot_dot client to use {{ resource }}? It will return to {{ callback }}.</p>
+      <p>Allow the {{ client }} client to use {{ resource }}? It will return to {{ callback }}.</p>
       @if (resource?.endsWith('/mcp/look')) {
         <p>Dot starts with read-only access. You can change its role later in Dot connections.</p>
       }
@@ -52,7 +52,7 @@ import { SessionStore } from '../core/session.store';
       }
       @for (grant of grants(); track grant.id) {
         <div class="panel">
-          <strong>{{ grant.audience }}</strong>
+          <strong>{{ grant.client_id }} · {{ grant.audience }}</strong>
           <p>{{ grant.calls }} authenticated requests · Authorized {{ date(grant.created_at) }}</p>
           @if (grant.audience.endsWith('/mcp/look') && grant.role) {
             <label class="usa-label" [for]="'role-' + grant.id"
@@ -119,6 +119,7 @@ export class ConnectionsPage implements OnInit {
   private readonly router = inject(Router);
   private readonly sessions = inject(SessionStore);
   readonly query = this.browser.search().slice(1);
+  readonly client = new URLSearchParams(this.query).get('client_id');
   readonly resource = new URLSearchParams(this.query).get('resource');
   readonly callback = new URLSearchParams(this.query).get('redirect_uri');
   readonly grants = signal<Grant[]>([]);

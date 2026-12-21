@@ -1,0 +1,29 @@
+{
+  "slug": "mastodon-bookmarks",
+  "label": "Saved posts",
+  "heading": "Catch up on Mastodon bookmarks",
+  "description": "Turn saved Mastodon posts into a short reading list. Follow bookmark cursors and let your agent choose which long posts deserve a deeper read.",
+  "prompt": "Which of my bookmarks are worth reopening this weekend?",
+  "answer": "Start with the field guide",
+  "body": "You saved a guide to photographing moths and a long equipment comparison. The guide opens with a setup you can try using a sheet and a lamp. I’d read that first and leave the gear review for later.",
+  "quote": [
+    "Sol · @sol@field.example",
+    "One photo of the whole moth and one of the wing pattern will help you compare sightings."
+  ],
+  "calls": ["read · bookmarks", "read · next bookmark page", "read · remaining field guide text"],
+  "sections": [
+    [
+      "Pick an account",
+      "Ask for saved posts from a specific account. Keep the results in a private chat. Even a public post can reveal a private interest when it appears in your bookmarks."
+    ],
+    [
+      "Follow the cursor",
+      "Each call can return up to four bookmarks. Ask for a maximum number of pages. Continue using the same filters while coverage.has_more is true and the cursor advances."
+    ],
+    [
+      "Expand one useful post",
+      "When more_text is true, ask the agent to read the remainder once. Request the complete post again if the author has edited it."
+    ]
+  ],
+  "demo": true
+}

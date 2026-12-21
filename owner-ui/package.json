@@ -10,7 +10,7 @@
     "build": "npm run theme && ng build",
     "test": "npm run theme && ng test --watch=false",
     "test:watch": "npm run theme && ng test",
-    "lint": "ng lint --max-warnings 0",
+    "lint": "npm run theme && ng lint --max-warnings 0",
     "typecheck": "npm run theme && tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.spec.json --noEmit && tsc -p tsconfig.stories.json --noEmit",
     "check": "npm run lint && npm run typecheck && npm run test && npm run build && npm run storybook:build"
   },

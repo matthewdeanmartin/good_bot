@@ -16,7 +16,7 @@ import { sha256Hex } from '../util/b64';
 import { catalogue, look } from './look';
 import { secretaryCatalogue, secretary } from './secretary';
 import type { connections } from './oauth';
-import { resource } from './oauth';
+import { resource, activeClient, clients } from './oauth';
 import { Refusal, packet } from './format';
 import { followReview } from './follow-review';
 import { inboxTool } from './attention';
@@ -47,9 +47,11 @@ export function mcpRoutes(deps: Deps) {
     const grant =
       hash &&
       (await c.env.DB.prepare(
-        'UPDATE mcp_grants SET calls=calls+1 WHERE owner=? AND audience=? AND access_hash=? AND access_until>? RETURNING id,owner',
+        'UPDATE mcp_grants SET calls=calls+1 WHERE owner=? AND audience=? AND access_hash=? AND access_until>? AND ' +
+          activeClient +
+          ' RETURNING id,owner',
       )
-        .bind(OWNER_ID, audience, hash, deps.now())
+        .bind(OWNER_ID, audience, hash, deps.now(), JSON.stringify(clients(c.env)))
         .first<{ id: string; owner: string }>());
     const challenge =
       'Bearer resource_metadata="' +
@@ -120,9 +122,10 @@ export function mcpRoutes(deps: Deps) {
         if (target === 'unknown') throw new Refusal('forbidden_by_policy');
         // A client can cache tools or send multiple calls. Recheck at dispatch.
         const current = await c.env.DB.prepare(
-          'SELECT role FROM mcp_grants WHERE id=? AND owner=? AND audience=? AND access_hash=? AND access_until>?',
+          'SELECT role FROM mcp_grants WHERE id=? AND owner=? AND audience=? AND access_hash=? AND access_until>? AND ' +
+            activeClient,
         )
-          .bind(grant.id, grant.owner, audience, hash, deps.now())
+          .bind(grant.id, grant.owner, audience, hash, deps.now(), JSON.stringify(clients(c.env)))
           .first<{ role: (typeof connections)[number] }>();
         if (!current) throw new Refusal('invalid_token');
         const role = connection === 'look' ? current.role : connection;

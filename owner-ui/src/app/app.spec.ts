@@ -21,14 +21,14 @@ it('opens deployment help without a session or a Worker', async () => {
   const [staging, production] = page.querySelectorAll('input');
   production!.click();
   harness.detectChanges();
-  expect(page.textContent).toContain('[[d1_databases]]');
+  expect(page.textContent).toContain('make setup-db');
   expect(page.textContent).not.toContain('make deploy ENV=staging');
   expect(
     [...page.querySelectorAll('pre')].some((p) => p.textContent.trim() === 'make deploy'),
   ).toBe(true);
   staging!.click();
   harness.detectChanges();
-  expect(page.textContent).toContain('[[env.staging.d1_databases]]');
+  expect(page.textContent).toContain('make provision ENV=staging');
 });
 it('protects bundled owner sections', () => {
   for (const path of ['courier', 'control', 'accounts', 'people', 'sign-in']) {

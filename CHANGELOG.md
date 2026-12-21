@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Review up to three people per day across opted-in accounts, with private verdicts, reasons and an editable rubric in Good Bot 0.9.0.
 - Screen recent interactions before Dot reviews them, with owner filters, exceptions and a shared daily budget in People.
 - Link public posts, page through saved posts with an explicit continuation flag and expand long previews on demand.
+- Personal Cloudflare setup with multiple OAuth clients, a portable local console and a standalone product site with fictional demos and agent guides.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.

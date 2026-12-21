@@ -43,12 +43,22 @@ KACLM := uvx --from keepachangelog-manager-fork==6.10.1 kaclm
 # Worker secrets, set with `make secrets`. Each arrives in the sprint noted.
 SECRETS := OWNER_ACTORS TOKEN_MASTER_KEY
 
+PROFILE = wrangler.$(ENV_NAME).local.toml
+REMOTE = --config $(PROFILE) $(ENV_FLAG)
+
 .PHONY: help
 help:
+	@echo "    make personal-install      Install only Worker and local console dependencies"
+	@echo "    make provision ENV=staging Create D1 and queue, configure client registrations"
+	@echo "    make configure ENV=staging Edit local deployment settings for existing resources"
+	@echo "    make profile / profile-check   Render private configuration / dry run (set ENV)"
+	@echo "    make personal-deploy ENV=staging   Deploy a personal staging instance"
+	@echo "    make portable             Serve the console at https://localhost:8443"
+	@echo "    make web / web-preview / web-test   Build, serve or test the public site"
 	@echo "    make cf-login / cf-whoami   Sign in to Wrangler or check the Cloudflare account"
 	@echo "    make site-build / site / site-api   Build, serve goodbot.local and run its local Worker"
 	@echo "    make test-site         Test the local HTTPS session proxy"
-	@echo "    make site-host         Map goodbot.local on Windows (administrator Git Bash)"
+	@echo "    make site-host         Optional hosts entry for goodbot.local (requires privileges)"
 	@echo "    make site-cert         Issue local mkcert certificate for goodbot.local"
 	@echo "good_bot targets (add ENV=staging to act on staging)"
 	@echo ""
@@ -87,7 +97,7 @@ help:
 	@echo ""
 	@echo "  Cloudflare (ENV=staging or production by default)"
 	@echo "    make deploy-check      Dry-run deploy of both environments (no upload)"
-	@echo "    make setup-db          Create the D1 database for ENV (paste the id into wrangler.toml)"
+	@echo "    make setup-db          Create the D1 database for ENV (use the id with make configure)"
 	@echo "    make setup-queue       Create the prep queue for ENV"
 	@echo "    make poll-local        Trigger one prep tick on the local development Worker"
 	@echo "    make d1-migrate        Apply migrations to the remote D1 for ENV"
@@ -106,7 +116,7 @@ install:
 # --- quality gates ---------------------------------------------------------
 
 .PHONY: check
-check: test-site fmt-check changelog-check lint-actions check-worker check-owner-ui check-harness
+check: test-site web-test fmt-check changelog-check lint-actions check-worker check-owner-ui check-harness
 	@echo "make check: all gates passed"
 
 .PHONY: check-worker check-owner-ui check-harness
@@ -189,10 +199,10 @@ site-host:
 	@node scripts/site-host.mjs
 site-cert:
 	mkdir -p .run
-	mkcert -cert-file .run/site.pem -key-file .run/site.key goodbot.local 127.0.0.2
+	mkcert -cert-file .run/site.pem -key-file .run/site.key localhost goodbot.local 127.0.0.2
 .PHONY: test-site
 test-site:
-	node --test scripts/owner-proxy.test.mjs
+	node --test scripts/*.test.mjs
 .PHONY: theme storybook storybook-build
 theme:
 	cd $(UI) && npm run theme
@@ -225,6 +235,34 @@ d1-migrate-local:
 clean:
 	rm -rf $(UI)/dist $(UI)/.angular $(UI)/coverage $(WORKER)/coverage $(WORKER)/.wrangler/deploy-check* $(HARNESS)/coverage $(HARNESS)/.run
 
+# --- Personal installations and public site
+.PHONY: personal-install provision configure profile profile-check personal-deploy portable web web-preview web-test
+personal-install:
+	cd worker && npm ci
+	cd owner-ui && npm ci
+provision:
+	@test "$(ENV)" = staging || { echo 'Use make provision ENV=staging'; exit 2; }
+	node scripts/self-host.mjs provision staging
+configure:
+	node scripts/self-host.mjs configure $(ENV_NAME)
+profile:
+	node scripts/self-host.mjs render $(ENV_NAME)
+profile-check: profile
+	cd worker && npx wrangler deploy --dry-run $(REMOTE)
+personal-deploy: profile-check
+	@test "$(ENV)" = staging || { echo 'Personal deploy requires ENV=staging'; exit 2; }
+	cd worker && npm run typecheck && npm run lint && npm run test:coverage
+	cd owner-ui && npm run typecheck && npm test
+	$(publish_worker)
+portable:
+	node scripts/site.mjs --portable
+web:
+	node web/build.mjs
+web-preview: web
+	node web/preview.mjs
+web-test:
+	node --test web/build.test.mjs
+
 # --- Cloudflare ------------------------------------------------------------
 
 .PHONY: cf-login cf-whoami deploy-check setup-db d1-migrate secrets secrets-list deploy tail
@@ -240,18 +278,21 @@ setup-queue:
 poll-local:
 	curl --fail --silent --show-error 'http://127.0.0.1:8787/cdn-cgi/handler/scheduled'
 setup-db:
-	@echo "Creating D1 database $(DB_NAME) for $(ENV_NAME). Paste the printed database_id into worker/wrangler.toml."
-	cd $(WORKER) && npx wrangler d1 create $(DB_NAME)
-d1-migrate:
-	cd $(WORKER) && npx wrangler d1 migrations apply $(DB_NAME) --remote $(ENV_FLAG)
+	@echo "Creating D1 database $(DB_NAME) for $(ENV_NAME). Run make configure with the same ENV afterwards."
+	cd $(WORKER) && npx wrangler d1 create $(DB_NAME) --no-update-config
+d1-migrate: profile
+	cd $(WORKER) && npx wrangler d1 migrations apply $(DB_NAME) --remote $(REMOTE)
 secrets:
 	@echo "Setting secrets on $(ENV_NAME). Wrangler prompts for each value; nothing is echoed or stored here."
 	@for s in $(SECRETS); do (cd $(WORKER) && npx wrangler secret put $$s $(ENV_FLAG)) || exit 1; done
 secrets-list:
 	cd $(WORKER) && npx wrangler secret list $(ENV_FLAG)
-deploy: check
+define publish_worker
 	@echo "Deploying to $(ENV_NAME)"
-	cd $(WORKER) && npx wrangler d1 migrations apply $(DB_NAME) --remote $(ENV_FLAG)
-	cd $(WORKER) && npx wrangler deploy $(ENV_FLAG)
+	cd $(WORKER) && npx wrangler d1 migrations apply $(DB_NAME) --remote $(REMOTE)
+	cd $(WORKER) && npx wrangler deploy $(REMOTE)
+endef
+deploy: check profile
+	$(publish_worker)
 tail:
 	cd $(WORKER) && npx wrangler tail $(ENV_FLAG)

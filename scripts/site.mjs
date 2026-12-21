@@ -2,6 +2,8 @@ import { createServer } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { extname } from 'node:path';
 import { proxyOwner } from './owner-proxy.mjs';
+const portable = process.argv.includes('--portable');
+const hosts = portable ? ['localhost:8443'] : ['goodbot.local', '127.0.0.2'];
 const folder = '.run/owner-ui/browser/';
 const mime = {
   '.js': 'text/javascript',
@@ -13,19 +15,12 @@ const mime = {
 createServer(
   { key: readFileSync('.run/site.key'), cert: readFileSync('.run/site.pem') },
   (req, res) => {
-    if (
-      ['goodbot.local', '127.0.0.2'].includes(req.headers.host) &&
-      req.url.startsWith('/owner/')
-    ) {
+    if (hosts.includes(req.headers.host) && req.url.startsWith('/owner/')) {
       void proxyOwner(req, res, () => readFileSync('.run/owner-ui/api-origin', 'utf8'));
       return;
     }
     const file = req.url.split('?')[0].slice(1);
-    if (
-      !['goodbot.local', '127.0.0.2'].includes(req.headers.host) ||
-      req.method !== 'GET' ||
-      !/^[\w.-]*$/.test(file)
-    ) {
+    if (!hosts.includes(req.headers.host) || req.method !== 'GET' || !/^[\w.-]*$/.test(file)) {
       res.writeHead(403).end();
       return;
     }
@@ -46,4 +41,6 @@ createServer(
       res.writeHead(404).end();
     }
   },
-).listen(443, '127.0.0.2', () => console.log('https://goodbot.local'));
+).listen(portable ? 8443 : 443, portable ? '127.0.0.1' : '127.0.0.2', () =>
+  console.log('https://' + hosts[0]),
+);

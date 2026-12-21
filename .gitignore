@@ -60,3 +60,6 @@ desktop.ini
 *.swp
 *~
 tempCodeRunnerFile.py
+
+# Rendered by make configure from private per-installation settings
+worker/wrangler.*.local.toml
