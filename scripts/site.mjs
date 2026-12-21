@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { extname } from 'node:path';
 import { proxyOwner } from './owner-proxy.mjs';
 const portable = process.argv.includes('--portable');
-const hosts = portable ? ['localhost:8443'] : ['goodbot.local', '127.0.0.2'];
+const hosts = portable ? ['goodbot.localhost:8843'] : ['goodbot.local', '127.0.0.2'];
 const folder = '.run/owner-ui/browser/';
 const mime = {
   '.js': 'text/javascript',
@@ -41,6 +41,6 @@ createServer(
       res.writeHead(404).end();
     }
   },
-).listen(portable ? 8443 : 443, portable ? '127.0.0.1' : '127.0.0.2', () =>
+).listen(portable ? 8843 : 443, portable ? '127.0.0.1' : '127.0.0.2', () =>
   console.log('https://' + hosts[0]),
 );

@@ -6,7 +6,7 @@ import { createdId, render, validate } from './self-host.mjs';
 const template = readFileSync('worker/wrangler.toml', 'utf8');
 const databaseId = '11111111-1111-1111-1111-111111111111';
 const client = { id: 'reader', callback: 'https://agent.example/finish?name=$&' };
-const profile = { databaseId, console: 'https://localhost:8443', clients: [client] };
+const profile = { databaseId, console: 'https://goodbot.localhost:8843', clients: [client] };
 test('repository template has no personal bindings and a profile only affects its environment', () => {
   assert.equal(template.match(/database_id = "00000000-0000-0000-0000-000000000000"/g)?.length, 2);
   assert.equal(template.match(/MCP_CLIENTS = "\[\]"/g)?.length, 2);

@@ -53,7 +53,7 @@ help:
 	@echo "    make configure ENV=staging Edit local deployment settings for existing resources"
 	@echo "    make profile / profile-check   Render private configuration / dry run (set ENV)"
 	@echo "    make personal-deploy ENV=staging   Deploy a personal staging instance"
-	@echo "    make portable             Serve the console at https://localhost:8443"
+	@echo "    make portable             Serve the console at https://goodbot.localhost:8843"
 	@echo "    make web / web-preview / web-test   Build, serve or test the public site"
 	@echo "    make cf-login / cf-whoami   Sign in to Wrangler or check the Cloudflare account"
 	@echo "    make site-build / site / site-api   Build, serve goodbot.local and run its local Worker"
@@ -199,7 +199,7 @@ site-host:
 	@node scripts/site-host.mjs
 site-cert:
 	mkdir -p .run
-	mkcert -cert-file .run/site.pem -key-file .run/site.key localhost goodbot.local 127.0.0.2
+	mkcert -cert-file .run/site.pem -key-file .run/site.key goodbot.localhost goodbot.local 127.0.0.2
 .PHONY: test-site
 test-site:
 	node --test scripts/*.test.mjs

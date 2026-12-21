@@ -107,38 +107,41 @@ describe('OwnerApi', () => {
     http.verify();
   });
 
-  it('verifies HTTPS identity across tabs and clears it on sign-out', async () => {
-    vi.spyOn(browser, 'origin').mockReturnValue('https://goodbot.local');
-    const api = TestBed.inject(OwnerApi);
-    const done = api.createSession('x.io', 'mastodon-token');
-    const login = http.expectOne('/owner/session');
-    expect(login.request.headers.get('X-Good-Bot-API')).toBe('http://api.test');
-    login.flush({ owner: 'me', expires_at: Date.now() / 1000 + 600 });
-    await done;
-    browser.session.clear();
-    const other = TestBed.runInInjectionContext(() => new SessionStore());
-    expect(other.session()).toBeNull();
-    const check = api.initialize();
-    http.expectOne('/owner/session').flush({ owner: 'me' });
-    await check;
-    const key = 'gb.session.http://api.test';
-    expect(browser.local.getItem(key)).not.toContain('token');
-    const list = api.listAccounts();
-    const req = http.expectOne('/owner/accounts');
-    expect(req.request.headers.has('Authorization')).toBe(false);
-    req.flush({ error: 'upstream_unauthorized' }, { status: 401, statusText: 'revoked' });
-    await expect(list).rejects.toBeInstanceOf(ApiError);
-    expect(TestBed.inject(SessionStore).signedIn()).toBe(true);
-    const out = api.signOut();
-    http.expectOne('/owner/session').flush(null);
-    await out;
-    window.dispatchEvent(new StorageEvent('storage', { key }));
-    http
-      .expectOne('/owner/session')
-      .flush({ error: 'no_session' }, { status: 401, statusText: 'expired' });
-    await tick();
-    expect(other.signedIn()).toBe(false);
-  });
+  it.each(['https://goodbot.local', 'https://goodbot.localhost:8843'])(
+    'verifies HTTPS identity across tabs and clears it on sign-out at %s',
+    async (origin) => {
+      vi.spyOn(browser, 'origin').mockReturnValue(origin);
+      const api = TestBed.inject(OwnerApi);
+      const done = api.createSession('x.io', 'mastodon-token');
+      const login = http.expectOne('/owner/session');
+      expect(login.request.headers.get('X-Good-Bot-API')).toBe('http://api.test');
+      login.flush({ owner: 'me', expires_at: Date.now() / 1000 + 600 });
+      await done;
+      browser.session.clear();
+      const other = TestBed.runInInjectionContext(() => new SessionStore());
+      expect(other.session()).toBeNull();
+      const check = api.initialize();
+      http.expectOne('/owner/session').flush({ owner: 'me' });
+      await check;
+      const key = 'gb.session.http://api.test';
+      expect(browser.local.getItem(key)).not.toContain('token');
+      const list = api.listAccounts();
+      const req = http.expectOne('/owner/accounts');
+      expect(req.request.headers.has('Authorization')).toBe(false);
+      req.flush({ error: 'upstream_unauthorized' }, { status: 401, statusText: 'revoked' });
+      await expect(list).rejects.toBeInstanceOf(ApiError);
+      expect(TestBed.inject(SessionStore).signedIn()).toBe(true);
+      const out = api.signOut();
+      http.expectOne('/owner/session').flush(null);
+      await out;
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+      http
+        .expectOne('/owner/session')
+        .flush({ error: 'no_session' }, { status: 401, statusText: 'expired' });
+      await tick();
+      expect(other.signedIn()).toBe(false);
+    },
+  );
 
   it('recovers the cookie without storage, ignores stale display data and retries outages', async () => {
     vi.spyOn(browser, 'origin').mockReturnValue('https://goodbot.local');

@@ -28,7 +28,7 @@ test('publishable HTML, local links, agent docs and sitemap agree', (t) => {
     assert.equal(html.match(/<h1>/g)?.length, 1);
     assert.doesNotMatch(
       html,
-      /undefined|\.workers\.dev|goodbot\.local|@[\w.-]+@(?![\w.-]+\.example\b)|\/connector\/oauth\/|acct_[\w-]{10,}/i,
+      /undefined|\.workers\.dev|goodbot\.local\b|@[\w.-]+@(?![\w.-]+\.example\b)|\/connector\/oauth\/|acct_[\w-]{10,}/i,
     );
     titles.add(html.match(/<title>([^<]+)</)[1]);
     descriptions.add(html.match(/name="description" content="([^"]+)"/)[1]);

@@ -8,7 +8,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export function validate(profile) {
   if (!uuid.test(profile.databaseId) || profile.databaseId === empty)
     throw Error('Enter the D1 database UUID printed by Wrangler.');
-  if (!['https://localhost:8443', 'https://goodbot.local'].includes(profile.console))
+  if (!['https://goodbot.localhost:8843', 'https://goodbot.local'].includes(profile.console))
     throw Error('Unknown local console URL.');
   if (!Array.isArray(profile.clients) || profile.clients.length > 32)
     throw Error('Expected up to 32 clients.');
@@ -104,7 +104,7 @@ async function main() {
         )
           throw Error('Cancelled.');
         id = createdId(run('d1', 'create', db, '--no-update-config'));
-        profile = { databaseId: id, console: 'https://localhost:8443', clients: [] };
+        profile = { databaseId: id, console: 'https://goodbot.localhost:8843', clients: [] };
         writeFileSync(file, JSON.stringify(profile, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
         console.log(
           'Saved ' +
@@ -115,7 +115,10 @@ async function main() {
       } else {
         id = await ask('D1 UUID for ' + env, id);
       }
-      const origin = await ask('Local console URL', previous?.console ?? 'https://localhost:8443');
+      const origin = await ask(
+        'Local console URL',
+        previous?.console ?? 'https://goodbot.localhost:8843',
+      );
       const clients = [...(previous?.clients ?? [])];
       console.log('Registered client IDs:', clients.map((c) => c.id).join(', ') || 'none');
       for (;;) {

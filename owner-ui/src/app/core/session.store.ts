@@ -15,7 +15,7 @@ export interface OwnerSession {
 export class SessionStore {
   private readonly browser = inject(Browser);
   readonly proxied = [
-    'https://localhost:8443',
+    'https://goodbot.localhost:8843',
     'https://goodbot.local',
     'https://127.0.0.2',
   ].includes(this.browser.origin());

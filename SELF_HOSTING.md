@@ -31,7 +31,7 @@ make provision ENV=staging
 ```
 
 Review the account and type staging to create one D1 database and queue.
-Accept https://localhost:8443 to avoid editing hosts or binding a privileged
+Accept https://goodbot.localhost:8843 to avoid editing hosts or binding a privileged
 port. Press Enter at the client prompt if your agent has no callback yet.
 An empty client list allows discovery but keeps authorization disabled.
 The settings are in worker/.run/staging.json. Back up this ignored file.
@@ -74,7 +74,8 @@ make site-build WORKER_ORIGIN=https://your-worker.example
 make portable
 ```
 
-Open https://localhost:8443 and sign in with your owner handle. Choose Accounts
+Open https://goodbot.localhost:8843 in a browser that resolves .localhost
+subdomains locally, such as Edge. Sign in with your owner handle. Choose Accounts
 and connect a Mastodon account with optional permissions off. Signing in only
 establishes who administers the installation. Connecting an account separately
 allows the Worker to use its Mastodon token. A browser session lasts up to a year.

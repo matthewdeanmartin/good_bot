@@ -92,7 +92,7 @@ make setup-db{{ flag }}
 make setup-queue{{ flag }}
 make configure{{ flag }}</pre>
       <p>
-        Use <code>https://localhost:8443</code> for the portable console or
+        Use <code>https://goodbot.localhost:8843</code> for the portable console or
         <code>https://goodbot.local</code> for the named site. Register each client ID with its
         exact HTTPS OAuth callback. Leave the client list empty to disable agent authorization. Use
         <code>make configure{{ flag }}</code> and redeploy to change it.
@@ -140,8 +140,8 @@ make secrets-list{{ flag }}</pre>
       <p>
         If the site is already running, reload this page and check the API address above. Otherwise
         trust your local mkcert CA, run <code>make site-cert</code> and start
-        <code>make portable</code> for https://localhost:8443 or <code>make site</code> for the
-        named site. Sign in at the origin you configured. Enroll accounts separately in each
+        <code>make portable</code> for https://goodbot.localhost:8843 or <code>make site</code> for
+        the named site. Sign in at the origin you configured. Enroll accounts separately in each
         environment. Start read-only and verify search and grant revocation before allowing Dot to
         send messages.
       </p>

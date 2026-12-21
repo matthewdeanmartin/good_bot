@@ -19,7 +19,7 @@
     ],
     [
       "Open the console",
-      "Use the portable HTTPS console on localhost port 8443. Connect an account, register your agent’s exact callback and start with Look. Keep the installation guide handy for updates and recovery."
+      "Use the portable HTTPS console on goodbot.localhost port 8843. Connect an account, register your agent’s exact callback and start with Look. Keep the installation guide handy for updates and recovery."
     ]
   ],
   "demo": false
