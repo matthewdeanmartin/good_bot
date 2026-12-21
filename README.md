@@ -1,5 +1,11 @@
 # good_bot
 
+Good bot is a MCP server for your Mastodon accounts. Good bot does not have the machinery to write public messages, talk to stranger or reply to strangers. It can only send you private DMs. It can do many other useful tasks.
+
+Good bot does not contribute to the dead internet. Good bot doesn't need to know if you are pro AI or anti AI because good bot is incapable of talking to you. Unless you install good bot on your OpenAI Dot account or other similar MCP capable agent.
+
+## Links
+
 [Self-host Good Bot](SELF_HOSTING.md) · [Product site and documentation](web/README.md) · [MIT license](LICENSE) · [Example workflows](spec/use_case_journey.md) · [25 secretary and courier jobs](spec/secretary_courier_use_cases.md)
 
 Dot's Mastodon secretary, behind a policy facade. Dot (the owner's OpenAI agent)
