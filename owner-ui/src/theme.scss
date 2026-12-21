@@ -9,6 +9,7 @@
 @use 'usa-skipnav';
 @use 'usa-button';
 @use 'usa-alert';
+@use 'usa-accordion';
 @use 'usa-tag';
 @use 'usa-table';
 @use 'usa-label';
@@ -249,20 +250,12 @@ p {
   max-width: 40rem;
   margin: 1rem auto;
 }
-app-help article {
-  max-width: 48rem;
-  margin: auto;
-}
 app-help pre {
+  white-space: pre-wrap;
   background: usa.color('primary-darker');
   color: white;
   padding: 1rem;
   overflow: auto;
-}
-app-help summary {
-  cursor: pointer;
-  font-weight: 700;
-  padding-block: 0.5rem;
 }
 app-help fieldset {
   display: flex;

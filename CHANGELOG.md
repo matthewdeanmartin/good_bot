@@ -57,3 +57,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Explain Courier account setup, show who can receive copies and hide the empty account selector.
 - Keep new owner logins for 365 days without an inactivity timeout. Dot authorization stays separate.
 - Remember polling batch sizes per account and stream, start at 10 items, and show successful smaller retries in Audit.
+- Moved public Help into the owner console menu and aligned the setup guide with other tabs. Publish the standalone product site through GitHub Pages when its inputs change.

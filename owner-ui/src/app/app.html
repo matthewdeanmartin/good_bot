@@ -15,7 +15,6 @@
       >Good Bot <span>Owner console</span>
     </h1>
     <div class="actions">
-      <a class="usa-link" routerLink="/help">Help</a>
       @if (sessions.session(); as s) {
         <span role="status"
           >Signed in as <strong>{{ s.owner }}</strong>
@@ -38,19 +37,17 @@
       }
     </div>
   </div>
-  @if (sessions.signedIn()) {
-    <nav aria-label="Owner sections">
-      <ul class="wrap">
-        @for (item of nav; track item.path) {
-          <li>
-            <a [routerLink]="item.path" routerLinkActive="active" ariaCurrentWhenActive="page">{{
-              item.label
-            }}</a>
-          </li>
-        }
-      </ul>
-    </nav>
-  }
+  <nav aria-label="Owner console">
+    <ul class="wrap">
+      @for (item of nav(); track item.path) {
+        <li>
+          <a [routerLink]="item.path" routerLinkActive="active" ariaCurrentWhenActive="page">{{
+            item.label
+          }}</a>
+        </li>
+      }
+    </ul>
+  </nav>
 </header>
 <main class="wrap" id="content" tabindex="-1" #main>
   @if (navigating()) {

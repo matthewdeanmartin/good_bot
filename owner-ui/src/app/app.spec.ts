@@ -17,7 +17,13 @@ it('opens deployment help without a session or a Worker', async () => {
   expect(page.querySelector('h2')?.textContent).toContain('Cloudflare');
   expect(page.textContent).toContain('make deploy ENV=staging');
   expect(page.textContent).toContain('OWNER_ACTORS');
-  expect(page.querySelector('a')?.getAttribute('href')).toBe('/');
+  const topic = page.querySelector<HTMLButtonElement>('.usa-accordion__button')!;
+  const answer = page.querySelector<HTMLElement>('#' + topic.getAttribute('aria-controls')!)!;
+  expect(answer.hidden).toBe(true);
+  topic.click();
+  harness.detectChanges();
+  expect(topic.getAttribute('aria-expanded')).toBe('true');
+  expect(answer.hidden).toBe(false);
   const [staging, production] = page.querySelectorAll('input');
   production!.click();
   harness.detectChanges();
@@ -62,8 +68,10 @@ describe('App shell', () => {
     const el = await render();
     expect(el.querySelector('h1')?.textContent).toContain('Good Bot Owner console');
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Not signed in');
-    expect(el.querySelector('nav')).toBeNull();
-    expect(el.querySelector('header a')?.getAttribute('href')).toBe('/help');
+    expect(Array.from(el.querySelectorAll('nav a'), (link) => link.getAttribute('href'))).toEqual([
+      '/sign-in',
+      '/help',
+    ]);
   });
 
   it('shows the owner, the navigation, and signs out', async () => {
@@ -75,7 +83,7 @@ describe('App shell', () => {
     const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     const el = await render();
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Signed in as me@x.io');
-    expect(el.querySelector('header a')?.getAttribute('href')).toBe('/help');
+    expect(el.querySelectorAll('header a[href="/help"]')).toHaveLength(1);
     const labels = Array.from(el.querySelectorAll('nav li > a, nav li > span')).map((n) =>
       n.textContent.trim(),
     );
@@ -86,6 +94,7 @@ describe('App shell', () => {
       'People',
       'Audit',
       'Control',
+      'Help',
     ]);
     expect(el.querySelector('nav a')?.getAttribute('href')).toBe('/accounts');
     el.querySelector<HTMLButtonElement>('header button')!.click();
@@ -123,6 +132,7 @@ describe('App shell', () => {
     await router.navigateByUrl('/help');
     await f.whenStable();
     expect(el.querySelector('[role=alert]')).toBeNull();
+    expect(el.querySelector('nav a[aria-current="page"]')?.textContent.trim()).toBe('Help');
     TestBed.inject(Problems).handleError();
     await f.whenStable();
     expect(el.querySelector('[role=alert]')?.textContent).toContain('Reload');

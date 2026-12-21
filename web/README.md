@@ -28,3 +28,16 @@ robots.txt, llms.txt and llms-full.txt from the same sources.
 For subdirectory deployments the domain owner controls root /robots.txt.
 Submit the deployed sitemap directly and link the project-scoped agent index
 when the site is live. There is no tracking or third-party content.
+
+## Publishing on GitHub Pages
+
+[Publish product site](../.github/workflows/pages.yml) builds and publishes
+on pushes to main that change the content, generator, CSS, JavaScript, SVG
+assets or Pages workflow. Update its paths if you add another build input.
+Editing documentation, tests, the preview server, the Angular console or the
+Worker alone does not trigger Pages. The repository's regular CI runs separately.
+
+The build runs `make web-test web` without installing project dependencies.
+Only web/dist is uploaded. The deploy job has Pages and OIDC permissions
+and uses the github-pages environment. For a retry, run **Publish product
+site** from the Actions tab on main. No Cloudflare deployment is involved.

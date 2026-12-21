@@ -6,7 +6,7 @@ Good bot does not contribute to the dead internet. Good bot doesn't need to know
 
 ## Links
 
-[Self-host Good Bot](SELF_HOSTING.md) · [Product site and documentation](web/README.md) · [MIT license](LICENSE) · [Example workflows](spec/use_case_journey.md) · [25 secretary and courier jobs](spec/secretary_courier_use_cases.md)
+[Self-host Good Bot](SELF_HOSTING.md) · [Product site](https://matthewdeanmartin.github.io/good_bot/) · [Edit the site](web/README.md) · [MIT license](LICENSE) · [Example workflows](spec/use_case_journey.md) · [25 secretary and courier jobs](spec/secretary_courier_use_cases.md)
 
 Dot's Mastodon secretary, behind a policy facade. Dot (the owner's OpenAI agent)
 never holds a Mastodon token: every call goes through good_bot, which asks *who
@@ -135,7 +135,7 @@ Real-instance behavior and agent interoperability still need qualification.
 | `worker/` | Cloudflare Worker with Hono, D1, the owner API and one role-managed MCP connection plus legacy endpoints |
 | `owner-ui/` | Owner UI: Angular 22, served on localhost only |
 | `harness/` | Multi-origin `mastodon_mock` fixtures (base: 3 owned accounts on 2 origins; scale: 20 on 3) and the injection corpus |
-| `.github/` | CI (`ci.yml`), workflow lint (`workflow-lint.yml`) and `actions.lock` |
+| `.github/` | CI (`ci.yml`), workflow lint (`workflow-lint.yml`), product site (`pages.yml`) and `actions.lock` |
 
 ## Quick start
 

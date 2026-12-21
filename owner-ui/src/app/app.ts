@@ -2,6 +2,7 @@ import { DatePipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   type ElementRef,
   inject,
   signal,
@@ -39,14 +40,19 @@ export class App {
   private readonly api = inject(OwnerApi);
   private readonly router = inject(Router);
   private readonly main = viewChild<ElementRef<HTMLElement>>('main');
-  protected readonly nav = [
-    { label: 'Accounts', path: '/accounts' },
-    { label: 'Dot connections', path: '/connections' },
-    { label: 'Courier account', path: '/courier' },
-    { label: 'People', path: '/people' },
-    { label: 'Audit', path: '/audit' },
-    { label: 'Control', path: '/control' },
-  ];
+  protected readonly nav = computed(() => [
+    ...(this.sessions.signedIn()
+      ? [
+          { label: 'Accounts', path: '/accounts' },
+          { label: 'Dot connections', path: '/connections' },
+          { label: 'Courier account', path: '/courier' },
+          { label: 'People', path: '/people' },
+          { label: 'Audit', path: '/audit' },
+          { label: 'Control', path: '/control' },
+        ]
+      : [{ label: 'Sign in', path: '/sign-in' }]),
+    { label: 'Help', path: '/help' },
+  ]);
   constructor() {
     this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
       if (event instanceof NavigationStart) {
