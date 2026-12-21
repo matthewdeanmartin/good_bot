@@ -88,11 +88,10 @@ const descriptions: Record<Name, string> = {
   accounts: 'List owned accounts by label. Pass the returned cursor for more.',
   read: 'Read home, bookmarks, follows (newest first), local, tag:name, list:name, account:ref or post:ref (600 chars). For more_text use rest:ref or full:ref. replies=self keeps self replies, none hides all. boosts=exclude. Repeat filters with cursor.',
   thread:
-    'Read linked posts around a status ref. mode=self follows only connected posts by its author. Follow parent_ref and created_at. Repeat ref and mode with cursor for more.',
-  who: 'Look up an account ref or handle and its relationships.',
+    'Read a discussion or connected author posts (mode=self). Repeat ref and mode with cursor.',
+  who: 'Profile and relationships including pending requests.',
   search: 'Search the selected instance for accounts, hashtags and indexed statuses.',
-  version:
-    'Report the running Good Bot version, build ID, build time and features. Compare build IDs to detect changes.',
+  version: 'Report version, build and features.',
 };
 export const catalogue = Object.entries(schemas).map(([name, schema]) => ({
   name,
@@ -151,6 +150,7 @@ export async function look(
           'paged_accounts',
           'feed_filters',
           'follow_notifications',
+          'courier_follow_requests',
           'bookmarks',
           'public_permalinks',
           'post_preview',
@@ -628,6 +628,8 @@ export async function look(
             via: a.label,
             following: rel['following'] === true,
             followed_by: rel['followed_by'] === true,
+            requested: typeof rel['requested'] === 'boolean' ? rel['requested'] : null,
+            requested_by: typeof rel['requested_by'] === 'boolean' ? rel['requested_by'] : null,
             muting: rel['muting'] === true,
             blocking: rel['blocking'] === true,
           })

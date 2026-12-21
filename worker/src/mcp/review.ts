@@ -152,6 +152,8 @@ export async function people(
           ...base,
           following: rel['following'] === true,
           followed_by: rel['followed_by'] === true,
+          requested: typeof rel['requested'] === 'boolean' ? rel['requested'] : null,
+          requested_by: typeof rel['requested_by'] === 'boolean' ? rel['requested_by'] : null,
           muting: rel['muting'] === true,
           blocking: rel['blocking'] === true,
           passed: passed.results.some((p) => p.remote_id === id),

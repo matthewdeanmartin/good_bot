@@ -28,7 +28,8 @@ interface Pending {
   verifier: string;
   host: string;
   scopes: string;
-  purpose: 'sign-in' | 'connect' | 'courier' | 'moderation' | 'repair' | 'follow';
+  purpose:
+    'sign-in' | 'connect' | 'courier' | 'courier-upgrade' | 'moderation' | 'repair' | 'follow';
   follow?: FollowPlan;
   repair?: RepairPlan;
   connect?: ConnectForm;
@@ -52,6 +53,7 @@ export type Completed =
   | {
       purpose: 'courier';
       upgrade: boolean;
+      approvals: boolean;
       instance: Instance;
       accessToken: string;
       client: AppCredentials;
@@ -86,19 +88,20 @@ export class MastodonOAuth {
     return `${this.browser.origin()}/callback`;
   }
 
-  async beginCourier(host: string, upgrade = false): Promise<void> {
+  async beginCourier(host: string, moderation = false, approvals = false): Promise<void> {
     await this.begin(
       host,
       [
         'read:accounts',
         'read:follows',
         'read:notifications',
-        ...(upgrade ? ['read:search'] : []),
+        ...(moderation ? ['read:search'] : []),
         'read:statuses',
-        ...(upgrade ? ['write:mutes'] : []),
+        ...(approvals ? ['write:follows'] : []),
+        ...(moderation ? ['write:mutes'] : []),
         'write:statuses',
       ],
-      upgrade ? 'moderation' : 'courier',
+      moderation || approvals ? 'courier-upgrade' : 'courier',
     );
   }
 
@@ -312,10 +315,15 @@ export class MastodonOAuth {
         accessToken: token.access_token,
         client,
       };
-    if (pending.purpose === 'courier' || pending.purpose === 'moderation')
+    if (
+      pending.purpose === 'courier' ||
+      pending.purpose === 'courier-upgrade' ||
+      pending.purpose === 'moderation'
+    )
       return {
         purpose: 'courier',
-        upgrade: pending.purpose === 'moderation',
+        upgrade: pending.purpose !== 'courier',
+        approvals: pending.scopes.split(' ').includes('write:follows'),
         instance,
         accessToken: token.access_token,
         client,

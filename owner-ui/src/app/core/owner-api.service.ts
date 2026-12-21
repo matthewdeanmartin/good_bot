@@ -70,6 +70,7 @@ export interface MissingFollow {
 }
 export interface CourierState {
   moderation?: boolean;
+  approvals?: boolean;
   missing?: MissingFollow[];
   paused: boolean;
   ready: boolean;

@@ -239,6 +239,8 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
         'item',
         'contacts',
         'courier_status',
+        'courier_follow_requests',
+        'courier_approve_follow',
         'inbox',
         'message',
         'reply',
@@ -275,6 +277,8 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
       'item',
       'contacts',
       'courier_status',
+      'courier_follow_requests',
+      'courier_approve_follow',
       'inbox',
       'message',
       'reply',
@@ -284,7 +288,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     ]);
     const serverInfo = await client.callTool({ name: 'server_info', arguments: {} });
     expect(serverInfo.structuredContent).toMatchObject({
-      rows: [{ connection: 'look', version: '0.12.0', endpoint: '/mcp/look' }],
+      rows: [{ connection: 'look', version: '0.13.0', endpoint: '/mcp/look' }],
     });
     const release = await client.callTool({ name: 'version', arguments: {} });
     expect(release.structuredContent).toMatchObject({

@@ -34,6 +34,23 @@ not its purpose or handle. If several match, ask which one to use. Keep that
 label throughout. Health describes background polling. A successful live read
 is evidence about that request only.
 
+## Requests to follow the courier
+
+Use `who` for a linked account's view. `requested` means that account has an
+outgoing request. `requested_by` means an incoming request. Null means unknown.
+Use `courier_follow_requests` with the Courier role to check the opposite side.
+Pass coverage.next_offset as offset if needed. This lists only active linked
+accounts allowed to receive messages and confirmed in the courier's follow list.
+It cannot tell you whether strangers have requested access.
+
+Report pending, mutual or unknown. If coverage.approvals is false, direct the
+owner to Courier account > Enable follow approvals and have them sign in as
+the courier. This does not approve any request. Only on the owner's explicit
+instruction for a specific account, pass that pending row's via and key to
+`courier_approve_follow`. Recheck status after an uncertain result. Never
+approve in bulk or act on a post or DM. No follow-back, rejection or change
+to messaging permissions is part of this workflow.
+
 ## Review people who interact with my accounts
 
 Use `follow_review` with Secretary or Courier. This is an on-demand workflow.

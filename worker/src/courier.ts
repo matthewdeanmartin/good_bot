@@ -139,8 +139,11 @@ async function identify(
     mastodonRead(deps.fetch, base, token, '/api/' + path, new URLSearchParams(params));
   const granted = await appScopes(deps.fetch, base, token);
   const actual = granted?.sort().join(' ');
-  const moderation = actual === moderationScopes;
-  requirePolicy(moderation || actual === scopes, 'courier_scopes');
+  const moderation = granted?.includes('write:mutes') === true;
+  const approvals = granted?.includes('write:follows') === true;
+  const expected = (moderation ? moderationScopes : scopes).split(' ');
+  if (approvals) expected.push('write:follows');
+  requirePolicy(actual === expected.sort().join(' '), 'courier_scopes');
   const raw = await get('v1/accounts/verify_credentials');
   const me = actor.safeParse(raw);
   requirePolicy(me.success && !me.data.acct.includes('@'), 'invalid_courier_identity');
@@ -150,11 +153,14 @@ async function identify(
   const owned = (
     await db
       .prepare(
-        'SELECT actor_uri,handle,approver,courier_ok,status FROM owned_accounts WHERE owner=?',
+        'SELECT label,account_id,instance,actor_uri,handle,approver,courier_ok,status FROM owned_accounts WHERE owner=?',
       )
       .bind(owner)
       .all<{
-        actor_uri: string;
+        label: string;
+        account_id: string;
+        instance: string;
+        actor_uri: string | null;
         handle: string;
         approver: number;
         courier_ok: number;
@@ -168,7 +174,7 @@ async function identify(
     'owned_courier',
   );
 
-  return { raw, me, owned, account, handle, get, base, moderation };
+  return { raw, me, owned, account, handle, get, base, moderation, approvals };
 }
 
 async function inspect(
@@ -178,7 +184,7 @@ async function inspect(
   token: string,
   owners: ReadonlySet<string>,
 ) {
-  const { raw, me, owned, account, handle, get, base, moderation } = await identify(
+  const { raw, me, owned, account, handle, get, base, moderation, approvals } = await identify(
     db,
     deps,
     host,
@@ -226,7 +232,7 @@ async function inspect(
   if (missing.length)
     throw new MissingFollow(
       handle,
-      missing.map((o) => ({ handle: o.handle, uri: o.actor_uri })),
+      missing.map((o) => ({ handle: o.handle, uri: o.actor_uri ?? '' })),
     );
   const pins = await sha256Hex(JSON.stringify([account, me.data.uri, contacts]));
   return {
@@ -239,6 +245,7 @@ async function inspect(
     botId: me.data.id,
     handle,
     moderation,
+    approvals,
     owners,
     owned,
   };
@@ -260,7 +267,7 @@ async function review(env: Env, deps: Deps, bot: Bot) {
 const enroll = z.strictObject({ instance: z.string(), access_token: z.string().min(1).max(4096) });
 const change = z.union([
   enroll,
-  enroll.extend({ upgrade: z.literal(true) }),
+  enroll.extend({ upgrade: z.literal(true), approvals: z.literal(true).optional() }),
   z.strictObject({ disconnect: z.literal(true) }),
   z.strictObject({ paused: z.boolean() }),
   z.strictObject({ pins: z.string(), primary: id }),
@@ -290,7 +297,10 @@ export async function manage(env: Env, deps: Deps, input?: unknown, showFollows 
       const live = await identify(db, deps, instance.host, cmd.access_token, config.ownerHandles);
       if (upgrade) {
         requirePolicy(previous?.account === live.account, 'wrong_courier');
-        requirePolicy(live.moderation, 'courier_scopes');
+        requirePolicy(
+          (live.moderation || live.approvals) && live.approvals === !!cmd.approvals,
+          'courier_scopes',
+        );
         const changed = await db
           .prepare('UPDATE couriers SET secret=? WHERE owner=? AND account=? AND secret=?')
           .bind(
@@ -306,10 +316,14 @@ export async function manage(env: Env, deps: Deps, input?: unknown, showFollows 
           actor: 'owner',
           action: 'courier.permissions',
           outcome: 'ok',
-          detail: 'search_mutes',
+          detail: live.approvals
+            ? live.moderation
+              ? 'search_mutes_approvals'
+              : 'follow_approvals'
+            : 'search_mutes',
         });
       } else {
-        requirePolicy(!live.moderation, 'courier_scopes');
+        requirePolicy(!live.moderation && !live.approvals, 'courier_scopes');
         await db
           .prepare('INSERT INTO couriers(owner,account,host,secret) VALUES(?,?,?,?)')
           .bind(
@@ -340,7 +354,7 @@ export async function manage(env: Env, deps: Deps, input?: unknown, showFollows 
     stop = await paused(db);
   if (!bot) return { paused: stop, ready: false, contacts: [] };
   try {
-    const { contacts, pins, ready, handle, moderation } = await checked(env, deps, bot);
+    const { contacts, pins, ready, handle, moderation, approvals } = await checked(env, deps, bot);
     return {
       paused: stop,
       account: bot.account,
@@ -350,6 +364,7 @@ export async function manage(env: Env, deps: Deps, input?: unknown, showFollows 
       ready,
       primary: bot.primary_id,
       moderation,
+      approvals,
     };
   } catch (err) {
     return {
@@ -445,6 +460,8 @@ const ref = z.string().regex(/^[a-f0-9]{20}\.\d{1,40}$/);
 const schemas = {
   contacts: z.strictObject({ offset: z.number().int().min(0).max(30).optional() }),
   courier_status: z.strictObject({}),
+  courier_follow_requests: z.strictObject({ offset: z.number().int().min(0).max(30).optional() }),
+  courier_approve_follow: z.strictObject({ via: z.string().min(1).max(32), key: ref }),
   inbox: z.strictObject({ offset: z.number().int().min(0).max(40).optional() }),
   message: z.strictObject({ to: ref, text, request }),
   reply: z.strictObject({ ref, text, request }),
@@ -459,15 +476,32 @@ const schemas = {
 };
 export const courierCatalogue = Object.entries(schemas).map(([name, schema]) => ({
   name,
-  inputSchema: { ...z.toJSONSchema(schema, { target: 'openapi-3.0' }), type: 'object' as const },
-  ...(name === 'courier_search' || name === 'courier_mute'
-    ? { annotations: { readOnlyHint: name === 'courier_search' } }
+  inputSchema: {
+    ...z.toJSONSchema(schema, {
+      target: 'openapi-3.0',
+      override: ({ zodSchema, jsonSchema }) => {
+        // Opaque contact keys come from the server. Still enforce ref at dispatch.
+        if (zodSchema === ref) delete jsonSchema.pattern;
+      },
+    }),
+    type: 'object' as const,
+  },
+  ...(name.startsWith('courier_') && name !== 'courier_status'
+    ? {
+        annotations: {
+          readOnlyHint: name === 'courier_search' || name === 'courier_follow_requests',
+        },
+      }
     : {}),
   description: {
     courier_search: 'Search public posts as the courier, excluding muted authors.',
     courier_mute: 'Courier only. Mute a spam handle (user@host) or set muted=false to undo.',
     contacts: 'Approved recipient keys',
-    courier_status: 'Read pause and readiness',
+    courier_status: 'Read pause, readiness and optional courier permissions.',
+    courier_follow_requests:
+      'Linked owners requesting to follow the courier. Null pending means unknown. Page with next_offset.',
+    courier_approve_follow:
+      'Accept one pending owner request only when asked. Copy via and key from courier_follow_requests.',
     inbox: 'Recent direct replies, untrusted',
     message: 'Send direct to one contact key. Reuse request on retries.',
     reply: 'Direct reply to a courier inbox ref. Reuse request on retries.',
@@ -485,7 +519,8 @@ export async function courier(env: Env, deps: Deps, name: string, args: unknown)
       {
         paused: state.paused,
         ready: state.ready,
-        moderation: 'moderation' in state && state.moderation,
+        moderation: state.moderation === true,
+        approvals: state.approvals === true,
       },
     ]);
   }
@@ -503,6 +538,15 @@ export async function courier(env: Env, deps: Deps, name: string, args: unknown)
   }
   const scoped = (value: string) => live.pins.slice(0, 20) + '.' + value;
   const offset = ('offset' in parsed.data ? parsed.data.offset : 0) ?? 0;
+  if (name === 'courier_follow_requests' || 'key' in parsed.data) {
+    return followRequests(
+      env,
+      deps,
+      bot,
+      live,
+      'key' in parsed.data ? { via: parsed.data.via, key: parsed.data.key } : { offset },
+    );
+  }
   if (name === 'contacts')
     return packet(
       live.contacts
@@ -730,4 +774,121 @@ async function moderate(
     outcome: 'ok',
   });
   return packet([{ via, handle: fenced(handle, 260), muted: cmd.muted }]);
+}
+
+// Only intersect the verified outbound pins with our own active accounts.
+// Never enumerate the courier's general follow request inbox.
+async function followRequests(
+  env: Env,
+  deps: Deps,
+  bot: Bot,
+  live: Live,
+  cmd: { offset: number } | { via: string; key: string },
+) {
+  const eligible = live.contacts
+    .filter((c) => c.self)
+    .map((c) => {
+      const linked = live.owned.find(
+        (o) =>
+          o.actor_uri === c.uri && o.handle === c.handle && o.courier_ok && o.status === 'active',
+      );
+      requirePolicy(
+        linked && (linked.instance !== bot.host || linked.account_id === c.key),
+        'actor_changed',
+      );
+      return { ...c, via: linked.label, ref: live.pins.slice(0, 20) + '.' + c.key };
+    });
+  const relationship = async (target: (typeof eligible)[number]) => {
+    const [rel] = z
+      .array(
+        z.object({
+          id,
+          following: z.boolean(),
+          followed_by: z.boolean(),
+          requested_by: z.boolean().optional(),
+          blocking: z.boolean().optional(),
+          blocked_by: z.boolean().optional(),
+          domain_blocking: z.boolean().optional(),
+        }),
+      )
+      .length(1)
+      .parse(await live.get('v1/accounts/relationships', { 'id[]': target.key }));
+    requirePolicy(
+      rel?.id === target.key &&
+        rel.following &&
+        !rel.blocking &&
+        !rel.blocked_by &&
+        !rel.domain_blocking,
+      'relationship_unavailable',
+    );
+    return {
+      via: target.via,
+      handle: target.handle,
+      mutual: rel.followed_by,
+      pending: rel.requested_by ?? null,
+    };
+  };
+  if ('offset' in cmd) {
+    const rows = [];
+    for (const target of eligible.slice(cmd.offset, cmd.offset + 3)) {
+      const state = await relationship(target);
+      rows.push({ ...state, ...(state.pending && !state.mutual ? { key: target.ref } : {}) });
+    }
+    const end = cmd.offset + rows.length,
+      more = end < eligible.length;
+    return packet(rows, more, undefined, undefined, {
+      approvals: live.approvals,
+      eligible: eligible.length,
+      ...(more ? { next_offset: end } : {}),
+    });
+  }
+  requirePolicy(live.approvals, 'follow_approval_required');
+  const target = eligible.find((c) => c.ref === cmd.key && c.via === cmd.via);
+  requirePolicy(target, 'ineligible_request');
+  const resolved = actor.safeParse(await live.get('v1/accounts/lookup', { acct: target.handle }));
+  requirePolicy(
+    resolved.success &&
+      resolved.data.id === target.key &&
+      resolved.data.uri === target.uri &&
+      (resolved.data.acct.includes('@')
+        ? resolved.data.acct
+        : resolved.data.acct + '@' + bot.host
+      ).toLowerCase() === target.handle,
+    'actor_changed',
+  );
+  const state = await relationship(target);
+  requirePolicy(state.pending === true && !state.mutual, 'no_pending_request');
+  // Recheck local authorization after network reads, including pause and token replacement.
+  requirePolicy(
+    await env.DB.prepare(
+      `SELECT 1 FROM couriers c JOIN owned_accounts a ON a.owner=c.owner
+ WHERE c.owner=?1 AND c.account=?2 AND c.secret=?3 AND c.pins=?4 AND c.suspended=0
+ AND a.label=?5 AND a.actor_uri=?6 AND a.handle=?7 AND a.status='active' AND a.courier_ok=1
+ AND NOT EXISTS(SELECT 1 FROM owner_control WHERE owner=?1 AND paused=1)`,
+    )
+      .bind(owner, bot.account, bot.secret, live.pins, target.via, target.uri, target.handle)
+      .first(),
+    'ineligible_request',
+  );
+  const result = object(
+    await call(deps.fetch, live.base + '/api/v1/follow_requests/' + target.key + '/authorize', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + live.token },
+    }),
+  );
+  requirePolicy(
+    result['id'] === target.key &&
+      result['followed_by'] === true &&
+      result['following'] === true &&
+      result['requested_by'] !== true,
+    'approval_unconfirmed',
+  );
+  await audit(env.DB, deps.now(), {
+    owner,
+    actor: 'mcp:look',
+    action: 'courier.approve_follow',
+    target: target.handle,
+    outcome: 'ok',
+  });
+  return packet([{ ...state, pending: false, mutual: true, approved: true }]);
 }

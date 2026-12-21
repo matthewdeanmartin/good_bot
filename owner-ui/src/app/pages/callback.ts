@@ -108,6 +108,7 @@ export class CallbackPage implements OnInit {
             instance: done.instance.host,
             access_token: done.accessToken,
             ...(done.upgrade ? { upgrade: true } : {}),
+            ...(done.approvals ? { approvals: true } : {}),
           });
         } catch (err) {
           await this.oauth.revoke(done.instance, done.client, done.accessToken);

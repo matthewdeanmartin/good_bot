@@ -391,17 +391,26 @@ describe('MastodonOAuth', () => {
     }
   });
 
-  it.each([false, true])(
-    'requests dedicated courier permissions with PKCE, upgrade=%s',
-    async (upgrade) => {
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ] as const)(
+    'requests courier permissions with PKCE, moderation=%s approvals=%s',
+    async (moderation, approvals) => {
+      const upgrade = moderation || approvals;
       const oauth = TestBed.inject(MastodonOAuth);
-      const begun = oauth.beginCourier('social.example', upgrade);
+      const begun = oauth.beginCourier('social.example', moderation, approvals);
       await tick();
       const reg = http.expectOne('https://social.example/api/v1/apps');
       expect(new URLSearchParams(String(reg.request.body)).get('scopes')).toBe(
-        upgrade
-          ? 'read:accounts read:follows read:notifications read:search read:statuses write:mutes write:statuses'
-          : 'read:accounts read:follows read:notifications read:statuses write:statuses',
+        'read:accounts read:follows read:notifications ' +
+          (moderation ? 'read:search ' : '') +
+          'read:statuses ' +
+          (approvals ? 'write:follows ' : '') +
+          (moderation ? 'write:mutes ' : '') +
+          'write:statuses',
       );
       reg.flush({ client_id: 'cid', client_secret: 'sec' });
       await begun;
@@ -409,7 +418,12 @@ describe('MastodonOAuth', () => {
       params.set('code', 'abc');
       const completed = oauth.complete(params);
       http.expectOne('https://social.example/oauth/token').flush({ access_token: 'token' });
-      expect(await completed).toMatchObject({ purpose: 'courier', upgrade, accessToken: 'token' });
+      expect(await completed).toMatchObject({
+        purpose: 'courier',
+        upgrade,
+        approvals,
+        accessToken: 'token',
+      });
     },
   );
   it('repairs only reviewed settings on the verified courier with a separate grant', async () => {

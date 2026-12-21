@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4662`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4523`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -112,7 +112,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read linked posts around a status ref. mode=self follows only connected posts by its author. Follow parent_ref and created_at. Repeat ref and mode with cursor for more.",
+      "description": "Read a discussion or connected author posts (mode=self). Repeat ref and mode with cursor.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -167,7 +167,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Look up an account ref or handle and its relationships.",
+      "description": "Profile and relationships including pending requests.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -266,7 +266,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Report the running Good Bot version, build ID, build time and features. Compare build IDs to detect changes.",
+      "description": "Report version, build and features.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
@@ -543,7 +543,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "additionalProperties": false,
         "properties": {
           "cursor": {
-            "pattern": "^\\d{1,20}\\.[A-Za-z0-9_-]{43}$",
             "type": "string",
           },
           "since": {
@@ -594,7 +593,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
             "type": "string",
           },
           "ref": {
-            "pattern": "^[ri]_[A-Za-z0-9_-]{16}$",
             "type": "string",
           },
           "via": {
@@ -696,7 +694,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": false,
       },
-      "description": "Resume the current shift. Pass its packet ID as ack to acknowledge delivered items and get the continuation, or as start to begin the next shift.",
+      "description": "Resume a shift. Use packet ID as ack after delivery or start for the next shift.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -709,7 +707,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
                 "type": "integer",
               },
               "packet": {
-                "pattern": "^p_[A-Za-z0-9_-]{16}$",
                 "type": "string",
               },
             },
@@ -720,11 +717,9 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
             "type": "object",
           },
           "ack": {
-            "pattern": "^p_[A-Za-z0-9_-]{16}$",
             "type": "string",
           },
           "start": {
-            "pattern": "^p_[A-Za-z0-9_-]{16}$",
             "type": "string",
           },
         },
@@ -750,7 +745,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read a triage item and its locally collected thread context. Use next_offset to continue a long body.",
+      "description": "Read triage item and thread context. Continue with next_offset.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -760,7 +755,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
             "type": "integer",
           },
           "ref": {
-            "pattern": "^i_[A-Za-z0-9_-]{16}$",
             "type": "string",
           },
         },
@@ -815,13 +809,84 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
         ],
       },
-      "description": "Read pause and readiness",
+      "description": "Read pause, readiness and optional courier permissions.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
         "type": "object",
       },
       "name": "courier_status",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Linked owners requesting to follow the courier. Null pending means unknown. Page with next_offset.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "maximum": 30,
+            "minimum": 0,
+            "type": "integer",
+          },
+        },
+        "type": "object",
+      },
+      "name": "courier_follow_requests",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": false,
+      },
+      "description": "Accept one pending owner request only when asked. Copy via and key from courier_follow_requests.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+          },
+          "via": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "via",
+          "key",
+        ],
+        "type": "object",
+      },
+      "name": "courier_approve_follow",
       "securitySchemes": [
         {
           "scopes": [],
@@ -881,7 +946,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
             "type": "string",
           },
           "to": {
-            "pattern": "^[a-f0-9]{20}\\.\\d{1,40}$",
             "type": "string",
           },
         },
@@ -914,7 +978,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "additionalProperties": false,
         "properties": {
           "ref": {
-            "pattern": "^[a-f0-9]{20}\\.\\d{1,40}$",
             "type": "string",
           },
           "request": {
@@ -1066,7 +1129,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "additionalProperties": false,
         "properties": {
           "cursor": {
-            "pattern": "^\\d{1,20}\\.[A-Za-z0-9_-]{43}$",
             "type": "string",
           },
           "since": {
@@ -1117,7 +1179,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
             "type": "string",
           },
           "ref": {
-            "pattern": "^[ri]_[A-Za-z0-9_-]{16}$",
             "type": "string",
           },
           "via": {
@@ -1219,7 +1280,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": false,
       },
-      "description": "Resume the current shift. Pass its packet ID as ack to acknowledge delivered items and get the continuation, or as start to begin the next shift.",
+      "description": "Resume a shift. Use packet ID as ack after delivery or start for the next shift.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1232,7 +1293,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
                 "type": "integer",
               },
               "packet": {
-                "pattern": "^p_[A-Za-z0-9_-]{16}$",
                 "type": "string",
               },
             },
@@ -1243,11 +1303,9 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
             "type": "object",
           },
           "ack": {
-            "pattern": "^p_[A-Za-z0-9_-]{16}$",
             "type": "string",
           },
           "start": {
-            "pattern": "^p_[A-Za-z0-9_-]{16}$",
             "type": "string",
           },
         },
@@ -1273,7 +1331,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read a triage item and its locally collected thread context. Use next_offset to continue a long body.",
+      "description": "Read triage item and thread context. Continue with next_offset.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1283,7 +1341,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
             "type": "integer",
           },
           "ref": {
-            "pattern": "^i_[A-Za-z0-9_-]{16}$",
             "type": "string",
           },
         },
@@ -1371,7 +1428,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
         ],
       },
-      "description": "Read pause and readiness",
+      "description": "Read pause, readiness and optional courier permissions.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
@@ -1437,7 +1494,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
             "type": "string",
           },
           "to": {
-            "pattern": "^[a-f0-9]{20}\\.\\d{1,40}$",
             "type": "string",
           },
         },
@@ -1470,7 +1526,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "additionalProperties": false,
         "properties": {
           "ref": {
-            "pattern": "^[a-f0-9]{20}\\.\\d{1,40}$",
             "type": "string",
           },
           "request": {

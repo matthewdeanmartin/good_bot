@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Screen recent interactions before Dot reviews them, with owner filters, exceptions and a shared daily budget in People.
 - Link public posts, page through saved posts with an explicit continuation flag and expand long previews on demand.
 - Personal Cloudflare setup with multiple OAuth clients, a portable local console and a standalone product site with fictional demos and agent guides.
+- Courier can check mutuals and, with separate approval, accept pending follow requests from confirmed linked accounts. Relationship tools now show both request directions.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.

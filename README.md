@@ -1,6 +1,6 @@
 # good_bot
 
-[Self-host Good Bot](SELF_HOSTING.md) · [Product site and documentation](web/README.md) · [MIT license](LICENSE) · [Example workflows](spec/use_case_journey.md)
+[Self-host Good Bot](SELF_HOSTING.md) · [Product site and documentation](web/README.md) · [MIT license](LICENSE) · [Example workflows](spec/use_case_journey.md) · [25 secretary and courier jobs](spec/secretary_courier_use_cases.md)
 
 Dot's Mastodon secretary, behind a policy facade. Dot (the owner's OpenAI agent)
 never holds a Mastodon token: every call goes through good_bot, which asks *who
@@ -94,6 +94,28 @@ Each direct message targets one approved account. Messages to contacts also
 copy the primary owner. Mentions and links in supplied text are filtered.
 A threaded `stop` from an approver pauses activity. Resume in Control.
 Disconnect removes the stored bot token. Also revoke its app in Mastodon.
+
+### Make your accounts mutuals with the courier
+
+From your personal account or an alt, request to follow the locked courier.
+Use an active linked account with **Allow messages from Dot** enabled that
+the courier already follows. Confirm the recipient list in the console.
+For unrelated accounts, manage requests directly in Mastodon.
+
+1. Ask Dot to check `courier_follow_requests`. This works with the original
+   courier token. It returns only eligible linked accounts. Null pending means
+   Mastodon did not confirm the request state.
+2. To allow acceptance, open **Courier account → Enable follow approvals**.
+   Sign in as the same courier. Mastodon calls this permission `write:follows`.
+   The button changes the stored permission and preserves optional moderation.
+   It makes no decisions. No personal account needs new permissions.
+3. Ask Dot to accept one named pending request. It copies that row's `via`
+   label and `key` into `courier_approve_follow` and checks for a mutual.
+   If the result is uncertain, check again before retrying. The Worker never
+   initiates follows, rejects requests or accepts outside contacts.
+4. To stop this access, revoke the courier grant in Dot connections or disconnect
+   the courier and revoke its authorized app in Mastodon. For a stale tool list,
+   refresh the MCP connector and check `server_info`.
 
 Courier currently supports up to 30 follows, and reads the latest 40 mention
 notifications. Use the UI pause for immediate shutdown. A stop outside that

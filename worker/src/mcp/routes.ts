@@ -83,7 +83,7 @@ export function mcpRoutes(deps: Deps) {
         : connection === 'secretary'
           ? secretaryCatalogue
           : courierCatalogue.filter(
-              (t) => t.name !== 'courier_search' && t.name !== 'courier_mute',
+              (t) => !t.name.startsWith('courier_') || t.name === 'courier_status',
             );
     const tools = [
       ...available,

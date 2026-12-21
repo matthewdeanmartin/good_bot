@@ -81,7 +81,7 @@ v1 has no automatic writes, and no MCP tool writes to an owned account.
   only for capabilities the owner enabled on *that* account. No owned account ever
   gets `write:statuses`, `write:accounts`, legacy `follow` or `admin:*`. The courier
   delivery token gets `write:statuses` and its required read scopes.
-  An optional owner-approved replacement adds exactly `read:search` and
+  An optional owner-approved moderation upgrade adds exactly `read:search` and
   `write:mutes` for the same courier identity. A stolen upgraded token could
   also mute accounts outside Worker policy. Review authorized apps on Mastodon.
   The Worker checks the current role, pause, verified identity and pinned
@@ -130,7 +130,7 @@ courier. **There are only two ways it can send something harmful:**
 | Cause | What it could do | Controls |
 |---|---|---|
 | **Account hijack**: password or 2FA stolen, so the attacker uses the account directly and good_bot's controls don't apply | Message anyone, change the profile, change follows | The owner holds the credentials with 2FA. A weekly drift check (plus one at every Owner UI login) (locked, bot flag, not discoverable or indexable, collections hidden, follows = the recipient set) catches most changes and suspends the courier. Recipients are told that any courier message containing an outside link is suspect (below). |
-| **Token theft** from the Worker | Post statuses as the courier, *bypassing* the Worker's content rules | Token encrypted at rest, writes limited to `write:statuses` and optionally `write:mutes` (no profile or follow changes), revocable. The weekly drift check catches non-`direct` statuses the courier didn't send through the Worker and suspends it. |
+| **Token theft** from the Worker | Post statuses as the courier, *bypassing* the Worker's content rules | Token encrypted at rest, writes limited to `write:statuses`, optionally `write:mutes` and/or `write:follows` (no profile changes), revocable. The weekly drift check catches non-`direct` statuses the courier didn't send through the Worker and suspends it. |
 | **Prompt injection of Dot**: hostile content Dot read, in the owner's inbox or a contact's reply, steers what Dot writes | Send a manipulative or misleading message to the owner or a contact | **Worker:** every recipient comes from a key, and mentions are built on the server. Dot's text has all `@` mentions and **all URLs stripped**, and the only links are Worker-built links to `about` refs on enrolled instances. Rate caps apply per recipient. Messages to contacts never carry proposals or codes. **Dot:** the §2 instruction. |
 
 The rule people can rely on: **a genuine courier message contains no links except
@@ -160,10 +160,25 @@ them.
   with `read:accounts read:follows write:follows`, rechecks the missing target
   against the signed-in owner API, verifies the bot ID and host, requires the
   exact target handle and pinned actor URI and skips pending or existing follows.
-  The browser requests revocation even after failure. The stored Courier token
-  has no `write:follows`. Neither MCP nor Mastodon content can
-  add one. Handles are pinned to actor URIs and re-resolved before each send. A moved
+  The browser requests revocation even after failure. Only the signed-in owner can add an outbound contact. Handles are pinned to actor URIs and re-resolved before each send. A moved
   or renamed contact is held until the owner re-confirms.
+* **Incoming owner requests (D34).** Stored courier tokens omit `write:follows`
+  by default. An owner can explicitly replace the same bot's token with a
+  grant including that scope, independently of search and muting. Mastodon
+  grants broader follow management than the Worker exposes. Theft could
+  allow arbitrary follow changes outside this client. Revoke obsolete apps
+  on Mastodon after replacing a grant.
+  The combined endpoint requires a Courier role, running controls, a verified
+  profile and unchanged pins. It inspects only active linked accounts opted
+  into courier contact and already followed by the bot. The Worker resolves
+  the local account ID, handle and pinned actor URI again, requires a live
+  incoming pending request and rechecks local authorization before POST.
+  Outside contacts cannot qualify. The only permitted follow write accepts
+  one such request. No rejection, outbound follow or general request listing
+  is exposed. The tool checks the resulting identity and both follow directions.
+  Agent guidance requires explicit instructions. The Worker enforces membership,
+  not the provenance of chat instructions. A compromised authorized agent could
+  accept requests inside that set. Pause or revoke access to stop future calls.
 * There are per-contact rate caps, and the Owner UI shows a log of everything sent
   to each contact.
 * Messages to contacts never include proposals, approval codes or refs from

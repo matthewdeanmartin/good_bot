@@ -29,9 +29,8 @@ const descriptions = {
     'Record an explicit candidate pass or a surfaced attention item as seen, or restore it. Only changes Good Bot.',
   follow_review:
     'Review interactions. status or next across accounts or via label (shared cap). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).',
-  shift:
-    'Resume the current shift. Pass its packet ID as ack to acknowledge delivered items and get the continuation, or as start to begin the next shift.',
-  item: 'Read a triage item and its locally collected thread context. Use next_offset to continue a long body.',
+  shift: 'Resume a shift. Use packet ID as ack after delivery or start for the next shift.',
+  item: 'Read triage item and thread context. Continue with next_offset.',
 };
 export const secretaryCatalogue = Object.entries(schemas).map(([name, schema]) => ({
   name,
@@ -40,7 +39,8 @@ export const secretaryCatalogue = Object.entries(schemas).map(([name, schema]) =
     ...z.toJSONSchema(schema, {
       target: 'openapi-3.0',
       override: ({ jsonSchema }) => {
-        if (jsonSchema.format === 'date-time') delete jsonSchema.pattern;
+        // Cursors, packet IDs and refs are copied verbatim. Keep their regexes in runtime validation.
+        delete jsonSchema.pattern;
       },
     }),
     type: 'object' as const,

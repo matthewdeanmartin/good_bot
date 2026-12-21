@@ -1,5 +1,7 @@
 # Good Bot use case journeys
 
+See the [25-job capability review](secretary_courier_use_cases.md) for supported tasks and gaps.
+
 Use these scenarios for the next round of Mastodon experiments. Start with a
 chat request. A schedule, persistent checkpoint or background notification
 would need an explicit design in [jobs and DAGs](IDEA_jobs_and_DAGs.md).
@@ -39,9 +41,7 @@ partial coverage, an empty result or a quota stop explicitly.
 Use `discussions` or `search`, then `thread` with the returned status ref.
 Use parent links and author refs to separate self-replies from other branches.
 Check a self-thread, a missing root and a truncated thread. Stop at the
-requested depth. A status ref is internal. The current thread output lacks
-a permalink. Mark the link unavailable and never fabricate a URL. Keep this
-case open until a safe link can be followed back to the intended post.
+requested depth. A status ref is internal. Use the returned public permalink when available. Mark a missing link unavailable and never fabricate a URL.
 
 ## 3. Decide whom to follow • Look
 
@@ -194,3 +194,16 @@ Verify the public link in search, thread and digest leads to the author’s
 post, with no link on private rows. Check that a 600-character preview and
 one remainder read concatenate to the current cleaned text. Repeat with a
 different account and a direct message to verify refusal.
+
+## Mutual trust with a locked courier
+
+> Which of my linked accounts are waiting for you to accept a follow request?
+> Check only. Then, when I explicitly ask, accept my work alt's request.
+
+Use a disposable primary, secondary account on another origin, unrelated
+contact and locked courier. Confirm the read-only check works before the scope
+upgrade. Enable approvals in the console. Verify only the linked alt becomes a
+mutual. Its Mastodon home ID may differ from the ID on the courier's instance.
+A contact key from an outside account must fail. Also exercise withdrawal,
+pause, identity drift, expired permission and a repeated request. Verify no
+outgoing follow, rejection, DM, public action or change to the contact list.

@@ -52,7 +52,7 @@ export async function recentAudit(
               OR (actor GLOB 'courier:*' AND action='courier.pause') THEN 'owner'
             WHEN actor IN ('cron','system') THEN 'background'
             WHEN actor GLOB 'mcp:*' AND (
-              action IN ('mcp.tools.call','shift.served','item.read','courier.message','courier.reply','courier.mute','courier.unmute')
+              action IN ('mcp.tools.call','shift.served','item.read','courier.message','courier.reply','courier.mute','courier.unmute','courier.approve_follow')
               OR (action='mcp.refusal' AND target IS NOT NULL AND
                 detail NOT IN ('authentication_required','invalid_token','bad_origin'))
             ) THEN 'agent'

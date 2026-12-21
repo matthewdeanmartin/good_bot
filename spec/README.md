@@ -96,7 +96,7 @@ channels, and approvals happen in the Owner UI.
 | Notification policy | Drop everything from accounts it doesn't follow | Strangers can't reach any reader |
 | Follows | `courier_ok` owned accounts plus contacts | **The follow list is the contact allowlist.** The owner edits it in Mastodon or authorizes a single missing owned account through a separate browser grant. The stored Courier token cannot change it. |
 | Profile text | "Private assistant account operated by an AI agent. Does not answer anyone outside its contacts." | Sets expectations |
-| Stored Courier scopes | `read:accounts`, `read:statuses`, `read:notifications`, `read:follows`, `write:statuses`, optional pair `read:search` and `write:mutes` | No profile, follow or admin writes |
+| Stored Courier scopes | `read:accounts`, `read:statuses`, `read:notifications`, `read:follows`, `write:statuses`, optional pair `read:search` and `write:mutes`, optional `write:follows` | D34 limits follow approvals. No profile or admin writes. |
 | Setup | Save a verified bot identity suspended, then show missing settings | Owner can authorize a temporary browser-only repair with account read and necessary profile or notification writes. Recheck before enabling. |
 
 **Drift check:** weekly, plus at every Owner UI login. If any setting differs, the
@@ -221,7 +221,7 @@ Owner UI (localhost) ──/owner API, ──────▶│ cron + Queues: p
 |---|---|
 | **Look** (read only, via owned accounts) | `server_info`, `accounts`, `read`, `thread`, `who`, `search`, `version`, `discussions`, `digest`, `discover`, `review_people`, `research` |
 | **Secretary** (no direct Mastodon writes) | `server_info`, `shift`, `item`, `attention`, `review_decision`, `follow_review` |
-| **Courier** | `server_info`, `message`, `contacts`, `courier_status`, `inbox`, `reply`, `courier_search`, `courier_mute` |
+| **Courier** | `server_info`, `message`, `contacts`, `courier_status`, `inbox`, `reply`, `courier_search`, `courier_mute`, `courier_follow_requests`, `courier_approve_follow` |
 
 In 0.6 the managed endpoint is `/mcp/look`. Each role includes the previous
 row. Discovery always lists all 24 tools so a cached list survives role changes.
@@ -262,7 +262,9 @@ text plus structured content, fit the budgets, and fence untrusted text.
 | `proposals(state?)` | n/a | Pending, approved, executed, expired, failed |
 | `message(to, text, about?, proposals?)` | `to` = `owner:<label>` and/or `contact:<label>` keys | Receipt. A `direct` status with Worker-built mentions (plus the auto-CC), URL- and mention-stripped text, links to `about` refs, and numbered proposals (only when every recipient is the owner) |
 | `contacts()` | n/a | Contacts grouped by person (with `self` marked) and `courier_ok` accounts |
-| `courier_status()` | n/a | Health, drift, recent sends, whether it's paused |
+| `courier_status()` | n/a | Readiness, pause, search and mute permission, follow approval permission |
+| `courier_follow_requests(offset?)` | none | Eligible linked accounts, mutual and pending states, approval key on pending rows only |
+| `courier_approve_follow(via,key)` | copied from one pending row | Revalidate and accept on the courier only. Verify the mutual. |
 
 **Memory lives in Cloudflare, not in Dot.** It can grow to tens of thousands of rows,
 so D1 is the store of record and every query is paged and bounded. Dot keeps at most
@@ -305,6 +307,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D31 | Run bounded deterministic screening before issuing reviews. Only the owner may configure defaults, per-account filters, exceptions and the shared daily cap. See [screening](sprints/follow-review.md). |
 | D32 | Include validated public permalinks. Preview 600 Unicode characters and allow explicit single-post expansion with read. Bookmark continuation uses the server's bookmark cursor and coverage.has_more. See [Look](sprints/sprint03.md). |
 | D33 | [Personal installations](../SELF_HOSTING.md) use isolated Cloudflare resources, a local console and a private list of exact public OAuth client ID and HTTPS callback pairs. All clients on one installation share the same owner boundary. See [future hosting](epic_hosted_service.md). |
+| D34 | [Courier trust](secretary_courier_use_cases.md) on /mcp/look requires the Courier role, a ready, unpaused courier and confirmed active linked accounts with courier_ok. Read only their incoming status. Accept one pending request after explicit owner instruction and separate write:follows opt-in. Reject outside recipients, stale pins, missing request evidence and identity drift. Never initiate follows or alter messaging eligibility. The legacy audience is unchanged. |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

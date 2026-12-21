@@ -236,6 +236,35 @@ export class ControlPage extends CourierStatus {}
           </button>
         } @else {
           @if (s.ready && s.handle) {
+            <h3>Follow requests from your accounts</h3>
+            <p>
+              Ask Dot which of your accounts have asked to follow <strong>{{ s.handle }}</strong>.
+              Only active accounts linked under Accounts with
+              <strong>Allow messages from Dot</strong>
+              turned on and included in the confirmed recipient list qualify. Dot must already
+              follow them. Outside contacts never qualify.
+            </p>
+            @if (s.approvals) {
+              <p>
+                Approvals are enabled. Ask Dot to accept a specific pending request by account
+                label. Dot can’t start a follow or reject requests. Manage all other requests on
+                Mastodon.
+              </p>
+            } @else {
+              <p>
+                Dot can check requests now. To let it accept one when you ask, sign in as
+                <strong>{{ s.handle }}</strong>. Mastodon calls this permission “manage follows.”
+                Good Bot limits it to accepting requests from your accounts. Enabling it accepts
+                nothing by itself.
+              </p>
+              <button
+                class="usa-button"
+                type="button"
+                (click)="connect(s.account.split('@')[1] ?? '', !!s.moderation, true)"
+              >
+                Enable follow approvals
+              </button>
+            }
             <h3>Search and mute spam</h3>
             @if (s.moderation) {
               <p>
@@ -251,7 +280,7 @@ export class ControlPage extends CourierStatus {}
               <button
                 class="usa-button"
                 type="button"
-                (click)="connect(s.account.split('@')[1] ?? '', true)"
+                (click)="connect(s.account.split('@')[1] ?? '', true, !!s.approvals)"
               >
                 Enable search and muting
               </button>
@@ -414,10 +443,10 @@ export class CourierPage extends CourierStatus {
     }
   }
   private readonly oauth = inject(MastodonOAuth);
-  async connect(host: string, upgrade = false) {
+  async connect(host: string, moderation = false, approvals = false) {
     this.busy.set(true);
     try {
-      await this.oauth.beginCourier(host, upgrade);
+      await this.oauth.beginCourier(host, moderation, approvals);
     } catch {
       this.error.set('Could not start bot authorization. Check the instance domain and try again.');
       this.busy.set(false);

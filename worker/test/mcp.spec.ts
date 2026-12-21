@@ -203,6 +203,161 @@ beforeEach(async () => {
   };
   token = (await authenticate()).access_token;
 });
+it('shows pending relationships from the linked account perspective', async () => {
+  const previous = reply;
+  reply = (u) =>
+    u.pathname.endsWith('/relationships')
+      ? [{ following: false, requested: true, requested_by: false }]
+      : previous(u);
+  expect((await tool('who', { via: 'a1', ref_or_handle: '@a1' })).rows[1]).toMatchObject({
+    via: 'a1',
+    requested: true,
+    requested_by: false,
+  });
+});
+it('accepts only a pending request from the verified owned subset of pinned courier contacts', async () => {
+  const primary = { id: '1', acct: 'a1', uri: 'https://social.example/users/a1' };
+  // The remote alt has ID 3 at home but ID 42 on the courier instance.
+  const alt = { id: '42', acct: 'b1@other.example', uri: 'https://other.example/users/b1' };
+  const stranger = { id: '7', acct: 'guest', uri: 'https://social.example/users/guest' };
+  const bot = {
+    id: '8',
+    acct: 'bot',
+    uri: 'https://social.example/users/bot',
+    bot: true,
+    locked: true,
+    discoverable: false,
+    indexable: false,
+    hide_collections: true,
+    source: { privacy: 'private' },
+  };
+  const postOwner = (body: object) => owner('/courier', 'POST', body);
+  const base = 'read:accounts read:follows read:notifications read:statuses write:statuses';
+  let scopes = base;
+  let pending: boolean | undefined = true,
+    mutual = false,
+    changed = false,
+    wrongResult = false;
+  const rel = (id: string) => ({
+    id,
+    following: true,
+    followed_by: id === '1' || mutual,
+    requested_by: id === '1' ? false : pending,
+  });
+  reply = (u) => {
+    switch (u.pathname) {
+      case '/api/v1/apps/verify_credentials':
+        return { scopes };
+      case '/api/v1/accounts/verify_credentials':
+        return bot;
+      case '/api/v2/notifications/policy':
+        return { for_not_following: 'drop' };
+      case '/api/v1/accounts/8/following':
+        return [primary, alt, stranger];
+      case '/api/v1/accounts/lookup':
+        return changed ? { ...alt, uri: stranger.uri } : alt;
+      case '/api/v1/accounts/relationships':
+        return [rel(u.searchParams.get('id[]') ?? '')];
+      case '/api/v1/follow_requests/42/authorize':
+        if (wrongResult) return { ...rel('7'), followed_by: true };
+        pending = false;
+        mutual = true;
+        return rel('42');
+      default:
+        throw Error('unexpected route');
+    }
+  };
+  for (const [label, actor] of [
+    ['a1', primary],
+    ['b1', alt],
+  ] as const)
+    await env.DB.prepare(
+      'UPDATE owned_accounts SET actor_uri=?,courier_ok=1,approver=? WHERE label=?',
+    )
+      .bind(actor.uri, Number(label === 'a1'), label)
+      .run();
+  const connect = { instance: 'social.example', access_token: 'bot_old' };
+  const { pins } = await (await postOwner(connect)).json<{ pins: string }>();
+  expect((await postOwner({ pins, primary: '1' })).status).toBe(200);
+  const list = 'courier_follow_requests',
+    approve = 'courier_approve_follow';
+  const cmd = { via: 'b1', key: pins.slice(0, 20) + '.42' };
+  const role = async (r: string) =>
+    env.DB.prepare('UPDATE mcp_grants SET role=? WHERE audience=?').bind(r, audience('look')).run();
+  expect((await tool(list)).error).toBe('role_required');
+  await role('secretary');
+  expect((await tool(approve, cmd)).error).toBe('role_required');
+  await role('courier');
+  expect(await tool(list)).toMatchObject({
+    rows: [
+      { via: 'a1', mutual: true, pending: false },
+      { ...cmd, mutual: false, pending: true },
+    ],
+    coverage: { eligible: 2, approvals: false },
+  });
+  expect((await tool(approve, cmd)).error).toBe('follow_approval_required');
+  const upgrade = { ...connect, access_token: 'bot_accept', upgrade: true };
+  scopes = base + ' write:follows';
+  expect((await postOwner(upgrade)).status).toBe(400);
+  expect((await postOwner({ ...upgrade, approvals: true })).status).toBe(200);
+  expect((await tool('courier_status')).rows[0]).toMatchObject({
+    ready: true,
+    approvals: true,
+    moderation: false,
+  });
+  expect((await tool(approve, { ...cmd, handle: 'guest@social.example' })).error).toBe(
+    'invalid_arguments',
+  );
+  for (const invalid of [
+    { ...cmd, via: 'a2' },
+    { ...cmd, key: pins.slice(0, 20) + '.7' },
+    { ...cmd, key: pins.slice(0, 20) + '.3' },
+  ])
+    expect((await tool(approve, invalid)).error).toBe('ineligible_request');
+  changed = true;
+  expect((await tool(approve, cmd)).error).toBe('actor_changed');
+  changed = false;
+  pending = undefined;
+  expect((await tool(list)).rows[1]).toEqual({
+    via: 'b1',
+    handle: alt.acct,
+    pending: null,
+    mutual: false,
+  });
+  expect((await tool(approve, cmd)).error).toBe('no_pending_request');
+  pending = false;
+  expect((await tool(approve, cmd)).error).toBe('no_pending_request');
+  pending = true;
+  await postOwner({ paused: true });
+  expect((await tool(approve, cmd)).error).toBe('paused');
+  await postOwner({ paused: false });
+  const posts = () => calls.filter((c) => c.method === 'POST');
+  expect(posts()).toHaveLength(0);
+  wrongResult = true;
+  expect((await tool(approve, cmd)).error).toBe('approval_unconfirmed');
+  wrongResult = false;
+  expect((await tool(approve, cmd)).rows[0]).toMatchObject({
+    via: 'b1',
+    pending: false,
+    mutual: true,
+    approved: true,
+  });
+  expect((await tool(approve, cmd)).error).toBe('no_pending_request');
+  expect((await tool(list)).rows[1]).toMatchObject({ via: 'b1', mutual: true, pending: false });
+  expect(
+    await env.DB.prepare(
+      "SELECT target FROM audit_log WHERE action='courier.approve_follow'",
+    ).first('target'),
+  ).toBe(alt.acct);
+  await env.DB.prepare("UPDATE owned_accounts SET courier_ok=0 WHERE label='b1'").run();
+  expect((await tool(approve, cmd)).error).toBe('blocked_account');
+  expect(posts()).toHaveLength(2);
+  for (const c of posts()) {
+    expect(c.url.href).toBe('https://social.example/api/v1/follow_requests/42/authorize');
+    expect(c.auth).toBe('Bearer bot_accept');
+  }
+  expect(calls.some((c) => c.url.pathname === '/api/v1/follow_requests')).toBe(false);
+});
 it('pins the follow list, limits sends and admits only threaded direct replies', async () => {
   const access = (await authenticate('courier')).access_token;
   const run = async (name: string, args: object = {}) => {
@@ -355,7 +510,7 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
   expect((await update({ pins, primary: '7' })).status).toBe(400);
   expect((await update({ pins, primary: '1' })).status).toBe(200);
   expect((await run('courier_status')).rows).toEqual([
-    { paused: false, ready: true, moderation: false },
+    { paused: false, ready: true, moderation: false, approvals: false },
   ]);
   const mute = { handle: spam.acct, muted: true };
   expect((await tool('courier_mute', mute)).error).toBe('role_required');
@@ -1066,6 +1221,8 @@ describe('Dot authorization', () => {
               'item',
               'contacts',
               'courier_status',
+              'courier_follow_requests',
+              'courier_approve_follow',
               'inbox',
               'message',
               'reply',
@@ -1086,7 +1243,7 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.12.0',
+        version: '0.13.0',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;

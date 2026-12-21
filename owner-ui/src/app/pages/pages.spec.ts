@@ -68,25 +68,30 @@ beforeEach(() => {
 
 const text = (el: HTMLElement) => el.textContent.replace(/\s+/g, ' ').trim();
 
-it('requests an optional upgrade for the current courier host', async () => {
-  api['courier'] = vi.fn().mockResolvedValue({
-    paused: false,
-    ready: true,
-    contacts: [],
-    account: '8@example.org',
-    handle: 'dot@example.org',
-    moderation: false,
-  });
-  oauth['beginCourier'] = vi.fn().mockResolvedValue(undefined);
-  const f = TestBed.createComponent(CourierPage);
-  await f.whenStable();
-  const el = f.nativeElement as HTMLElement;
-  Array.from(el.querySelectorAll('button'))
-    .find((b) => b.textContent.includes('Enable search and muting'))!
-    .click();
-  await f.whenStable();
-  expect(oauth['beginCourier']).toHaveBeenCalledWith('example.org', true);
-});
+it.each([false, true])(
+  'requests an optional upgrade for the current courier host, approvals=%s',
+  async (approvals) => {
+    api['courier'] = vi.fn().mockResolvedValue({
+      paused: false,
+      ready: true,
+      contacts: [],
+      account: '8@example.org',
+      handle: 'dot@example.org',
+      moderation: false,
+    });
+    oauth['beginCourier'] = vi.fn().mockResolvedValue(undefined);
+    const f = TestBed.createComponent(CourierPage);
+    await f.whenStable();
+    const el = f.nativeElement as HTMLElement;
+    Array.from(el.querySelectorAll('button'))
+      .find((b) =>
+        b.textContent.includes(approvals ? 'Enable follow approvals' : 'Enable search and muting'),
+      )!
+      .click();
+    await f.whenStable();
+    expect(oauth['beginCourier']).toHaveBeenCalledWith('example.org', !approvals, approvals);
+  },
+);
 it('reviews pinned actors, controls pause and starts courier OAuth', async () => {
   const state = {
     paused: true,
@@ -469,6 +474,7 @@ describe('CallbackPage', () => {
     oauth['complete']?.mockResolvedValue({
       purpose: 'courier',
       upgrade: true,
+      approvals: true,
       instance,
       client,
       accessToken: 'replacement',
@@ -479,6 +485,7 @@ describe('CallbackPage', () => {
       instance: instance.host,
       access_token: 'replacement',
       upgrade: true,
+      approvals: true,
     });
     expect(navigate).toHaveBeenCalledWith('/courier');
   });
