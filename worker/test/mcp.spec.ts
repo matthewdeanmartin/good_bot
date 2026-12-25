@@ -315,6 +315,18 @@ it('applies the owner filters and content warnings in feeds, searches and thread
   ]);
   reply = () => rows('home');
   expect(JSON.stringify(await tool('digest'))).not.toContain('SECRET');
+  // A match on the boost alone must survive unwrapping, in a digest and discovery.
+  const bare = make('47', { account: { ...profile, id: '9', acct: 'z', note: '' } });
+  reply = (u) =>
+    u.pathname.endsWith('/relationships')
+      ? [{ id: '9' }]
+      : [make('48', { reblog: bare, filtered: filtered('warn', 'home') })];
+  await env.DB.prepare('UPDATE owned_accounts SET discovery=1').run();
+  const carried = [await tool('digest'), await tool('discover', { seed: 'home' })];
+  expect(carried.map((p) => p.rows.length)).toEqual([1, 1]);
+  expect(JSON.stringify(carried)).not.toContain('SECRET');
+  expect(JSON.stringify(carried).match(/"withheld":"filter"/g)).toHaveLength(2);
+  reply = () => rows('home');
   // The same filter does not reach places the owner did not choose.
   expect(JSON.stringify(await tool('read', { source: 'local' }))).toContain('SECRET40');
   reply = () => ({ statuses: rows('public') });
@@ -1393,7 +1405,7 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.14.1',
+        version: '0.14.2',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;

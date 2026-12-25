@@ -44,9 +44,12 @@ export function match(status: Row, context: Context | null): Match {
  * Fields that replace a post's text when the owner filtered it or its author
  * put it behind a content warning. Null means the text may be shown.
  * Opening the post by ref is the deliberate "show anyway".
+ *
+ * A filter can match only the boost that carried a post. Callers that unwrap a
+ * boost pass the titles they saw on the wrapper as `carried`.
  */
-export function withheld(status: Row, context: Context | null) {
-  const { titles } = match(status, context);
+export function withheld(status: Row, context: Context | null, carried: string[] = []) {
+  const titles = [...new Set([...carried, ...match(status, context).titles])];
   if (titles.length)
     return { withheld: 'filter', filters: titles.slice(0, 3).map((t) => fenced(t, 60)) };
   const cw = object(status['reblog'] ?? status)['spoiler_text'];

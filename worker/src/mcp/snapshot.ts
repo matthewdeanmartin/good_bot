@@ -10,6 +10,9 @@ export const SNAPSHOT_TTL = 3600;
 export const BATCH = 20;
 // Position digits inside the numeric part of the cursor.
 const WIDTH = 4;
+// Raise when the shape of saved entries changes, so older rows read as expired.
+const SHAPE = 2;
+const scopeHash = (scope: string[]) => sha256Hex(JSON.stringify([SHAPE, ...scope]));
 
 export interface Snapshot<T> {
   seq: number;
@@ -47,7 +50,7 @@ export async function saveSnapshot<T>(
     .bind(
       r.owner,
       r.account,
-      await sha256Hex(JSON.stringify(scope)),
+      await scopeHash(scope),
       r.now,
       JSON.stringify(entries),
       JSON.stringify(coverage),
@@ -60,7 +63,7 @@ export async function saveSnapshot<T>(
 export async function recentSnapshot<T>(r: Reader, scope: string[], maxAge: number) {
   const row = await r.db
     .prepare(columns + ' AND created_at>? ORDER BY seq DESC LIMIT 1')
-    .bind(r.owner, r.account, await sha256Hex(JSON.stringify(scope)), r.now - maxAge)
+    .bind(r.owner, r.account, await scopeHash(scope), r.now - maxAge)
     .first<Stored>();
   return row && restore<T>(row);
 }
@@ -73,7 +76,7 @@ export async function openSnapshot<T>(r: Reader, scope: string[], token: string)
     .bind(
       r.owner,
       r.account,
-      await sha256Hex(JSON.stringify(scope)),
+      await scopeHash(scope),
       Number(id.slice(0, -WIDTH)),
       r.now - SNAPSHOT_TTL,
     )

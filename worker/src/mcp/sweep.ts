@@ -126,15 +126,22 @@ interface Post {
   author: string;
   acct: string;
   root: string;
+  /** When it last appeared in a feed, which for a boost is the boost. */
   at: number;
+  boostedAt: number | null;
+  filters: Set<string>;
+  blur: boolean;
   context: Context | null;
   from: Set<number>;
   boosters: Map<string, string>;
 }
-/** What a snapshot keeps: identifiers, handles of boosters and fixed reason codes. */
+/** What a snapshot keeps: identifiers, times, sharers, filter names and reason codes. */
 interface Pick {
   id: string;
   context: Context | null;
+  boostedAt: number | null;
+  filters: string[];
+  blur: boolean;
   from: number[];
   boosters: string[];
   why: string[];
@@ -156,9 +163,8 @@ async function gather(
   const pool = new Map<string, Post>();
   const hidden = new Set<string>();
   const now = r.now * 1000;
-  let scanned = 0,
-    complete = true,
-    failure: UpstreamError | undefined;
+  const read = sources.map((source) => ({ source, scanned: 0, every_post_scanned: false }));
+  let failure: UpstreamError | undefined;
   const pages = Math.max(2, Math.floor(PAGES / sources.length));
   await Promise.all(
     sources.map(async (source, index) => {
@@ -169,13 +175,15 @@ async function gather(
       const until = w.until ? Date.parse(w.until) : null;
       const from = w.since ? Date.parse(w.since) : Math.max(0, (until ?? now) - span);
       const add = (row: Row, newest: boolean) => {
-        scanned++;
+        const progress = read[index];
+        if (progress) progress.scanned++;
         if (!inWindow(row, w)) return;
         // A quiet feed still gets its newest page when no window was requested.
         if (!w.since && !newest && timeOf(row) < from) return;
         const s = object(row['reblog'] ?? row);
         const id = remoteId(s['id']);
-        if (match(row, context).hide) {
+        const filter = match(row, context);
+        if (filter.hide) {
           hidden.add(id);
           return;
         }
@@ -190,12 +198,21 @@ async function gather(
           author: remoteId(writer['id']),
           acct,
           root: id,
-          at: timeOf(row),
+          at: 0,
+          boostedAt: null,
+          filters: new Set<string>(),
+          blur: false,
           context,
           from: new Set<number>(),
           boosters: new Map<string, string>(),
         };
         post.from.add(index);
+        // Each copy can carry its own filter match, so keep every warning.
+        for (const title of filter.titles) post.filters.add(title);
+        post.blur ||= filter.blur;
+        const appeared = timeOf(row);
+        post.at = Math.max(post.at, appeared);
+        if (row['reblog']) post.boostedAt = Math.max(post.boostedAt ?? 0, appeared);
         if (row['reblog'] && !own.has(qualified(String(sharer['acct']), r.instance)))
           post.boosters.set(remoteId(sharer['id']), String(sharer['acct']));
         pool.set(id, post);
@@ -206,19 +223,21 @@ async function gather(
         const all = await collect(get, path, params, source, pages, from, until, (rows, newest) => {
           for (const row of rows) add(row, newest);
         });
-        if (!all) complete = false;
+        const progress = read[index];
+        if (progress) progress.every_post_scanned = all;
       } catch (e) {
         if (!(e instanceof UpstreamError)) throw e;
         failure ??= e;
-        complete = false;
         gaps.add('source_' + String(index) + ':' + e.code);
       }
     }),
   );
   if (!pool.size && failure) throw failure;
+  // Hidden through one feed means hidden, even if another feed also carried it.
+  for (const id of hidden) pool.delete(id);
   const index = new Map([...pool].map(([id, p]) => [id, p.s]));
   for (const post of pool.values()) post.root = rootOf(post.s, index);
-  return { posts: [...pool.values()], scanned, hidden: hidden.size, complete };
+  return { posts: [...pool.values()], read, hidden: hidden.size };
 }
 
 /** Optional evidence. A failure becomes a named gap, never a failed sweep. */
@@ -458,6 +477,9 @@ async function rank(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mode:
     return {
       id: p.id,
       context: p.context,
+      boostedAt: p.boostedAt,
+      filters: [...p.filters],
+      blur: p.blur,
       from: [...p.from].sort(),
       boosters: [...p.boosters.values()].slice(0, 3),
       why,
@@ -511,15 +533,20 @@ export async function sweep(
     snapshot = await saveSnapshot(r, scope, entries, {
       via: r.via,
       mode,
-      sources,
-      scanned: found.scanned,
+      // Enough to tell a sparse source from one that lost the ranking.
+      sources: found.read.map((source, i) => ({
+        ...source,
+        originals: found.posts.filter((p) => p.from.has(i)).length,
+        shortlisted: entries.filter((e) => e.from.includes(i)).length,
+      })),
+      scanned: found.read.reduce((sum, source) => sum + source.scanned, 0),
       unique_originals: found.posts.length,
       candidates: entries.length,
       heated: entries.filter((e) => e.tone === 'heated').length,
       hidden_by_filter: found.hidden,
       from: iso(Math.min(...times)),
       to: iso(Math.max(...times)),
-      every_post_scanned: found.complete,
+      every_post_scanned: found.read.every((source) => source.every_post_scanned),
       calls: state.calls,
       gaps: [...state.gaps],
       sampled_at: new Date(r.now * 1000).toISOString(),
@@ -544,11 +571,13 @@ export async function sweep(
       const s = found.get(e.id);
       if (!s || !shown(s['visibility']) || match(s, e.context).hide) return null;
       const n = counts(s);
-      const blur = match(s, e.context).blur;
+      const blur = e.blur || match(s, e.context).blur;
       return {
         ref: await r.reference('status', e.id),
         author: fenced(object(s['account'])['acct'], 64),
         at: createdAt(s['created_at']),
+        ...(e.boostedAt ? { boosted_at: new Date(e.boostedAt).toISOString() } : {}),
+        visibility: s['visibility'],
         from: e.from,
         why: e.why,
         ...(e.boosters.length ? { boosted_by: e.boosters.map((b) => fenced(b, 48)) } : {}),
@@ -558,7 +587,7 @@ export async function sweep(
         ...permalink(s, r.instance),
         ...(s['spoiler_text'] ? { cw: fenced(s['spoiler_text'], 60) } : {}),
         ...(blur ? { media: 'filtered' } : {}),
-        ...(withheld(s, e.context) ?? { text: fenced(s['content'], 100) }),
+        ...(withheld(s, e.context, e.filters) ?? { text: fenced(s['content'], 100) }),
       };
     },
   });

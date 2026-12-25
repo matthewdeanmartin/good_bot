@@ -281,6 +281,55 @@ it('honours owner filters and content warnings, including after the first page',
   for (const s of feeds[home]) s['filtered'] = filtered('hide');
   expect((await run('top')).rows).toEqual([]);
 });
+it('keeps a warning that only the boost carried, on every page and from any source', async () => {
+  const only = (filter_action: string) => [
+    { filter: { title: 'Politics', context: ['home'], filter_action } },
+  ];
+  const warned = status(5, '30', { content: 'SECRET warned original, long enough to be a gem' });
+  const hidden = status(6, '31', { content: 'SECRET hidden original, long enough to be a gem' });
+  const blurred = status(7, '32');
+  feeds[home] = [
+    { ...boost(1, '40', warned), filtered: only('warn') },
+    { ...boost(2, '41', hidden), filtered: only('hide') },
+    { ...boost(3, '42', blurred), filtered: only('blur') },
+  ];
+  // The same originals also arrive bare through a feed the filter does not cover.
+  feeds['/api/v1/timelines/public'] = [warned, hidden];
+  for (const attempt of ['fresh', 'reopened']) {
+    const page = await run('gems', { sources: ['home', 'local'] });
+    expect([attempt, JSON.stringify(page).includes('SECRET')]).toEqual([attempt, false]);
+    expect(page.rows).toHaveLength(2);
+    expect(page.rows.find((row) => row['withheld'])).toMatchObject({
+      withheld: 'filter',
+      filters: [{ untrusted: 'Politics' }],
+    });
+    expect(page.rows.filter((row) => row['media'] === 'filtered')).toHaveLength(1);
+  }
+});
+it('tells sparse sources from outranked ones and dates a boosted old post', async () => {
+  const old = status(24 * 365, '50', { visibility: 'unlisted', favourites_count: 90 });
+  feeds[home] = [
+    boost(2, '51', old),
+    boost(1, '52', old),
+    status(3, '53', { favourites_count: 0 }),
+  ];
+  feeds['/api/v1/timelines/tag/a'] = [status(4, '54', { favourites_count: 0 })];
+  feeds['/api/v1/timelines/tag/b'] = [];
+  const page = await run('top', { sources: ['home', 'tag:a', 'tag:b'] });
+  expect(page.coverage['sources']).toEqual([
+    { source: 'home', scanned: 3, originals: 2, shortlisted: 1, every_post_scanned: true },
+    { source: 'tag:a', scanned: 1, originals: 1, shortlisted: 0, every_post_scanned: true },
+    { source: 'tag:b', scanned: 0, originals: 0, shortlisted: 0, every_post_scanned: true },
+  ]);
+  expect(page.rows).toMatchObject([
+    {
+      at: old.created_at,
+      boosted_at: new Date(start - HOUR).toISOString(),
+      visibility: 'unlisted',
+    },
+  ]);
+  expect(page.rows[0]).not.toHaveProperty('permalink');
+});
 it('ranks each mode on its own evidence', async () => {
   const asked = status(2, '40', { replies_count: 30, content: 'A question for everyone here' });
   const monologue = status(3, '41', {

@@ -129,8 +129,14 @@ with `read` on `post:<ref>` or `thread` instead of trusting the order.
    so pages never reshuffle. After `cursor_expired`, start again.
 
 In each row, `why` says why it was picked, `from` indexes the `sources` in the
-first page's coverage and `counts` is likes, boosts and replies. Servers often
-undercount the last two for posts from elsewhere.
+first page's coverage and `counts` is likes, boosts and replies. `at` is when
+the post was written and `boosted_at` when it last reached the feed, so an old
+post can be new to the owner. `visibility` explains most missing permalinks. A
+`public` post without one has a link that could not be verified.
+Each entry in `sources` gives its `originals` and `shortlisted` counts. Few
+originals means a quiet source. Many originals with none shortlisted means it
+was outranked, so sweep that source alone if it matters. For `counts`, servers often
+undercount boosts and replies for posts from elsewhere.
 
 Angry posts start on their own page after everything else, and `heated` in
 coverage says how many there are. Skip them unless the owner asks or the good

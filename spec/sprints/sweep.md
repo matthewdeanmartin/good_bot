@@ -51,8 +51,9 @@ agent reads a whole page, so moving something lower on the page does nothing.
 
 ## Snapshots
 
-The order is saved in D1 for an hour: status IDs, reason codes, tone and the
-handles of up to three sharers. No post text. Later pages fetch up to 20 posts
+The order is saved in D1 for an hour: status IDs, reason codes, tone, boost
+times, names of matched filters and the handles of up to three sharers. A
+filter can match only the boost, so its name must outlive the wrapper. No post text. Later pages fetch up to 20 posts
 in one request, so edits, deletions and new filters apply. The same request
 within 15 minutes reuses the snapshot. `digest` and `discussions` page the same
 way. A digest groups by shared link or thread, not by hashtag.

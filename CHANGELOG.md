@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Courier can check mutuals and, with separate approval, accept pending follow requests from confirmed linked accounts. Relationship tools now show both request directions.
 - Find worthwhile posts with sweep, a ranked and varied shortlist from up to five feeds with reasons, tone hints and stable pages, in Good Bot 0.14.0.
 - List the readable Mastodon lists on every account and read them by reference.
+- Sweep reports coverage for each source, when a boost reached the feed and each post's visibility, in Good Bot 0.14.2.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.
@@ -51,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Connect a dedicated Courier in suspended setup mode, review and repair missing Mastodon settings with temporary access, and keep all sends direct.
 - Restore the verified Good Bot owner across restarts, upgrade live 30-day sessions and ask for the right Mastodon login.
 - Apply each account's Mastodon filters. Good Bot previously showed posts the owner had chosen to hide.
+- Keep a filter warning that matched only the boost when showing the original in sweeps, digests and discovery.
 
 ### Changed
 - Remember HTTPS owner sessions across tabs and browser restarts for up to 30 days, with a seven-day idle timeout.

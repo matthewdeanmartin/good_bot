@@ -80,7 +80,7 @@ export async function people(
       candidates.set(id, {
         author,
         example: post,
-        held: withheld(post, seed?.contexts.get(remoteId(row['id'])) ?? null),
+        held: withheld(row, seed?.contexts.get(remoteId(row['id'])) ?? null),
         reason: row['reblog'] ? 'boosted' : post['in_reply_to_id'] ? 'participant' : 'author',
       });
   }

@@ -108,6 +108,8 @@ export function rootOf(row: Row, index: Map<string, Row>) {
 interface Story {
   id: string;
   context: Context | null;
+  /** Owner filters that matched the anchor or a boost carrying it. */
+  filters: string[];
   /** The starter, when the sample contained it. */
   root: string | null;
   participants: number;
@@ -125,7 +127,7 @@ function group(
 ) {
   const groups = new Map<
     string,
-    Pick<Story, 'id' | 'context' | 'root' | 'latest' | 'posts' | 'owned'> & {
+    Pick<Story, 'id' | 'context' | 'filters' | 'root' | 'latest' | 'posts' | 'owned'> & {
       anchor: Row;
       participants: Set<string>;
       replies: Set<string>;
@@ -146,6 +148,7 @@ function group(
       id,
       anchor: post,
       context: contexts.get(remoteId(row['id'])) ?? null,
+      filters: [],
       root: starter ? root : null,
       participants: new Set<string>(),
       replies: new Set<string>(),
@@ -155,6 +158,8 @@ function group(
       owned: false,
     };
     g.posts++;
+    if (g.id === id)
+      g.filters.push(...match(row, contexts.get(remoteId(row['id'])) ?? null).titles);
     const author = remoteId(object(post['account'])['id']);
     g.participants.add(author);
     if (own === author) g.owned = true;
@@ -209,7 +214,7 @@ export async function stories(
       const anchor = found.get(g.id);
       if (!anchor || !shown(anchor['visibility']) || match(anchor, g.context).hide) return null;
       const root = g.root ? found.get(g.root) : undefined;
-      const held = withheld(anchor, g.context);
+      const held = withheld(anchor, g.context, g.filters);
       return {
         via: r.via,
         ref: await r.reference('status', g.id),
