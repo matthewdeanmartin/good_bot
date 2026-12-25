@@ -1,7 +1,7 @@
 import { UpstreamError } from '../mastodon/client';
 import { feedPage, feedPath, inWindow, pagedByLink } from './browse';
 import type { Get, Reader, WindowArgs } from './browse';
-import { createdAt, remoteId, replyKind } from './conversation';
+import { createdAt, qualified, remoteId, replyKind } from './conversation';
 import { match, sourceContext, withheld } from './filters';
 import type { Context } from './filters';
 import { array, fenced, object, visible } from './format';
@@ -11,6 +11,7 @@ import { BATCH, openSnapshot, recentSnapshot, saveSnapshot, snapshotPage } from 
 import type { Snapshot } from './snapshot';
 import { rootOf, shown } from './stories';
 import { counts, readReplies, tone } from './tone';
+import { isWatch, watchPosts } from './watch';
 import type { Replies, Tone } from './tone';
 
 export const modes = ['mix', 'social', 'discussion', 'gems', 'interests', 'top'] as const;
@@ -175,6 +176,8 @@ interface Post {
   blur: boolean;
   context: Context | null;
   from: Set<number>;
+  /** Found by one of the owner's watches. */
+  watched: boolean;
   boosters: Map<string, string>;
 }
 /** What a snapshot keeps: identifiers, times, sharers, filter names and reason codes. */
@@ -190,9 +193,6 @@ interface Pick {
   tone: Tone;
   signs: string[];
 }
-
-const qualified = (acct: string, instance: string) =>
-  (acct.includes('@') ? acct : acct + '@' + instance).toLowerCase();
 
 async function gather(
   r: Reader,
@@ -245,9 +245,11 @@ async function gather(
           blur: false,
           context,
           from: new Set<number>(),
+          watched: false,
           boosters: new Map<string, string>(),
         };
         post.from.add(index);
+        post.watched ||= isWatch(source);
         // Each copy can carry its own filter match, so keep every warning.
         for (const title of filter.titles) post.filters.add(title);
         post.blur ||= filter.blur;
@@ -259,6 +261,13 @@ async function gather(
         pool.set(id, post);
       };
       try {
+        if (isWatch(source)) {
+          const { hits, more } = await watchPosts({ ...r, get }, source, w, 2 * PAGE);
+          for (const { post } of hits) if (post) add(post, false);
+          const progress = read[index];
+          if (progress) progress.every_post_scanned = !more;
+          return;
+        }
         const params: Record<string, string> = { limit: String(PAGE) };
         const path = await feedPath({ ...r, get }, source, params);
         const all = await collect(get, path, params, source, pages, from, until, (rows, newest) => {
@@ -483,6 +492,7 @@ async function rank(
       ...(array(p.s['tags']).some((t) => known.tags.has(String(object(t)['name']).toLowerCase()))
         ? ['followed_tag']
         : []),
+      ...(p.watched ? ['watched'] : []),
       ...(p.from.size > 1 ? ['in_sources:' + String(p.from.size)] : []),
     ];
   };
@@ -506,6 +516,7 @@ async function rank(
           p,
           worth(p, {
             saved_link: 3,
+            watched: 3,
             saved_author: 2,
             liked_author: 2,
             in_sources: 2,

@@ -236,6 +236,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
         'attention',
         'review_decision',
         'follow_review',
+        'watch',
         'shift',
         'item',
         'contacts',
@@ -275,6 +276,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
       'attention',
       'review_decision',
       'follow_review',
+      'watch',
       'shift',
       'item',
       'contacts',
@@ -290,7 +292,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     ]);
     const serverInfo = await client.callTool({ name: 'server_info', arguments: {} });
     expect(serverInfo.structuredContent).toMatchObject({
-      rows: [{ connection: 'look', version: '0.15.2', endpoint: '/mcp/look' }],
+      rows: [{ connection: 'look', version: '0.16.0', endpoint: '/mcp/look' }],
     });
     const release = await client.callTool({ name: 'version', arguments: {} });
     expect(release.structuredContent).toMatchObject({
@@ -406,6 +408,22 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
         }),
       });
       expect(seed.ok).toBe(true);
+      const tagged = await fetch(new URL('/api/v1/statuses', urls[from.origin]), {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + from.token },
+        body: new URLSearchParams({
+          status: 'Seen by a watch for ' + to.username + ' #goodbotwatch',
+          visibility: 'public',
+        }),
+      });
+      expect(tagged.ok).toBe(true);
+      const client = await connectMcp('secretary');
+      const added = await client.callTool({
+        name: 'watch',
+        arguments: { action: 'add', kind: 'tag', value: '#goodbotwatch', via: to.username },
+      });
+      expect(added.isError).not.toBe(true);
+      await client.close();
     }
     const tick = await fetch(worker + '/cdn-cgi/handler/scheduled');
     expect(tick.status).toBe(200);
@@ -414,8 +432,11 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
         () => {
           const dump = dumpLocalD1(inject('workerPersistDir'));
           return (
-            ['me', 'alt'].every((name) => dump.includes('prep fixture ' + name)) &&
-            (dump.match(/"stream":"conversations","position":"[1-9]/g) ?? []).length >= 2
+            ['me', 'alt'].every(
+              (name) =>
+                dump.includes('prep fixture ' + name) &&
+                dump.includes('"snippet":"Seen by a watch for ' + name),
+            ) && (dump.match(/"stream":"conversations","position":"[1-9]/g) ?? []).length >= 2
           );
         },
         { timeout: 15000 },
@@ -429,12 +450,15 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
       'attention',
       'review_decision',
       'follow_review',
+      'watch',
       'shift',
       'item',
       'server_info',
     ]);
     const packet = await first.callTool({ name: 'shift', arguments: {} });
     expect(JSON.stringify(packet)).not.toContain('prep fixture');
+    for (const name of ['me', 'alt'])
+      expect(JSON.stringify(packet.structuredContent)).toContain('Seen by a watch for ' + name);
     await first.close();
     const resumed = await connectMcp('secretary');
     try {

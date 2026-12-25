@@ -26,6 +26,7 @@ import { sample, stories } from './stories';
 import { modes, sweep } from './sweep';
 import { counts } from './tone';
 import type { Mode } from './sweep';
+import { isWatch, watchPosts } from './watch';
 import { checkBatch, people, research } from './review';
 const continuation = z
   .string()
@@ -108,6 +109,7 @@ const refKinds: Partial<Record<string, string>> = {
   link: 'link',
   thread: 'status',
   quotes: 'status',
+  watch: 'watch',
 };
 const descriptions: Record<Name, string> = {
   discussions: 'Active threads in a feed by latest reply or participants.',
@@ -118,7 +120,7 @@ const descriptions: Record<Name, string> = {
   sweep:
     'Find the good stuff: varied shortlist from up to five read sources, with reasons. Angry posts last.',
   accounts: 'List owned accounts by label. Pass cursor for more.',
-  read: 'Read home, lists, bookmarks, favourites, trending, trending_links, follows, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. Repeat filters with cursor.',
+  read: 'Read home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, watch:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. Repeat filters with cursor.',
   thread:
     'Read a discussion or connected author posts (mode=self). Repeat ref and mode with cursor.',
   who: 'Profile and relationships including pending requests.',
@@ -203,6 +205,7 @@ export async function look(
           'trending',
           'favourites',
           'verbose',
+          'watches',
         ],
       },
     ]);
@@ -288,7 +291,7 @@ export async function look(
     throw new Refusal('invalid_arguments');
   // A source that names a ref also names the account it belongs to.
   const scoped = sources
-    .map((s) => /^(account|thread|list|members|link|quotes):(r_[A-Za-z0-9_-]{16})$/.exec(s))
+    .map((s) => /^(account|thread|list|members|link|quotes|watch):(r_[A-Za-z0-9_-]{16})$/.exec(s))
     .find((m) => m);
   const refKey =
     part?.[2] ??
@@ -727,6 +730,31 @@ export async function look(
       }
       if (page.length === 10) next = await cursor(key, scope, last);
       return packet(rows, false, next);
+    }
+    if (isWatch(source)) {
+      const before = Number(params['max_id'] ?? 0);
+      const { hits, more, coverage: checks } = await watchPosts(r, source, opts, 10, before);
+      if (coverage) Object.assign(coverage, { scanned: hits.length }, checks);
+      await prime(hits.flatMap(({ post }) => statusRefs(post)));
+      let last = before;
+      for (const { seq, watch, post } of hits) {
+        if (
+          post &&
+          includePost(post, replies, boosts) &&
+          !hides(post, context) &&
+          !add({ ...(await feed(post, context)), watch })
+        )
+          return packet(
+            rows,
+            true,
+            last ? await cursor(key, scope, String(last)) : undefined,
+            undefined,
+            coverage,
+          );
+        last = seq;
+      }
+      if (more) next = await cursor(key, scope, String(last));
+      return packet(rows, truncated, next, undefined, coverage);
     }
     const path = await feedPath(r, source, params);
     if (source.startsWith('account:')) {

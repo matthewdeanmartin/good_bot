@@ -27,15 +27,36 @@ key accounts, read through the owner's accounts. The digest replaces doomscrolli
   hashtags, links and the conversation), with refs for drill-down. ≤ 10 clusters.
 * Optional digest section in `shift`, set per account.
 
+## As built (0.16.0)
+
+* One `watch` tool with `list`, `add` and `remove` instead of three tools, to save
+  catalogue tokens. The managed catalogue budget rose from 3,400 to 3,600.
+* Watches run in the inbox poll after notifications and conversations. A watch is
+  claimed for the hour before it runs, so a failing one cannot block the others.
+  Only a rate limit affects account health.
+* No stored feed position. Each run reads back to two hours before the previous
+  one, and the post URI removes repeats across watches, accounts and servers.
+* `shift` gives every watch its best hit before any watch gets a second.
+  Acknowledging covers the counted hits as well as the shown ones, but never a hit
+  found after the packet was built. A watch that did not fit waits for the next packet.
+* `watches` and `watch:<ref>` are sources for `read`, `sweep`, `digest`,
+  `discussions` and `discover`. They fetch live posts, so edits, deletions and new
+  filters apply, and they never change what `shift` delivers.
+* Stock Mastodon answers a post search with an empty list when it has no index.
+  That cannot be told apart from no results, so every query watch reports
+  `indexed_posts_only`. `index_unavailable` appears only when a server says so.
+* Not built: scoring by memory, follows or language, the digest section in
+  `shift`, and a watch list in the Owner UI. Audit records adds and removals.
+
 ## Exit criteria
 
-* [ ] Tag, query and account watches produce deduplicated hits across two `via`
+* [x] Tag, query and account watches produce deduplicated hits across two `via`
       accounts on different origins.
-* [ ] Unsupported full-text search shows `index_unavailable` coverage instead of
-      looking like "no results".
+* [x] Unsupported full-text search shows `index_unavailable` coverage instead of
+      looking like "no results", where the server reports it.
 * [ ] A digest of a 500-post home fixture fits the budget, and every cluster has
       refs.
-* [ ] Injection-corpus posts in watched tags behave like any other content.
+* [x] Injection-corpus posts in watched tags behave like any other content.
 
 ## Security checks introduced
 

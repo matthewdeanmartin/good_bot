@@ -11,7 +11,7 @@ response and real results.
 
 | Surface | Budget |
 |---|---|
-| Tool catalogue per connection (names, descriptions, schemas, annotations) | ≤ 2,000 tokens, or ≤ 3,400 on the managed endpoint, which lists every role's tools. Measure the combination too when the owner enables more than one connection. |
+| Tool catalogue per connection (names, descriptions, schemas, annotations) | ≤ 2,000 tokens, or ≤ 3,600 on the managed endpoint, which lists every role's tools. Measure the combination too when the owner enables more than one connection. |
 | Default result | ≤ 10 rows, ≤ 4 KiB serialized, including the structured copy and the text copy |
 | `sweep` page | ≤ 20 rows, ≤ 8 KiB. One text copy with no structured copy, which would halve the shortlist. |
 | Mastodon requests per `sweep` | ≤ 30. ≤ 10 feed pages of 40, 3 relationship batches, 1 page of the owner's own posts, 3 interest lookups and 10 threads. Stop early on a 429 or a nearly spent rate limit. Later pages cost 1. |
@@ -20,7 +20,7 @@ response and real results.
 | Calls per normal shift | `shift` + a handful of `item`s. Dot should never page through raw notifications. |
 | Courier sends | To owner accounts: ≤ 5/hour, ≤ 20/day. To contacts: ≤ 3/day per contact and ≤ 10/day in total by default (configurable per contact). ≤ 1 status per `message` call, with ≤ 5 recipients. |
 | Proposals | ≤ 50 pending. ≤ 30 new per day. ≤ 10 per courier DM. Blocks and follow-request accepts: 1 per DM. |
-| Watches | ≤ 50 active. Each runs at most hourly. ≤ 5 hits per watch per packet (the rest are counted). |
+| Watches | ≤ 50 active. Each runs at most hourly, ≤ 3 pages of 40. ≤ 20 requests per account per tick, finishing the page run in progress. ≤ 5 hits per watch per packet (the rest are counted). ≤ 500 stored hits per watch. |
 | Memory queries | Paged, ≤ 10 rows per page. A `shift` memory brief of ≤ 1 KiB. |
 | Executions | ≤ 20 approved actions per account per tick, spread out to respect instance rate limits |
 
@@ -126,7 +126,7 @@ It's only a hint. good_bot never wakes Dot.
 | Packets | 7 days |
 | Proposals and receipts | 90 days |
 | People and post memory | Until the owner deletes them (Owner UI). Stored excerpts are capped at 280 chars and always untrusted. |
-| Watch hits | 30 days, then counts only |
+| Watch hits | 30 days, at most 500 per watch, then deleted |
 | Owner UI sessions and audit log | 90 days |
 | Courier message text | Not stored in D1, only the status ID, the recipients and a digest. The text lives on the courier's instance. |
 | Removed account | All rows purged on removal |
@@ -134,9 +134,10 @@ It's only a hint. good_bot never wakes Dot.
 ## 8. Watches and discovery
 
 * **A watch** is `tag`, `query` or `account`, read through a chosen owned account
-  (`via`). Each run uses its own cursor. The results are deduped against everything
-  already shown, then pre-scored: author in memory? already followed? language?
-  bot-flagged?
+  (`via`). Each run reads back to two hours before the last one, since posts from
+  other servers arrive late. Results are deduped by post URI across all watches and
+  accounts, and against the inbox. `shift` puts readable original posts by people
+  first. Scoring by memory, follows and language waits for People memory.
 * **Search coverage depends on the instance.** Hashtags and accounts are reliable.
   Full-text post search covers only posts the instance has indexed (usually ones
   whose authors opted in). `watch` reports which `via` it used and when coverage

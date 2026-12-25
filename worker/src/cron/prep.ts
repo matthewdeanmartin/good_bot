@@ -12,6 +12,8 @@ import { commitPage, loadCursor } from './pages';
 import type { Job } from './pages';
 import { notificationTypes } from './triage';
 import type { Stream } from './triage';
+import { runWatches } from './watches';
+import { HIT_TTL } from '../mcp/watch';
 
 const day = 86400;
 export async function enqueueTick(
@@ -31,6 +33,7 @@ export async function enqueueTick(
       )
       .bind(tick),
     db.prepare('DELETE FROM snapshots WHERE created_at<=?').bind(tick - SNAPSHOT_TTL),
+    db.prepare('DELETE FROM watch_hits WHERE found_at<=?').bind(tick - HIT_TTL),
     db.prepare('DELETE FROM shift_packets WHERE created_at<=?').bind(tick - 7 * day),
     db.prepare('DELETE FROM items WHERE acked_at<=?').bind(tick - 37 * day),
     db.prepare(
@@ -103,7 +106,7 @@ export async function poll(env: Env, j: Job, deps: Deps) {
       await recordWindow(db, j, rateWindow(headers, now));
     }
   };
-  let stage: Stream | 'verify' | 'discovery' = 'verify';
+  let stage: Stream | 'verify' | 'discovery' | 'watches' = 'verify';
   try {
     const now = deps.now();
     if (creds.row.health === 'identity_changed' || (creds.row.last_verified_at ?? 0) <= now - day) {
@@ -200,9 +203,35 @@ export async function poll(env: Env, j: Job, deps: Deps) {
           break;
       }
     }
+    const accounts = polled ? await listAccounts(db, j.owner) : [];
+    if (polled) {
+      stage = 'watches';
+      await runWatches(
+        db,
+        j,
+        deps.now,
+        instance.host,
+        new Set([...config.ownerHandles, ...accounts.map((a) => a.handle)]),
+        async (path, params = {}, onHeaders) =>
+          (
+            await request((h) =>
+              mastodonRead(
+                deps.fetch,
+                instance.baseUrl,
+                creds.token,
+                path,
+                new URLSearchParams(params),
+                (headers) => {
+                  h(headers);
+                  onHeaders?.(headers);
+                },
+              ),
+            )
+          ).value,
+      );
+    }
     if (polled && creds.row.discovery) {
       stage = 'discovery';
-      const accounts = await listAccounts(db, j.owner);
       const account = accounts.find(
         (a) => a.id === j.account && a.discovery && a.status === 'active',
       );

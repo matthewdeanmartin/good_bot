@@ -5,11 +5,13 @@ import { accountPage, result, shift } from './shift';
 
 import { followSchema } from './follow-review';
 import { attentionSchema, decisionSchema } from './attention';
+import { watchSchema } from './watch';
 const packetId = z.string().regex(/^p_[A-Za-z0-9_-]{16}$/);
 const schemas = {
   attention: attentionSchema,
   review_decision: decisionSchema,
   follow_review: followSchema,
+  watch: watchSchema,
   shift: z.strictObject({
     ack: packetId.optional(),
     start: packetId.optional(),
@@ -29,6 +31,8 @@ const descriptions = {
     'Record an explicit candidate pass or a surfaced attention item as seen, or restore it. Only changes Good Bot.',
   follow_review:
     'Review interactions. status or next across accounts or via label (shared cap). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).',
+  watch:
+    'Watch a tag, search or account (handle or ref) hourly. list, add (kind, value) or remove (ref). Hits arrive in shift and read source=watches.',
   shift: 'Resume a shift. Use packet ID as ack after delivery or start for the next shift.',
   item: 'Read triage item and thread context. Continue with next_offset.',
 };
@@ -40,7 +44,9 @@ export const secretaryCatalogue = Object.entries(schemas).map(([name, schema]) =
       target: 'openapi-3.0',
       override: ({ jsonSchema }) => {
         // Cursors, packet IDs and refs are copied verbatim. Keep their regexes in runtime validation.
+        // Every text needs at least one character, which is not worth the tokens.
         delete jsonSchema.pattern;
+        delete jsonSchema.minLength;
       },
     }),
     type: 'object' as const,

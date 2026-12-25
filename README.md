@@ -170,6 +170,8 @@ the same Worker to confirm which deployment answered.
 | --- | --- |
 | What is worth reading today? | `read` with `source:"lists"`, then `sweep` over home and a few lists |
 | Give me a short morning paper from home, with sources. | `sweep` with `exclude_withheld:true` or `digest`, then `thread` for context |
+| Keep an eye on #sqlite and on this author for me. | `watch` with `action:"add"` (Secretary) |
+| What did my watches find? Put it in the paper. | `read` with `source:"watches"`, or `watches` as a `sweep` or `digest` source |
 | What is trending, and what are people saying about it? | `read` with `source:"trending_links"`, then `read` the `source` of a row |
 | What kind of posts do I like? | `read` with `source:"favourites"` |
 | Which conversations were active yesterday? | `discussions` with a date window |
@@ -182,6 +184,11 @@ the same Worker to confirm which deployment answered.
 post was picked. Angry posts come last. It makes at most 30 Mastodon requests.
 See [how sweep works](spec/sprints/sweep.md). Your Mastodon filters apply
 wherever Good Bot shows posts, each on the account that owns them.
+
+A watch checks a hashtag, search or account about once an hour with the inbox
+poll. New posts arrive in the next `shift` and stay readable for 30 days.
+Adding and removing watches needs the Secretary role. It changes nothing on
+Mastodon. See [how watches work](spec/sprints/sprint10.md).
 
 Accounts connected before 0.15 need **Reconnect** on the Accounts page before
 Dot can read favourites. Reconnecting keeps settings and history. Set

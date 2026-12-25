@@ -6,6 +6,10 @@ export function remoteId(v: unknown): string {
   return v;
 }
 
+/** A handle with its server, the way owned accounts are stored. */
+export const qualified = (acct: string, instance: string) =>
+  (acct.includes('@') ? acct : acct + '@' + instance).toLowerCase();
+
 export function replyKind(post: Row) {
   const parent = post['in_reply_to_account_id'];
   if (parent == null) return post['in_reply_to_id'] == null ? 'original' : 'unknown';

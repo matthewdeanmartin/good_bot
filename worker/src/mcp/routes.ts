@@ -20,6 +20,7 @@ import { resource, activeClient, clients } from './oauth';
 import { Refusal, packet } from './format';
 import { followReview } from './follow-review';
 import { inboxTool } from './attention';
+import { watchTool } from './watch';
 import { readerCapabilities, readerInstructions, registerReader } from './skills';
 
 export function mcpRoutes(deps: Deps) {
@@ -161,6 +162,8 @@ export function mcpRoutes(deps: Deps) {
           throw new Refusal('paused');
         if (family === 'secretary' && params.name === 'follow_review')
           return followReview(c.env, deps, grant.owner, grant.id, params.arguments ?? {});
+        if (family === 'secretary' && params.name === 'watch')
+          return watchTool(c.env, deps, grant.owner, grant.id, params.arguments ?? {});
         if (
           family === 'secretary' &&
           (params.name === 'attention' || params.name === 'review_decision')

@@ -1,6 +1,8 @@
 import { randomToken } from '../util/b64';
 import { Refusal, size } from './format';
 import type { Row } from './format';
+import { saveRef } from './refs';
+import { gaps } from './watch';
 
 export function result<T extends Row>(structuredContent: T) {
   return {
@@ -60,10 +62,67 @@ const candidatesSql = `SELECT i.account,a.label via,i.ref,i.kind,i.bucket,i.cw,i
  WHERE i.owner=? AND i.acked_at IS NULL ORDER BY CASE i.bucket WHEN 'needs_you' THEN 0 WHEN 'hostile_candidate' THEN 1
  WHEN 'routine' THEN 2 ELSE 3 END,i.received_at DESC,i.ref LIMIT 11`;
 
+/** At most this many posts per watch and packet. The rest are only counted. */
+const PER_WATCH = 5;
+interface Hit {
+  watch: string;
+  via: string;
+  kind: string;
+  term: string;
+  problem: string | null;
+  account: string;
+  instance: string;
+  status_id: string;
+  at: number;
+  author: string;
+  permalink: string | null;
+  cw: string | null;
+  withheld: string | null;
+  snippet: string | null;
+  total: number;
+  through: number;
+}
+// Readable original posts by people first. Every watch gets its best hit
+// before any watch gets a second one.
+const hitsSql = `SELECT * FROM (
+  SELECT h.watch,a.label via,w.kind,w.term,w.problem,h.account,a.instance,h.status_id,h.at,h.author,
+    h.permalink,h.cw,h.withheld,h.snippet,h.seq,
+    count(*) OVER (PARTITION BY h.watch) total, max(h.seq) OVER (PARTITION BY h.watch) through,
+    row_number() OVER (PARTITION BY h.watch ORDER BY h.withheld IS NOT NULL,h.bot,h.reply,h.at DESC,h.seq DESC) place
+  FROM watch_hits h JOIN watches w ON w.ref=h.watch
+  JOIN owned_accounts a ON a.id=h.account AND a.owner=h.owner AND a.status='active'
+  WHERE h.owner=? AND h.acked_at IS NULL)
+  WHERE place<=${String(PER_WATCH)} ORDER BY place,at DESC,seq DESC`;
+const BLANK = 'r_' + '0'.repeat(16);
+interface Group {
+  first: Hit;
+  hits: { hit: Hit; ref: string }[];
+}
+function projectGroup({ first, hits }: Group): Row {
+  const missing = gaps(first);
+  return {
+    watch: first.watch,
+    via: first.via,
+    kind: first.kind,
+    value: { untrusted: first.term },
+    ...(missing.length ? { gaps: missing } : {}),
+    posts: hits.map(({ hit: h, ref }) => ({
+      ref,
+      author: { untrusted: h.author },
+      at: new Date(h.at * 1000).toISOString(),
+      ...(h.permalink ? { permalink: h.permalink } : {}),
+      ...(h.cw ? { cw: { untrusted: h.cw } } : {}),
+      ...(h.withheld ? { withheld: h.withheld } : { snippet: { untrusted: h.snippet ?? '' } }),
+    })),
+    ...(first.total > hits.length ? { more: first.total - hits.length } : {}),
+  };
+}
+
 function render(
   id: string,
   counts: Row[],
   rows: Row[],
+  watches: Row[],
   more: boolean,
   wake: string,
   omitted: number,
@@ -74,7 +133,7 @@ function render(
     accounts: counts,
     items: rows,
     proposal_results: [],
-    watch_hits: [],
+    watch_hits: watches,
     memory_brief: [],
     next_wake_hint: wake,
     ...(omitted ? { omitted_accounts: omitted, account_continuation: { packet: id, offset } } : {}),
@@ -124,13 +183,21 @@ async function acknowledge(db: D1Database, owner: string, id: string, now: numbe
       AND i.ref=r.ref AND i.account=r.account`,
       )
       .bind(owner, id, now),
+    // Covers the hits that were only counted, never one found since.
+    db
+      .prepare(
+        `UPDATE watch_hits AS h SET acked_at=?3 FROM shift_watches s JOIN shift_packets p ON p.id=s.packet
+      WHERE h.owner=?1 AND p.owner=?1 AND p.id=?2 AND p.closed_at IS NULL AND h.acked_at IS NULL
+      AND h.watch=s.watch AND h.seq<=s.through`,
+      )
+      .bind(owner, id, now),
     db
       .prepare('UPDATE shift_packets SET closed_at=? WHERE owner=? AND id=? AND closed_at IS NULL')
       .bind(now, owner, id),
   ]);
 }
 async function replay(db: D1Database, p: Packet, owner: string) {
-  const [accounts, items] = (await db.batch([
+  const [accounts, items, watches] = (await db.batch([
     db
       .prepare(
         `SELECT s.counts,s.ordinal FROM shift_accounts s JOIN owned_accounts a ON a.id=s.account
@@ -143,11 +210,22 @@ async function replay(db: D1Database, p: Packet, owner: string) {
       WHERE r.packet=? AND a.owner=? AND a.status='active' ORDER BY r.ordinal`,
       )
       .bind(p.id, owner),
-  ])) as [D1Result<{ counts: string; ordinal: number }>, D1Result<{ projection: string }>];
+    db
+      .prepare(
+        `SELECT s.projection FROM shift_watches s JOIN watches w ON w.ref=s.watch JOIN owned_accounts a ON a.id=w.account
+      WHERE s.packet=? AND a.owner=? AND a.status='active' ORDER BY s.ordinal`,
+      )
+      .bind(p.id, owner),
+  ])) as [
+    D1Result<{ counts: string; ordinal: number }>,
+    D1Result<{ projection: string }>,
+    D1Result<{ projection: string }>,
+  ];
   return render(
     p.id,
     accounts.results.map((a) => JSON.parse(a.counts) as Row),
     items.results.map((a) => JSON.parse(a.projection) as Row),
+    watches.results.map((a) => JSON.parse(a.projection) as Row),
     !!p.more,
     p.wake,
     p.omitted,
@@ -183,6 +261,7 @@ export async function accountPage(
           packet.id,
           [...lines, line],
           [],
+          [],
           !!packet.more,
           packet.wake,
           results.length,
@@ -194,6 +273,7 @@ export async function accountPage(
         packet.id,
         lines,
         [],
+        [],
         !!packet.more,
         packet.wake,
         results.length - lines.length,
@@ -201,23 +281,25 @@ export async function accountPage(
       );
     lines.push(line);
   }
-  return render(packet.id, lines, [], !!packet.more, packet.wake, 0);
+  return render(packet.id, lines, [], [], !!packet.more, packet.wake, 0);
 }
 export async function shift(db: D1Database, owner: string, now: number, previous?: string) {
   if (previous) await acknowledge(db, owner, previous, now);
   for (let attempt = 0; attempt < 4; attempt++) {
-    const [state, totals, candidates, version] = (await db.batch([
+    const [state, totals, candidates, version, found] = (await db.batch([
       db.prepare('SELECT * FROM shift_packets WHERE owner=? AND closed_at IS NULL').bind(owner),
       db.prepare(countsSql).bind(owner),
       db.prepare(candidatesSql).bind(owner),
       db
         .prepare('SELECT coalesce(max(rowid),0) revision FROM shift_packets WHERE owner=?')
         .bind(owner),
+      db.prepare(hitsSql).bind(owner),
     ])) as [
       D1Result<Packet>,
       D1Result<Counts>,
       D1Result<Candidate>,
       D1Result<{ revision: number }>,
+      D1Result<Hit>,
     ];
     const p = state.results[0];
     const accounts = totals.results;
@@ -227,7 +309,9 @@ export async function shift(db: D1Database, owner: string, now: number, previous
       const saved = await replay(db, p, owner);
       if (
         p.created_at > now - 7 * 86400 &&
-        (saved.structuredContent.items.length || (!pending.length && p.created_at > now - 900))
+        (saved.structuredContent.items.length ||
+          saved.structuredContent.watch_hits.length ||
+          (!pending.length && !found.results.length && p.created_at > now - 900))
       )
         return saved;
       // An expired or empty packet may be retired without acknowledging anything.
@@ -250,13 +334,17 @@ export async function shift(db: D1Database, owner: string, now: number, previous
           : 'next: 24h';
     const lines: ReturnType<typeof summary>[] = [];
     const selected: { account: string; ref: string; quantity: number; projection: Row }[] = [];
-    const fits = (cs: Row[], rs: Row[]) =>
-      size(render(id, cs, rs, true, wake, accounts.length)) <= 8192;
+    const fits = (cs: Row[], rs: Row[], ws: Row[] = []) =>
+      size(render(id, cs, rs, ws, true, wake, accounts.length)) <= 8192;
     // Reserve room for the highest-ranked item so every acknowledgement advances.
     const first = pending[0] ? [project(pending[0])] : [];
+    // Refs are saved once the posts that fit are known. They all have this size.
+    const groups = new Map<string, Group>();
+    const top = found.results[0];
+    const firstHit = top ? [projectGroup({ first: top, hits: [{ hit: top, ref: BLANK }] })] : [];
     for (const a of accounts) {
       const line = summary(a);
-      if (!fits([...lines.map((l) => l.projection), line.projection], first)) break;
+      if (!fits([...lines.map((l) => l.projection), line.projection], first, firstHit)) break;
       lines.push(line);
     }
     for (const i of pending.slice(0, 10)) {
@@ -265,12 +353,34 @@ export async function shift(db: D1Database, owner: string, now: number, previous
         !fits(
           lines.map((l) => l.projection),
           [...selected.map((r) => r.projection), projection],
+          // The inbox comes first, but it cannot starve the watches forever.
+          selected.length ? firstHit : [],
         )
       )
         break;
       selected.push({ account: i.account, ref: i.ref, quantity: i.count, projection });
     }
-    const more = pending.length > selected.length;
+    for (const hit of found.results) {
+      const group = groups.get(hit.watch) ?? { first: hit, hits: [] };
+      const grown = { ...group, hits: [...group.hits, { hit, ref: BLANK }] };
+      if (
+        fits(
+          lines.map((l) => l.projection),
+          selected.map((r) => r.projection),
+          [...new Map(groups).set(hit.watch, grown).values()].map(projectGroup),
+        )
+      )
+        groups.set(hit.watch, grown);
+    }
+    for (const group of groups.values())
+      group.hits = await Promise.all(
+        group.hits.map(async ({ hit }) => ({
+          hit,
+          ref: await saveRef(db, owner, hit.account, hit.instance, 'status', hit.status_id),
+        })),
+      );
+    const more =
+      pending.length > selected.length || found.results.some((h) => !groups.has(h.watch));
     const omitted = accounts.length - lines.length;
     // Competing builders use the same snapshot revision. Only the winning
     // insert gets child rows; the others reread its open packet.
@@ -296,6 +406,23 @@ export async function shift(db: D1Database, owner: string, now: number, previous
         WHERE EXISTS(SELECT 1 FROM shift_packets WHERE id=?1)`,
         )
         .bind(id, JSON.stringify(selected), owner),
+      db
+        .prepare(
+          `INSERT INTO shift_watches(packet,watch,through,ordinal,projection) SELECT ?1,w.ref,j.value->>'through',j.key,j.value->'projection'
+        FROM json_each(?2) j JOIN watches w ON w.ref=j.value->>'watch' AND w.owner=?3
+        WHERE EXISTS(SELECT 1 FROM shift_packets WHERE id=?1)`,
+        )
+        .bind(
+          id,
+          JSON.stringify(
+            [...groups.values()].map((g) => ({
+              watch: g.first.watch,
+              through: g.first.through,
+              projection: projectGroup(g),
+            })),
+          ),
+          owner,
+        ),
     ]);
     if (inserted[0]?.meta.changes)
       return replay(

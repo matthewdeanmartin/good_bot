@@ -19,7 +19,8 @@ export interface Cursor {
   page_size: number;
   grow_after: number;
 }
-const live =
+/** Expects ?1 owner and ?2 account. */
+export const live =
   "EXISTS (SELECT 1 FROM owned_accounts a WHERE a.owner=?1 AND a.id=?2 AND a.status='active') AND NOT EXISTS (SELECT 1 FROM owner_control WHERE owner=?1 AND paused=1)";
 export async function loadCursor(db: D1Database, j: Job, stream: Stream) {
   await db

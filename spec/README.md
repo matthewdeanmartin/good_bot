@@ -220,7 +220,7 @@ Owner UI (localhost) ──/owner API, ──────▶│ cron + Queues: p
 | Role | Tools added |
 |---|---|
 | **Look** (read only, via owned accounts) | `server_info`, `accounts`, `read`, `thread`, `who`, `search`, `version`, `discussions`, `digest`, `discover`, `review_people`, `research`, `sweep` |
-| **Secretary** (no direct Mastodon writes) | `server_info`, `shift`, `item`, `attention`, `review_decision`, `follow_review` |
+| **Secretary** (no direct Mastodon writes) | `server_info`, `shift`, `item`, `attention`, `review_decision`, `follow_review`, `watch` |
 | **Courier** | `server_info`, `message`, `contacts`, `courier_status`, `inbox`, `reply`, `courier_search`, `courier_mute`, `courier_follow_requests`, `courier_approve_follow` |
 
 In 0.6 the managed endpoint is `/mcp/look`. Each role includes the previous
@@ -240,7 +240,7 @@ text plus structured content, fit the budgets, and fence untrusted text.
 | `accounts(cursor?)` | Optional signed continuation | Owned accounts in label order. Enrollment has no fixed account count. Each response fits the tool budget. |
 | `server_info()` | All connections | Environment, endpoint, Worker release, build ID and time, supported protocols, live tool names |
 | `version()` | n/a | Current release, environment, build ID, build time and features |
-| `read(source, via?, cursor?, replies?, boosts?, since?, until?, verbose?)` | `home`, `lists`, `list:<name>`, `list:<ref>`, `members:<ref>`, `favourites`, `trending`, `trending_links`, `link:<ref>`, `quotes:<ref>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows`, `post:<ref>`, `rest:<ref>`, `full:<ref>` | Up to 10 posts with reply and boost filters, up to four bookmarks per page or up to five follow events newest first |
+| `read(source, via?, cursor?, replies?, boosts?, since?, until?, verbose?)` | `home`, `lists`, `list:<name>`, `list:<ref>`, `members:<ref>`, `favourites`, `trending`, `trending_links`, `watches`, `watch:<ref>`, `link:<ref>`, `quotes:<ref>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows`, `post:<ref>`, `rest:<ref>`, `full:<ref>` | Up to 10 posts with reply and boost filters, up to four bookmarks per page or up to five follow events newest first |
 | `thread(ref, via?, mode?, cursor?, since?, until?)` | `conversation` (default) or `self` | Paged, parent-linked posts with focus and owned-account markers |
 | `who(ref_or_handle, via?)` | n/a | Profile summary, relationship to each owned account, memory entry, `#nobot` flag |
 | `search(q, kind?, via?, author?, since?, until?, cursor?)` | n/a | Accounts, tags and posts as that instance sees them. Full-text post search covers only what the instance indexes (opted-in posts). |
@@ -255,7 +255,7 @@ text plus structured content, fit the budgets, and fence untrusted text.
 | `follow_review(action, via?, ticket?, verdict?, text?, cursor?)` | status, next, save, history, rubric | [Interaction review](sprints/follow-review.md) with an owner-set daily cap across accounts |
 | `review_decision(via, ref, action)` | pass, seen or restore | Local receipt |
 | `review_my_posts(since?)` | n/a | Wrong-account and tone findings, by account |
-| `watch(kind, value, via?, note?)` / `watches()` / `unwatch(id)` | kind ∈ `tag`, `query`, `account` | Creates or lists watches. Hits arrive in `shift`. ≤ 50 watches. |
+| `watch(action, kind?, value?, via?, note?, ref?, cursor?)` | `list`, `add` or `remove`. kind ∈ `tag`, `query`, `account` | Creates, lists or removes watches. Hits arrive in `shift` and in the `watches` source. ≤ 50 watches. |
 | `discover(seed, via?, since?, until?, cursor?)` | Feed or thread source | Opt-in candidate suggestions and evidence |
 | `memory_find(q?, tier?, kind?, cursor?)` | n/a | Paged People/posts memory rows, with provenance |
 | `memory_note(ref, fields)` | n/a | Upsert with `bot` provenance. It never overwrites `owner` values. |
@@ -313,6 +313,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D36 | Mastodon returns posts matching a `hide` filter and leaves hiding to the client. Good Bot applies each account's own filters, in the contexts the owner chose, wherever it shows posts. Feeds withhold text behind a `warn` filter or content warning. Opening one post by ref shows it. |
 | D37 | `read:favourites` is requested with the other read scopes but optional, so accounts connected earlier keep working. Reconnect replaces a token in place for the same Mastodon account ID and keeps its history. Another identity is refused. |
 | D38 | Trending is read separately and never feeds `sweep` or `digest`. Mastodon's follow suggestions and familiar followers are not used. Per-post extras require `verbose`, because tokens cost the owner money. |
+| D39 | [Watches](sprints/sprint10.md) are one Secretary tool, because three would cost too many catalogue tokens. They run inside the inbox poll and its rate budgets. Hits keep a short excerpt for `shift`, but reading them back fetches the live post. Look may read hits as a source and cannot change watches. |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

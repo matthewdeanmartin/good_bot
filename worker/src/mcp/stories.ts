@@ -9,6 +9,7 @@ import { match, sourceContext, withheld } from './filters';
 import type { Context } from './filters';
 import { openSnapshot, saveSnapshot, snapshotPage } from './snapshot';
 import type { Snapshot } from './snapshot';
+import { isWatch, watchPosts } from './watch';
 
 interface Sample {
   posts: Row[];
@@ -49,6 +50,15 @@ export async function sample(
         const thread = object(await r.get(path + '/context'));
         for (const row of [focus, ...array(thread['ancestors']), ...array(thread['descendants'])])
           add(object(row));
+        continue;
+      }
+      if (isWatch(source)) {
+        const { hits, more } = await watchPosts(r, source, w, large ? 80 : 40);
+        for (const { post } of hits) if (post) add(post);
+        if (more) {
+          incompleteSources.push(sourceIndex);
+          gaps.push('scan_limit');
+        }
         continue;
       }
       const path = await feedPath(r, source, params);

@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4728`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5064`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -48,7 +48,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read home, lists, bookmarks, favourites, trending, trending_links, follows, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. Repeat filters with cursor.",
+      "description": "Read home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, watch:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. Repeat filters with cursor.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -623,7 +623,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
           "via": {
             "maxLength": 32,
-            "minLength": 1,
             "type": "string",
           },
         },
@@ -669,7 +668,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
           "via": {
             "maxLength": 32,
-            "minLength": 1,
             "type": "string",
           },
         },
@@ -720,7 +718,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
           "text": {
             "maxLength": 400,
-            "minLength": 1,
             "type": "string",
           },
           "ticket": {
@@ -737,7 +734,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
           "via": {
             "maxLength": 32,
-            "minLength": 1,
             "type": "string",
           },
         },
@@ -747,6 +743,71 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "follow_review",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": false,
+      },
+      "description": "Watch a tag, search or account (handle or ref) hourly. list, add (kind, value) or remove (ref). Hits arrive in shift and read source=watches.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "list",
+              "add",
+              "remove",
+            ],
+            "type": "string",
+          },
+          "cursor": {
+            "maxLength": 84,
+            "type": "string",
+          },
+          "kind": {
+            "enum": [
+              "tag",
+              "query",
+              "account",
+            ],
+            "type": "string",
+          },
+          "note": {
+            "maxLength": 140,
+            "type": "string",
+          },
+          "ref": {
+            "type": "string",
+          },
+          "value": {
+            "maxLength": 160,
+            "type": "string",
+          },
+          "via": {
+            "maxLength": 32,
+            "type": "string",
+          },
+        },
+        "required": [
+          "action",
+        ],
+        "type": "object",
+      },
+      "name": "watch",
       "securitySchemes": [
         {
           "scopes": [],
@@ -1209,7 +1270,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
           "via": {
             "maxLength": 32,
-            "minLength": 1,
             "type": "string",
           },
         },
@@ -1255,7 +1315,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
           "via": {
             "maxLength": 32,
-            "minLength": 1,
             "type": "string",
           },
         },
@@ -1306,7 +1365,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
           "text": {
             "maxLength": 400,
-            "minLength": 1,
             "type": "string",
           },
           "ticket": {
@@ -1323,7 +1381,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
           "via": {
             "maxLength": 32,
-            "minLength": 1,
             "type": "string",
           },
         },
@@ -1333,6 +1390,71 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "follow_review",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": false,
+      },
+      "description": "Watch a tag, search or account (handle or ref) hourly. list, add (kind, value) or remove (ref). Hits arrive in shift and read source=watches.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "list",
+              "add",
+              "remove",
+            ],
+            "type": "string",
+          },
+          "cursor": {
+            "maxLength": 84,
+            "type": "string",
+          },
+          "kind": {
+            "enum": [
+              "tag",
+              "query",
+              "account",
+            ],
+            "type": "string",
+          },
+          "note": {
+            "maxLength": 140,
+            "type": "string",
+          },
+          "ref": {
+            "type": "string",
+          },
+          "value": {
+            "maxLength": 160,
+            "type": "string",
+          },
+          "via": {
+            "maxLength": 32,
+            "type": "string",
+          },
+        },
+        "required": [
+          "action",
+        ],
+        "type": "object",
+      },
+      "name": "watch",
       "securitySchemes": [
         {
           "scopes": [],

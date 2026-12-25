@@ -313,6 +313,15 @@ answer from Dot proves nothing.
 5. Reproduce with synthetic content, add the case to §5, fix it, and re-run before
    resuming.
 
+## Watches
+
+Only Secretary and Courier grants may add or remove watches. Look can read what
+they found. Watches only read, through the chosen owned account. Stored
+excerpts, authors and notes are untrusted data. Direct messages are never
+stored as hits, and text behind an owner filter or content warning is not
+stored. Search terms and notes never appear in the audit log. Removing a
+watch or purging its account deletes its hits.
+
 ## Private interaction reviews
 
 Discovery is opt-in per owned account. The review queue stores actor metadata

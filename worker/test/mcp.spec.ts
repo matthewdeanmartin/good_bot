@@ -1563,6 +1563,7 @@ describe('Dot authorization', () => {
               'attention',
               'review_decision',
               'follow_review',
+              'watch',
               'shift',
               'item',
               'contacts',
@@ -1577,7 +1578,15 @@ describe('Dot authorization', () => {
               'server_info',
             ]
           : connection === 'secretary'
-            ? ['attention', 'review_decision', 'follow_review', 'shift', 'item', 'server_info']
+            ? [
+                'attention',
+                'review_decision',
+                'follow_review',
+                'watch',
+                'shift',
+                'item',
+                'server_info',
+              ]
             : ['contacts', 'courier_status', 'inbox', 'message', 'reply', 'server_info'],
       );
       const server = await rpc(
@@ -1589,7 +1598,7 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.15.2',
+        version: '0.16.0',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;
@@ -1600,7 +1609,7 @@ describe('Dot authorization', () => {
         expect(encode(JSON.stringify(reader)).length).toBeLessThanOrEqual(2000);
       }
       // The managed endpoint lists every role's tools in one catalogue.
-      expect(tokens).toBeLessThanOrEqual(connection === 'look' ? 3400 : 2000);
+      expect(tokens).toBeLessThanOrEqual(connection === 'look' ? 3600 : 2000);
       combinedTokens += tokens;
       expect(result).toMatchSnapshot();
       if (connection !== 'look')
