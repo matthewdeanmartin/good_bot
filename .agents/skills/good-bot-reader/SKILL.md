@@ -120,8 +120,8 @@ with `read` on `post:<ref>` or `thread` instead of trusting the order.
 2. Call `sweep({"sources":["home","list:r_..."]})`. Lists are the owner's
    curation, so include relevant ones. All sources belong to one account.
 3. Choose a `mode` only when the request calls for it. `mix` is the default
-   and takes turns across the rest. `social` favours mutuals, people who talk
-   with the owner and posts shared by several friends. `discussion` counts
+   and takes turns across the rest. `social` favours people the owner replies
+   to, people who write to the owner, mutuals and posts shared by several friends. `discussion` counts
    distinct people, not replies. `gems` finds quiet authors and ignores
    popularity. `interests` uses bookmarks, followed hashtags and overlap
    between sources. `top` is likes and boosts.

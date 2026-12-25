@@ -63,3 +63,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Moved public Help into the owner console menu and aligned the setup guide with other tabs. Publish the standalone product site through GitHub Pages when its inputs change.
 - Digest and discussions keep one saved order across pages, and a digest no longer merges every post that shares a hashtag.
 - Feeds, searches and digests show a content warning without the text behind it. Open the post to read it.
+- Social sweeps favour the people the owner replies to, in Good Bot 0.14.1.

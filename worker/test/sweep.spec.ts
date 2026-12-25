@@ -313,7 +313,13 @@ it('ranks each mode on its own evidence', async () => {
   const why = async (mode: Mode, sources = ['home']) =>
     (await run(mode, { sources })).rows.map((row) => row['why']);
   expect(await why('discussion')).toEqual([['participants:4']]);
-  expect(await why('social')).toEqual([['talks_with_you'], ['mutual']]);
+  feeds['/api/v1/accounts/1/statuses'] = [
+    status(1, '1', { in_reply_to_id: '5', in_reply_to_account_id: '44' }),
+    status(2, '1', { in_reply_to_id: '6', in_reply_to_account_id: '1' }),
+    // Private conversations never become a public-looking reason.
+    status(3, '1', { in_reply_to_id: '7', in_reply_to_account_id: '42', visibility: 'direct' }),
+  ];
+  expect(await why('social')).toEqual([['you_reply_to'], ['talks_with_you'], ['mutual']]);
   expect(await why('interests', ['home', 'list:Friends'])).toEqual([
     ['saved_link'],
     ['in_sources:2'],
@@ -380,13 +386,14 @@ it('stops when the server asks, keeps what it has and names what is missing', as
   expect(page.coverage.gaps).toEqual(
     expect.arrayContaining([
       'relationships',
+      'own_replies',
       'bookmarks',
       'followed_tags',
       'replies',
       'rate_limited',
     ]),
   );
-  expect(Number(page.coverage['calls'])).toBeLessThan(6);
+  expect(Number(page.coverage['calls'])).toBeLessThan(7);
   // A failed source is a gap when another worked, and an error when none did.
   respond = (u) => {
     if (u.pathname.endsWith('/public')) throw new UpstreamError('unavailable');

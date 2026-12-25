@@ -25,7 +25,7 @@ own posts. Show at most two posts per author and one per conversation.
 
 | Mode | Evidence |
 |---|---|
-| `social` | Mutuals, people who replied to or mentioned the owner in 90 days, posts shared by several people |
+| `social` | People the owner replies to (last 40 own posts, private ones ignored), people who replied to or mentioned the owner in 90 days, mutuals, posts shared by several people |
 | `discussion` | At least three distinct participants, checked against the thread for up to ten posts |
 | `gems` | Authors with one or two posts in the pool, taken in turn from six parts of the window. Popularity is ignored. |
 | `interests` | Bookmarked authors and links, followed hashtags, presence in several sources |

@@ -242,6 +242,7 @@ async function signals(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mo
   const authors = everyone.slice(0, 3 * PAGE);
   const mutual = new Set<string>();
   const talks = new Set<string>();
+  const answered = new Set<string>();
   const savedAuthors = new Set<string>();
   const savedLinks = new Set<string>();
   const tags = new Set<string>();
@@ -260,6 +261,26 @@ async function signals(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mo
         }),
       );
     }
+    // Who the owner chooses to answer says more than who answers the owner.
+    const self = await r.db
+      .prepare('SELECT account_id FROM owned_accounts WHERE owner=? AND id=?')
+      .bind(r.owner, r.account)
+      .first<string>('account_id');
+    if (self)
+      work.push(
+        optional(gaps, 'own_replies', undefined, async () => {
+          const { rows } = await feedPage(get, '/api/v1/accounts/' + remoteId(self) + '/statuses', {
+            limit: String(PAGE),
+            exclude_reblogs: 'true',
+          });
+          for (const s of rows) {
+            const to = s['in_reply_to_account_id'];
+            if (typeof to === 'string' && to !== self && s['visibility'] !== 'direct')
+              answered.add(to);
+          }
+          return undefined;
+        }),
+      );
     // Already collected by the inbox poll, so this costs Mastodon nothing.
     const recent = await r.db
       .prepare(
@@ -288,7 +309,7 @@ async function signals(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mo
     );
   }
   await Promise.all(work);
-  return { mutual, talks, savedAuthors, savedLinks, tags };
+  return { mutual, talks, answered, savedAuthors, savedLinks, tags };
 }
 
 type Ranked = [post: Post, score: number][];
@@ -363,6 +384,7 @@ async function rank(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mode:
     const voices = participants(p);
     return [
       ...(known.mutual.has(p.author) ? ['mutual'] : []),
+      ...(known.answered.has(p.author) ? ['you_reply_to'] : []),
       ...(known.talks.has(p.author) ? ['talks_with_you'] : []),
       ...(p.boosters.size > 1 ? ['boosted_by:' + String(p.boosters.size)] : []),
       ...(voices > 2 ? ['participants:' + String(voices)] : []),
@@ -382,7 +404,7 @@ async function rank(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mode:
       byScore(
         posts.map((p) => [
           p,
-          worth(p, { mutual: 2, talks_with_you: 3, boosted_by: 1 }) +
+          worth(p, { you_reply_to: 4, talks_with_you: 3, mutual: 2, boosted_by: 1 }) +
             (p.boosters.size > 1 ? p.boosters.size : 0),
         ]),
       ),
