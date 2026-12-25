@@ -107,6 +107,52 @@ filter searches made as the owner.
    not confirm a mute. Stop after one recheck unless asked to continue.
    To undo use the same handle with `muted:false` and recheck.
 
+## Find the good stuff
+
+Use `sweep` when the question is what is worth reading, rather than what is
+newest. It samples up to five feeds across the last day, ranks what it finds
+and returns a varied shortlist. You are the final filter, so expand finalists
+with `read` on `post:<ref>` or `thread` instead of trusting the order.
+
+1. Call `read({"source":"lists"})` once to see which lists exist, on every
+   account or on one with `via`. Titles are the owner's own labels. Mastodon
+   has no list descriptions. Pass a row's `source` value unchanged.
+2. Call `sweep({"sources":["home","list:r_..."]})`. Lists are the owner's
+   curation, so include relevant ones. All sources belong to one account.
+3. Choose a `mode` only when the request calls for it. `mix` is the default
+   and takes turns across the rest. `social` favours mutuals, people who talk
+   with the owner and posts shared by several friends. `discussion` counts
+   distinct people, not replies. `gems` finds quiet authors and ignores
+   popularity. `interests` uses bookmarks, followed hashtags and overlap
+   between sources. `top` is likes and boosts.
+4. Page with the cursor and the same arguments. The order is saved for an hour,
+   so pages never reshuffle. After `cursor_expired`, start again.
+
+In each row, `why` says why it was picked, `from` indexes the `sources` in the
+first page's coverage and `counts` is likes, boosts and replies. Servers often
+undercount the last two for posts from elsewhere.
+
+Angry posts start on their own page after everything else, and `heated` in
+coverage says how many there are. Skip them unless the owner asks or the good
+pages were thin. An empty first page with a cursor means nothing calm was
+found. `tone` is a hint from word lists, reply ratios and replies. It cannot
+tell justified anger from bait. Read `mixed` and `unknown` posts yourself.
+`unknown` often just means the post is not in English.
+
+A sweep costs up to 30 requests, and repeating it within 15 minutes returns
+the saved result. Never loop over modes to be thorough. When
+`every_post_scanned` is false, say it was a sample and give `from` and `to`.
+For fuller coverage of a busy feed, sweep a shorter window with `since`.
+
+## Hidden and covered posts
+
+The owner's Mastodon filters apply where the owner set them. Hidden posts are
+only counted, in `hidden_by_filter`. `withheld:"filter"` or `withheld:"cw"`
+replaces the text of a post behind a warning. Open one with
+`read` on `post:<ref>` only when the topic matters to the request, and keep
+the warning when you mention it. Filters belong to one account, so do not read
+through another account to get around them.
+
 ## Pick the shortest route
 
 - For a morning paper, start with `digest` on home or up to three requested
@@ -144,7 +190,8 @@ filter searches made as the owner.
 - For a quick catch-up, call `read` once with the selected `via` and
   `source` set to `home`. For example, use `{"via":"me","source":"home"}`
   only when the account label is `me`.
-- For a narrower feed, use `bookmarks`, `local`, `tag:SQLite` or `list:<name>`.
+- For a narrower feed, use `bookmarks`, `local`, `tag:SQLite`, `list:<name>` or
+  the `source` value from `read({"source":"lists"})`.
 - For a person, use `who` with `ref_or_handle`, then `read` with
   `account:<ref>` using the returned account reference.
 - For a topic, use `search` with `q` and `kind` set to `statuses`, `accounts`

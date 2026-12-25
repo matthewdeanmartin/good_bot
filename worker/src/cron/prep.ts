@@ -1,5 +1,6 @@
 import { listAccounts } from '../owner/accounts';
 import { screen } from '../mcp/screen';
+import { SNAPSHOT_TTL } from '../mcp/snapshot';
 import { budgetWindow } from '../mcp/follow-review';
 import { MAX_BYTES, mastodonRead, UpstreamError, verifyCredentials } from '../mastodon/client';
 import { parseInstance } from '../mastodon/instance';
@@ -29,6 +30,7 @@ export async function enqueueTick(
         "UPDATE follow_candidates SET ticket=NULL WHERE ticket IS NOT NULL AND day<date(?, 'unixepoch', '-2 days')",
       )
       .bind(tick),
+    db.prepare('DELETE FROM snapshots WHERE created_at<=?').bind(tick - SNAPSHOT_TTL),
     db.prepare('DELETE FROM shift_packets WHERE created_at<=?').bind(tick - 7 * day),
     db.prepare('DELETE FROM items WHERE acked_at<=?').bind(tick - 37 * day),
     db.prepare(

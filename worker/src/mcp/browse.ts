@@ -1,3 +1,4 @@
+import { UpstreamError } from '../mastodon/client';
 import { createdAt, remoteId } from './conversation';
 import { array, object, Refusal, packet, size } from './format';
 import type { Row } from './format';
@@ -40,7 +41,9 @@ export interface Reader {
   reference: (kind: string, id: unknown) => Promise<string>;
   key: string;
   grant: string;
+  now: number;
 }
+const listRef = /^list:(r_[A-Za-z0-9_-]{16})$/;
 export async function resolve(r: Reader, ref: string, kind: string) {
   const bound = await loadRef(r.db, r.owner, ref, kind);
   if (bound.account !== r.account || bound.instance !== r.instance)
@@ -58,6 +61,8 @@ export async function feedPath(r: Reader, source: string, params: Record<string,
     return '/api/v1/timelines/tag/' + encodeURIComponent(source.slice(4));
   if (source.startsWith('account:'))
     return '/api/v1/accounts/' + (await resolve(r, source.slice(8), 'account')) + '/statuses';
+  const saved = listRef.exec(source)?.[1];
+  if (saved) return '/api/v1/timelines/list/' + (await resolve(r, saved, 'list'));
   if (source.startsWith('list:') && source.length > 5) {
     const list = array(await r.get('/api/v1/lists')).find(
       (v) => object(v)['title'] === source.slice(5),
@@ -72,6 +77,25 @@ export function pageLink(headers: Headers) {
   if (!target || !URL.canParse(target)) return '';
   const id = new URL(target).searchParams.get('max_id') ?? '';
   return /^\d{1,40}$/.test(id) ? id : '';
+}
+/** One feed page. Halve the size when the response is too large, and remember it. */
+export async function feedPage(get: Get, path: string, params: Record<string, string>) {
+  let link = '';
+  for (;;) {
+    try {
+      const data = await get(path, params, (h) => {
+        link = pageLink(h);
+      });
+      if (!Array.isArray(data)) throw new UpstreamError('bad_response');
+      const limit = Number(params['limit']);
+      return { rows: array(data).slice(0, limit).map(object), link, limit };
+    } catch (error) {
+      const limit = Number(params['limit']);
+      if (!(error instanceof UpstreamError) || error.reason !== 'oversized' || limit <= 5)
+        throw error;
+      params['limit'] = String(Math.floor(limit / 2));
+    }
+  }
 }
 export async function batchPage<T>(
   r: Reader,

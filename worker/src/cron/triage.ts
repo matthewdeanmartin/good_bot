@@ -1,5 +1,6 @@
 import { Parser } from 'htmlparser2';
 import { UpstreamError } from '../mastodon/client';
+import { match } from '../mcp/filters';
 import { object, visible } from '../mcp/format';
 
 export const RULE_VERSION = 1;
@@ -110,12 +111,17 @@ export function project(
   if (kind === 'mention' && status['in_reply_to_id'] != null) kind = 'reply';
   const reaction = kind === 'favourite' || kind === 'reblog';
   const statusId = rawStatus == null ? null : id(status['id']);
+  // The owner's own notification filters. `hide` keeps only the fact that
+  // something arrived. `warn` keeps the text for whoever opens the item.
+  const filter = match(status, 'notifications');
   const body =
-    reaction || rawStatus == null ? null : visible(status['content'], 256 * 1024, 256 * 1024);
+    reaction || rawStatus == null || filter.hide
+      ? null
+      : visible(status['content'], 256 * 1024, 256 * 1024);
   const instant = Date.parse(String((conversation ? status : event)['created_at']));
   const received = Number.isFinite(instant) ? Math.min(now, Math.floor(instant / 1000)) : now;
   let bucket: Bucket = 'routine';
-  if (!reaction && actor['bot'] === true) bucket = 'noise';
+  if (!reaction && (filter.hide || actor['bot'] === true)) bucket = 'noise';
   else if (
     kind === 'follow_request' ||
     kind === 'dm' ||
@@ -140,7 +146,12 @@ export function project(
     visibility: typeof visibility === 'string' ? visibility : null,
     cw: body === null ? null : visible(status['spoiler_text'], 500),
     body,
-    snippet: body === null ? null : Array.from(body).slice(0, 140).join(''),
+    snippet:
+      filter.hide || filter.titles.length
+        ? 'Hidden by a Mastodon filter' + filter.titles.map((t) => ': ' + t.slice(0, 60)).join('')
+        : body === null
+          ? null
+          : Array.from(body).slice(0, 140).join(''),
     received,
     parent: typeof status['in_reply_to_id'] === 'string' ? id(status['in_reply_to_id']) : null,
     review: kind === 'follow' ? followerReview(actor) : null,

@@ -1,3 +1,4 @@
+import { match, withheld } from './filters';
 import { permalink } from './post';
 import { z } from 'zod';
 import { readOwnerConfig } from '../owner/config';
@@ -245,14 +246,14 @@ export async function followReview(
       coverage.rubric = fenced(rubric, 140);
       row.bio = fenced(a['note'], 60);
     }
-    for (const post of originals.slice(0, 3)) {
+    for (const post of originals.filter((p) => !match(p, 'account').hide).slice(0, 3)) {
       examples.push({
         ref: await saveRef(db, owner, account.id, account.instance, 'status', remoteId(post['id'])),
         created_at: createdAt(post['created_at']),
         reply: !!post['in_reply_to_id'],
         cw: fenced(post['spoiler_text'], 40),
         ...permalink(post, account.instance),
-        text: fenced(post['content'], 120),
+        ...(withheld(post, 'account') ?? { text: fenced(post['content'], 120) }),
       });
       if (size(packet([row], false, undefined, undefined, coverage)) > 4096) {
         examples.pop();

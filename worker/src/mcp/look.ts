@@ -12,7 +12,11 @@ import { cursor, saveRef, loadRef } from './refs';
 import { conversation, createdAt, includePost, remoteId, replyKind } from './conversation';
 
 import { feedPath, inWindow, pageLink, position, resolve, windowScope } from './browse';
+import { match, sourceContext, withheld } from './filters';
+import type { Context } from './filters';
 import { sample, stories } from './stories';
+import { modes, sweep } from './sweep';
+import type { Mode } from './sweep';
 import { checkBatch, people, research } from './review';
 const continuation = z
   .string()
@@ -77,6 +81,12 @@ const schemas = {
   discover: z.strictObject({ ...paging, ...dates, seed: sourceSchema }),
   review_people: z.strictObject({ ...paging, refs: batch }),
   research: z.strictObject({ ...paging, refs: batch }),
+  sweep: z.strictObject({
+    ...paging,
+    ...dates,
+    sources: z.array(sourceSchema).min(1).max(5).optional(),
+    mode: z.enum(modes).optional(),
+  }),
 };
 type Name = keyof typeof schemas;
 const descriptions: Record<Name, string> = {
@@ -85,8 +95,10 @@ const descriptions: Record<Name, string> = {
   discover: 'Suggest people from home, tag:name, thread:ref or account:ref. Opt-in.',
   review_people: 'Compare account refs, relationships and sample posts.',
   research: 'Expand status refs with parent context, grouped by thread.',
+  sweep:
+    'Find the good stuff: a varied, ranked shortlist from up to five read sources, with reasons. Angry posts come after page one.',
   accounts: 'List owned accounts by label. Pass the returned cursor for more.',
-  read: 'Read home, bookmarks, follows (newest first), local, tag:name, list:name, account:ref or post:ref (600 chars). For more_text use rest:ref or full:ref. replies=self keeps self replies, none hides all. boosts=exclude. Repeat filters with cursor.',
+  read: 'Read home, lists (catalogue), bookmarks, follows (newest first), local, tag:name, list:name or list:ref, account:ref or post:ref (600 chars). For more_text use rest:ref or full:ref. replies=self keeps self replies, none hides all. boosts=exclude. Repeat filters with cursor.',
   thread:
     'Read a discussion or connected author posts (mode=self). Repeat ref and mode with cursor.',
   who: 'Profile and relationships including pending requests.',
@@ -164,6 +176,9 @@ export async function look(
           'review_people',
           'research',
           'server_info',
+          'list_catalogue',
+          'owner_filters',
+          'sweep',
         ],
       },
     ]);
@@ -247,25 +262,27 @@ export async function look(
   const part = name === 'read' ? /^(post|rest|full):(r_[A-Za-z0-9_-]{16})$/.exec(source) : null;
   if (part && (args['cursor'] || args['boosts'] || args['replies'] || opts.since || opts.until))
     throw new Refusal('invalid_arguments');
+  // A source that names a ref also names the account it belongs to.
+  const scoped = sources
+    .map((s) => /^(account|thread|list):(r_[A-Za-z0-9_-]{16})$/.exec(s))
+    .find((m) => m);
   const refKey =
     part?.[2] ??
     args['ref'] ??
-    (source.startsWith('account:')
-      ? source.slice(8)
-      : source.startsWith('thread:')
-        ? source.slice(7)
-        : ref.safeParse(who).success
-          ? who
-          : (refs[0] ?? args['author'] ?? ''));
+    scoped?.[2] ??
+    /^(?:account|thread):(.*)$/.exec(source)?.[1] ??
+    (ref.safeParse(who).success ? who : (refs[0] ?? args['author'] ?? ''));
 
   const bound = refKey
     ? await loadRef(
         env.DB,
         owner,
         refKey,
-        part || name === 'thread' || name === 'research' || source.startsWith('thread:')
-          ? 'status'
-          : 'account',
+        scoped?.[1] === 'list'
+          ? 'list'
+          : part || name === 'thread' || name === 'research' || scoped?.[1] === 'thread'
+            ? 'status'
+            : 'account',
       )
     : null;
   const viaLabel = args['via'];
@@ -289,15 +306,18 @@ export async function look(
     const required =
       name === 'read' && source === 'follows'
         ? ['read:notifications']
-        : name === 'who'
-          ? ['read:accounts', 'read:follows']
-          : name === 'search'
-            ? ['read:search']
-            : source === 'bookmarks'
-              ? ['read:bookmarks']
-              : source.startsWith('list:')
-                ? ['read:lists', 'read:statuses']
-                : ['read:statuses'];
+        : source === 'lists'
+          ? ['read:lists']
+          : name === 'who'
+            ? ['read:accounts', 'read:follows']
+            : name === 'search'
+              ? ['read:search']
+              : source === 'bookmarks'
+                ? ['read:bookmarks']
+                : source.startsWith('list:')
+                  ? ['read:lists', 'read:statuses']
+                  : ['read:statuses'];
+    if (name === 'sweep') required.push('read:follows', 'read:bookmarks');
     if (name === 'discover' || name === 'review_people')
       required.push('read:accounts', 'read:follows', 'read:statuses');
     if (sources.includes('bookmarks')) required.push('read:bookmarks');
@@ -317,6 +337,47 @@ export async function look(
         new URLSearchParams(params),
         onHeaders,
       );
+  }
+  if (name === 'read' && source === 'lists') {
+    if (args['boosts'] || args['replies'] || opts.since || opts.until)
+      throw new Refusal('invalid_arguments');
+    // One request per account. The position holds the account and list index,
+    // so a later page never asks the earlier accounts again.
+    const scope = [owner, grant, 'lists', viaLabel ?? ''];
+    const start = await position(key, scope, args['cursor']);
+    const chosen = accounts.filter((a) => a.status === 'active' && (!viaLabel || a === account));
+    let skip = start % 1000;
+    const offset = Math.floor(start / 1000);
+    for (const [n0, a] of chosen.slice(offset).entries()) {
+      const i = offset + n0;
+      let found: unknown[];
+      try {
+        found = array(await (await reader(a))('/api/v1/lists')).slice(0, 1000);
+      } catch (e) {
+        if (!(e instanceof UpstreamError) && !(e instanceof Refusal)) throw e;
+        if (viaLabel) throw e;
+        found = [{ error: e instanceof UpstreamError ? e.code : e.message }];
+      }
+      for (let n = skip; n < found.length; n++) {
+        const list = object(found[n]);
+        const row = list['error']
+          ? { via: a.label, error: list['error'] }
+          : {
+              via: a.label,
+              title: fenced(list['title'], 90),
+              source:
+                'list:' +
+                (await saveRef(env.DB, owner, a.id, a.instance, 'list', remoteId(list['id']))),
+              replies_policy: ['followed', 'list', 'none'].find(
+                (p) => p === list['replies_policy'],
+              ),
+              hidden_from_home: list['exclusive'] === true,
+            };
+        if (!add(row)) return packet(rows, true, await cursor(key, scope, String(i * 1000 + n)));
+      }
+      skip = 0;
+    }
+    return packet(rows);
   }
   const get = await reader(account);
   const cache = new Map<string, Promise<string>>();
@@ -339,8 +400,9 @@ export async function look(
     account: account.id,
     instance: account.instance,
     via: account.label,
+    now: deps.now(),
   };
-  if (['digest', 'discussions', 'discover', 'review_people', 'research'].includes(name)) {
+  if (['digest', 'discussions', 'discover', 'review_people', 'research', 'sweep'].includes(name)) {
     const scope = windowScope(
       [
         owner,
@@ -350,18 +412,32 @@ export async function look(
         name,
         JSON.stringify(sources),
         JSON.stringify(refs),
-        args['sort'] ?? 'recent',
+        args['sort'] ?? args['mode'] ?? 'recent',
       ],
       opts,
     );
+    if (name === 'sweep') {
+      if (new Set(sources).size !== sources.length || sources.some((s) => s.startsWith('thread:')))
+        throw new Refusal('invalid_arguments');
+      const own = new Set(accounts.map((a) => a.handle.toLowerCase()));
+      const mode = (args['mode'] ?? 'mix') as Mode;
+      return sweep(r, sources, mode, opts, own, scope, args['cursor']);
+    }
+    if (name === 'digest' || name === 'discussions')
+      return stories(
+        r,
+        () => sample(r, sources, opts, name === 'digest'),
+        name === 'digest',
+        args['sort'],
+        scope,
+        args['cursor'],
+      );
     const start = await position(key, scope, args['cursor']);
     checkBatch(refs);
     if (name === 'research') return research(r, refs, scope, start);
     if (name === 'review_people') return people(r, refs, scope, start);
     if (name === 'discover' && !account.discovery) throw new Refusal('discovery_disabled');
-    const data = await sample(r, sources, opts, name === 'digest');
-    if (name === 'discover') return people(r, refs, scope, start, data);
-    return stories(r, data, name === 'digest', args['sort'], scope, start);
+    return people(r, refs, scope, start, await sample(r, sources, opts));
   }
   async function profile(raw: unknown) {
     const a = object(raw);
@@ -380,9 +456,25 @@ export async function look(
         })),
     };
   }
-  async function status(raw: unknown, nested = false): Promise<Row> {
+  let hidden = 0;
+  const hides = (post: Row, context: Context | null) => {
+    const hide = match(post, context).hide;
+    if (hide && coverage) coverage['hidden_by_filter'] = ++hidden;
+    return hide;
+  };
+  type Held = ReturnType<typeof withheld>;
+  // A null `held` shows the text. Feeds pass what `withheld` decides.
+  async function status(
+    raw: unknown,
+    context: Context | null,
+    held: Held,
+    nested = false,
+  ): Promise<Row> {
     const s = object(raw),
       author = object(s['account']);
+    const quoted = object(object(s['quote'])['quoted_status']);
+    const quote = !nested && !held && quoted['id'] ? quoted : null;
+    const quoteHidden = quote && match(quote, context).hide;
     const visibility = s['visibility'];
     if (!['public', 'unlisted', 'private', 'direct'].some((v) => v === visibility))
       throw new Refusal('instance_unavailable');
@@ -413,17 +505,24 @@ export async function look(
         ? {}
         : {
             ...permalink(s, sourceLabel.instance),
-            ...body(s),
-            ...(!nested && s['reblog'] ? { boost: await status(s['reblog'], true) } : {}),
-            ...(!nested && object(s['quote'])['quoted_status']
-              ? { quote: await status(object(s['quote'])['quoted_status'], true) }
+            ...(held ?? body(s)),
+            ...(!nested && s['reblog']
+              ? { boost: await status(s['reblog'], context, held, true) }
               : {}),
-            alt: array(s['media_attachments'])
-              .slice(0, 2)
-              .map((v) => fenced(object(v)['description'], 60)),
-            poll: array(object(s['poll'])['options'])
-              .slice(0, 3)
-              .map((v) => fenced(object(v)['title'], 40)),
+            ...(quoteHidden ? { quote: { withheld: 'filter' } } : {}),
+            ...(quote && !quoteHidden
+              ? { quote: await status(quote, context, withheld(quote, context), true) }
+              : {}),
+            ...(held
+              ? {}
+              : {
+                  alt: array(s['media_attachments'])
+                    .slice(0, 2)
+                    .map((v) => fenced(object(v)['description'], 60)),
+                  poll: array(object(s['poll'])['options'])
+                    .slice(0, 3)
+                    .map((v) => fenced(object(v)['title'], 40)),
+                }),
           }),
     };
   }
@@ -447,7 +546,10 @@ export async function look(
       },
     ]);
   }
+  const feed = (post: unknown, context: Context | null) =>
+    status(post, context, withheld(object(post), context));
   if (name === 'read') {
+    const context = sourceContext(source);
     const replies = args['replies'] ?? 'all';
     const boosts = args['boosts'] ?? 'include';
     const scope = windowScope([owner, account.id, account.instance, grant, source], opts);
@@ -538,7 +640,7 @@ export async function look(
           !seen.has(id) &&
           inWindow(v, opts) &&
           includePost(v, replies, boosts) &&
-          !add(await status(v))
+          !add(await feed(v, context))
         )
           break;
         seen.add(id);
@@ -570,7 +672,12 @@ export async function look(
       const id = remoteId(object(v)['id']);
       if (seen.has(id)) continue;
       seen.add(id);
-      if (inWindow(v, opts) && includePost(object(v), replies, boosts) && !add(await status(v))) {
+      if (
+        inWindow(v, opts) &&
+        includePost(object(v), replies, boosts) &&
+        !hides(object(v), context) &&
+        !add(await feed(v, context))
+      ) {
         overflow = true;
         break;
       }
@@ -596,7 +703,15 @@ export async function look(
     let delivered = '';
     for (const post of posts.slice(start)) {
       if (!inWindow(post, opts)) continue;
-      if (!add({ ...(await status(post)), focus: post === focus })) {
+      // The requested post was opened on purpose. Around it, owner filters
+      // still apply, but repeating the thread's content warning would not help.
+      if (post !== focus && hides(post, 'thread')) {
+        delivered = remoteId(post['id']);
+        continue;
+      }
+      const held = post === focus ? null : withheld(post, 'thread');
+      const row = await status(post, 'thread', held?.withheld === 'filter' ? held : null);
+      if (!add({ ...row, focus: post === focus })) {
         if (delivered) next = await cursor(key, scope, delivered);
         break;
       }
@@ -670,13 +785,14 @@ export async function look(
     for (const [i, { group, v }] of matches.entries()) {
       if (i < offset % 30 || !inWindow(v, opts)) continue;
       if (author && object(object(v)['account'])['id'] !== bound?.remote_id) continue;
+      if (group === 'statuses' && hides(object(v), 'public')) continue;
       if (
         rows.length >= 10 ||
         !add(
           group === 'accounts'
             ? await profile(v)
             : group === 'statuses'
-              ? await status(v)
+              ? await feed(v, 'public')
               : { ...sourceLabel, tag: fenced(object(v)['name'], 80) },
         )
       ) {

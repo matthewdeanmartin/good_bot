@@ -321,6 +321,47 @@ describe('Secretary shifts', () => {
     expect(expired.structuredContent.packet_id).not.toBe(id);
     await expect(shift(db, 'owner', now + 8 * 86400, id)).rejects.toThrow('invalid_packet');
   });
+  it('applies notification filters to the inbox and expires saved feed orders', async () => {
+    const make = (filter_action: string) =>
+      project(
+        {
+          id: '1',
+          type: 'mention',
+          account: { id: '7' },
+          status: {
+            id: '2',
+            visibility: 'public',
+            content: 'Can you help?',
+            in_reply_to_account_id: '1',
+            filtered: [{ filter: { title: 'Work', context: ['notifications'], filter_action } }],
+          },
+        },
+        'notifications',
+        '1',
+        now,
+        now,
+      );
+    expect(make('hide')).toMatchObject({
+      bucket: 'noise',
+      body: null,
+      snippet: 'Hidden by a Mastodon filter',
+    });
+    expect(make('warn')).toMatchObject({
+      bucket: 'needs_you',
+      body: 'Can you help?',
+      snippet: 'Hidden by a Mastodon filter: Work',
+    });
+    const [job] = await seed();
+    for (const age of [10, 3600])
+      await db
+        .prepare(
+          "INSERT INTO snapshots(owner,account,scope,created_at,entries,coverage) VALUES('owner',?,'s',?,'[]','{}')",
+        )
+        .bind(job!.account, now - age)
+        .run();
+    await jobsForTick();
+    expect(await db.prepare('SELECT count(*) AS n FROM snapshots').first<number>('n')).toBe(1);
+  });
   it('retains follower review reasons without fetching a link', () => {
     expect(
       project(

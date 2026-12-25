@@ -5,9 +5,10 @@ import type { Row } from './format';
 import { createdAt, remoteId } from './conversation';
 import { batchPage, resolve } from './browse';
 import type { Reader } from './browse';
+import { match, withheld } from './filters';
 import type { sample } from './stories';
 
-function excerpt(s: Row, instance: string) {
+function excerpt(s: Row, instance: string, held: ReturnType<typeof withheld> = null) {
   if (!['public', 'unlisted', 'private'].includes(String(s['visibility'])))
     return { omitted: true };
   return {
@@ -15,7 +16,7 @@ function excerpt(s: Row, instance: string) {
     created_at: createdAt(s['created_at']),
     cw: fenced(s['spoiler_text'], 60),
     ...permalink(s, instance),
-    text: fenced(s['content'], 140),
+    ...(held ?? { text: fenced(s['content'], 140) }),
   };
 }
 export async function research(r: Reader, refs: string[], scope: string[], start: number) {
@@ -66,7 +67,10 @@ export async function people(
   start: number,
   seed?: Awaited<ReturnType<typeof sample>>,
 ) {
-  const candidates = new Map<string, { author: Row; example: Row; reason: string }>();
+  const candidates = new Map<
+    string,
+    { author: Row; example: Row; held: ReturnType<typeof withheld>; reason: string }
+  >();
   for (const row of seed?.posts ?? []) {
     const post = object(row['reblog'] ?? row);
     const author = object(post['account']);
@@ -76,6 +80,7 @@ export async function people(
       candidates.set(id, {
         author,
         example: post,
+        held: withheld(post, seed?.contexts.get(remoteId(row['id'])) ?? null),
         reason: row['reblog'] ? 'boosted' : post['in_reply_to_id'] ? 'participant' : 'author',
       });
   }
@@ -138,14 +143,15 @@ export async function people(
             ...base,
             reason: c.reason,
             evidence: await r.reference('status', c.example['id']),
-            example: excerpt(c.example, r.instance),
+            example: excerpt(c.example, r.instance, c.held),
           };
         const statuses = array(await r.get('/api/v1/accounts/' + id + '/statuses', { limit: '10' }))
           .map(object)
           .filter(
             (s) =>
               object(s['account'])['id'] === id &&
-              ['public', 'unlisted'].includes(String(s['visibility'])),
+              ['public', 'unlisted'].includes(String(s['visibility'])) &&
+              !match(s, 'account').hide,
           );
         const originals = statuses.filter((s) => !s['reblog']);
         return {
@@ -167,7 +173,7 @@ export async function people(
               ref: await r.reference('status', s['id']),
               cw: fenced(s['spoiler_text'], 48),
               ...permalink(s, r.instance),
-              text: fenced(s['content'], 80),
+              ...(withheld(s, 'account') ?? { text: fenced(s['content'], 80) }),
             })),
           ),
         };

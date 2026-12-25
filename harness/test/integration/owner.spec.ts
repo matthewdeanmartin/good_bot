@@ -232,6 +232,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
         'discover',
         'review_people',
         'research',
+        'sweep',
         'attention',
         'review_decision',
         'follow_review',
@@ -270,6 +271,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
       'discover',
       'review_people',
       'research',
+      'sweep',
       'attention',
       'review_decision',
       'follow_review',
@@ -288,7 +290,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     ]);
     const serverInfo = await client.callTool({ name: 'server_info', arguments: {} });
     expect(serverInfo.structuredContent).toMatchObject({
-      rows: [{ connection: 'look', version: '0.13.0', endpoint: '/mcp/look' }],
+      rows: [{ connection: 'look', version: '0.14.0', endpoint: '/mcp/look' }],
     });
     const release = await client.callTool({ name: 'version', arguments: {} });
     expect(release.structuredContent).toMatchObject({
@@ -347,6 +349,34 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
       expect(discussions).toContainEqual(
         expect.objectContaining({ via: a.username, observed_replies: 1 }),
       );
+      await read('read', { source: 'lists', via: a.username });
+      const other = acct(key === 'a1' ? 'contact_a' : 'contact_b');
+      const theirs = await fetch(base + '/api/v1/statuses', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + other.token },
+        body: new URLSearchParams({
+          status: 'I taught my neighbour how to repair an old bicycle this morning',
+          visibility: 'public',
+        }),
+      });
+      expect(theirs.ok).toBe(true);
+      // The second identical sweep reuses the saved order and looks posts up by ID.
+      for (const expected of ['first', 'reused']) {
+        const swept = await client.callTool({
+          name: 'sweep',
+          arguments: { via: a.username, sources: ['local', 'home'], mode: 'gems' },
+        });
+        expect([expected, swept.isError]).toEqual([expected, undefined]);
+        const page = JSON.parse((swept.content as { text: string }[])[0]!.text) as {
+          rows: { ref: string; why: string[] }[];
+          coverage: { calls: number; gaps: string[]; unique_originals: number };
+        };
+        expect(page.coverage.gaps).toEqual([]);
+        expect(page.coverage.calls).toBeLessThanOrEqual(30);
+        expect(page.rows.length).toBeGreaterThan(0);
+        // The owner wrote the seeded posts, so they are never recommended back.
+        expect(page.rows.map((row) => row.ref)).not.toContain(root.ref);
+      }
       const evidence = await read('research', { via: a.username, refs: [root.ref] });
       expect(evidence[0]).toMatchObject({ ref: root.ref });
       const thread = await read('thread', { ref: root.ref });

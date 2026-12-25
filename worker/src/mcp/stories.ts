@@ -1,14 +1,19 @@
 import { permalink } from './post';
 import { UpstreamError } from '../mastodon/client';
-import { array, object, fenced } from './format';
+import { array, object, fenced, packet } from './format';
 import type { Row } from './format';
 import { createdAt, remoteId } from './conversation';
-import { batchPage, feedPath, inWindow, pageLink, resolve } from './browse';
+import { feedPage, feedPath, inWindow, resolve } from './browse';
 import type { Reader, WindowArgs } from './browse';
+import { match, sourceContext, withheld } from './filters';
+import type { Context } from './filters';
+import { openSnapshot, saveSnapshot, snapshotPage } from './snapshot';
+import type { Snapshot } from './snapshot';
 
 interface Sample {
   posts: Row[];
   coverage: Row;
+  contexts: Map<string, Context | null>;
 }
 export async function sample(
   r: Reader,
@@ -17,54 +22,42 @@ export async function sample(
   large = false,
 ): Promise<Sample> {
   const posts = new Map<string, Row>();
+  const contexts = new Map<string, Context | null>();
+  const hidden = new Set<string>();
   const gaps: string[] = [];
   const incompleteSources: number[] = [];
   let scanned = 0;
   for (const [sourceIndex, source] of sources.entries()) {
+    const context = sourceContext(source);
+    const add = (row: Row) => {
+      scanned++;
+      if (!inWindow(row, w)) return;
+      const id = remoteId(row['id']);
+      if (match(row, context).hide) {
+        hidden.add(id);
+        return;
+      }
+      posts.set(id, row);
+      contexts.set(id, context);
+    };
     try {
       const pages = large ? Math.ceil(13 / sources.length) : 5;
-      let limit = large ? 40 : 10;
-      const params: Record<string, string> = { limit: String(limit) };
+      const params: Record<string, string> = { limit: large ? '40' : '10' };
       if (source.startsWith('thread:')) {
         const path = '/api/v1/statuses/' + (await resolve(r, source.slice(7), 'status'));
-        const focus = await r.get(path);
-        const context = object(await r.get(path + '/context'));
-        for (const row of [
-          focus,
-          ...array(context['ancestors']),
-          ...array(context['descendants']),
-        ]) {
-          scanned++;
-          if (inWindow(row, w)) posts.set(remoteId(object(row)['id']), object(row));
-        }
+        const focus = object(await r.get(path));
+        const thread = object(await r.get(path + '/context'));
+        for (const row of [focus, ...array(thread['ancestors']), ...array(thread['descendants'])])
+          add(object(row));
         continue;
       }
       const path = await feedPath(r, source, params);
       for (let page = 0; page < pages; page++) {
-        let link = '';
-        let data: unknown;
-        for (;;) {
-          try {
-            data = await r.get(path, params, (h) => {
-              link = pageLink(h);
-            });
-            break;
-          } catch (error) {
-            if (!(error instanceof UpstreamError) || error.reason !== 'oversized' || limit <= 5)
-              throw error;
-            limit = Math.floor(limit / 2);
-            params['limit'] = String(limit);
-          }
-        }
-        if (!Array.isArray(data)) throw new UpstreamError('bad_response');
-        const rows = array(data).slice(0, limit);
-        scanned += rows.length;
-        for (const row of rows)
-          if (inWindow(row, w)) posts.set(remoteId(object(row)['id']), object(row));
+        const { rows, link, limit } = await feedPage(r.get, path, params);
+        for (const row of rows) add(row);
         const last = rows.at(-1);
         const next =
-          link ||
-          (source !== 'bookmarks' && rows.length === limit ? remoteId(object(last)['id']) : '');
+          link || (source !== 'bookmarks' && rows.length === limit ? remoteId(last?.['id']) : '');
         if (!next || !last) break;
         if (page === pages - 1 || next === params['max_id']) {
           incompleteSources.push(sourceIndex);
@@ -79,19 +72,19 @@ export async function sample(
       gaps.push(e.code);
     }
   }
-  const visible = [...posts.values()].filter((s) =>
-    ['public', 'unlisted', 'private'].includes(String(s['visibility'])),
-  );
+  const visible = [...posts.values()].filter((s) => shown(s['visibility']));
   visible.sort((a, b) =>
     (createdAt(b['created_at']) ?? '').localeCompare(createdAt(a['created_at']) ?? ''),
   );
   return {
     posts: visible,
+    contexts,
     coverage: {
       via: r.via,
       source_count: sources.length,
       scanned,
       matched: visible.length,
+      hidden_by_filter: hidden.size,
       gaps,
       incomplete_source_indexes: incompleteSources,
       partial: gaps.length > 0,
@@ -99,7 +92,9 @@ export async function sample(
     },
   };
 }
-function rootOf(row: Row, index: Map<string, Row>) {
+export const shown = (visibility: unknown) =>
+  ['public', 'unlisted', 'private'].includes(String(visibility));
+export function rootOf(row: Row, index: Map<string, Row>) {
   let id = remoteId(row['id']);
   const seen = new Set<string>();
   while (!seen.has(id)) {
@@ -110,97 +105,128 @@ function rootOf(row: Row, index: Map<string, Row>) {
   }
   return id;
 }
-export async function stories(
-  r: Reader,
-  sample: Sample,
+interface Story {
+  id: string;
+  context: Context | null;
+  /** The starter, when the sample contained it. */
+  root: string | null;
+  participants: number;
+  replies: number;
+  shares: number;
+  posts: number;
+  latest: string | null;
+  owned: boolean;
+}
+function group(
+  { posts, contexts }: Sample,
+  index: Map<string, Row>,
   digest: boolean,
-  sort: string | undefined,
-  scope: string[],
-  start: number,
+  own: string | null,
 ) {
-  const { posts, coverage } = sample;
-  const index = new Map<string, Row>();
-  for (const row of posts) {
-    const s = object(row['reblog'] ?? row);
-    if (!['public', 'unlisted', 'private'].includes(String(s['visibility']))) continue;
-    index.set(remoteId(s['id']), s);
-  }
   const groups = new Map<
     string,
-    {
+    Pick<Story, 'id' | 'context' | 'root' | 'latest' | 'posts' | 'owned'> & {
       anchor: Row;
-      root: Row | undefined;
       participants: Set<string>;
       replies: Set<string>;
       shares: Set<string>;
-      latest: string | null;
-      count: number;
-      owned: boolean;
     }
   >();
-  const own = await r.db
-    .prepare('SELECT account_id FROM owned_accounts WHERE owner=? AND id=?')
-    .bind(r.owner, r.account)
-    .first<string>('account_id');
   for (const row of posts) {
     if (!digest && row['reblog']) continue;
     const post = object(row['reblog'] ?? row);
-    if (!index.has(remoteId(post['id']))) continue;
+    const id = remoteId(post['id']);
+    if (!index.has(id)) continue;
     const root = rootOf(post, index);
     const starter = index.get(root);
-    const topic = starter ?? post;
-    const link = object(topic['card'])['url'];
-    const tag = object(array(topic['tags'])[0])['name'];
-    const key =
-      digest && typeof link === 'string' && link
-        ? 'url:' + link
-        : digest && typeof tag === 'string' && tag
-          ? 'tag:' + tag.toLowerCase()
-          : root;
+    // A shared link is one story. A shared hashtag is only a topic.
+    const link = object((starter ?? post)['card'])['url'];
+    const key = digest && typeof link === 'string' && link ? 'url:' + link : root;
     const g = groups.get(key) ?? {
+      id,
       anchor: post,
-      root: starter,
+      context: contexts.get(remoteId(row['id'])) ?? null,
+      root: starter ? root : null,
       participants: new Set<string>(),
       replies: new Set<string>(),
       shares: new Set<string>(),
       latest: createdAt(row['created_at']),
-      count: 0,
+      posts: 0,
       owned: false,
     };
-    g.count++;
+    g.posts++;
     const author = remoteId(object(post['account'])['id']);
     g.participants.add(author);
     if (own === author) g.owned = true;
-    if (post['in_reply_to_id'] != null) g.replies.add(remoteId(post['id']));
+    if (post['in_reply_to_id'] != null) g.replies.add(id);
     if (row['reblog']) g.shares.add(remoteId(object(row['account'])['id']));
     groups.set(key, g);
   }
-  const entries = [...groups.values()].filter(
-    (g) => digest || g.replies.size > 0 || Number(g.anchor['replies_count']) > 0,
-  );
-  if (sort === 'participants') entries.sort((a, b) => b.participants.size - a.participants.size);
-  return batchPage(
-    r,
-    scope,
-    entries,
-    start,
-    async (g) => ({
-      via: r.via,
-      ref: await r.reference('status', g.anchor['id']),
-      starter: g.root ? fenced(object(g.root['account'])['acct'], 64) : null,
-      started_at: createdAt(g.root?.['created_at']),
-      last_activity: g.latest,
-      partial_root: !g.root,
+  return [...groups.values()]
+    .filter((g) => digest || g.replies.size > 0 || Number(g.anchor['replies_count']) > 0)
+    .map(({ anchor: _, ...g }): Story => ({
+      ...g,
       participants: g.participants.size,
-      owner_participated: g.owned,
-      observed_replies: g.replies.size,
-      ...(digest ? { shares: g.shares.size, posts: g.count } : {}),
-      author: fenced(object(g.anchor['account'])['acct'], 64),
-      visibility: g.anchor['visibility'],
-      cw: fenced(g.anchor['spoiler_text'], 100),
-      ...permalink(g.anchor, r.instance),
-      excerpt: fenced(g.anchor['content'], 140),
-    }),
-    { ...coverage, groups: entries.length },
-  );
+      replies: g.replies.size,
+      shares: g.shares.size,
+    }));
+}
+/** `load` runs only for a first page. Later pages read the saved order. */
+export async function stories(
+  r: Reader,
+  load: () => Promise<Sample>,
+  digest: boolean,
+  sort: string | undefined,
+  scope: string[],
+  token: string | undefined,
+) {
+  const known = new Map<string, Row>();
+  let start: number | null = null;
+  let snapshot: Snapshot<Story>;
+  if (token) ({ snapshot, start } = await openSnapshot<Story>(r, scope, token));
+  else {
+    const data = await load();
+    for (const row of data.posts) {
+      const s = object(row['reblog'] ?? row);
+      if (shown(s['visibility'])) known.set(remoteId(s['id']), s);
+    }
+    const own = await r.db
+      .prepare('SELECT account_id FROM owned_accounts WHERE owner=? AND id=?')
+      .bind(r.owner, r.account)
+      .first<string>('account_id');
+    const entries = group(data, known, digest, own);
+    if (sort === 'participants') entries.sort((a, b) => b.participants - a.participants);
+    snapshot = await saveSnapshot(r, scope, entries, { ...data.coverage, groups: entries.length });
+  }
+  return snapshotPage(r, scope, snapshot, start, {
+    known,
+    limit: 10,
+    budget: 4096,
+    pack: packet,
+    coverage: () => snapshot.coverage,
+    ids: (g) => (g.root ? [g.id, g.root] : [g.id]),
+    render: async (g, found) => {
+      const anchor = found.get(g.id);
+      if (!anchor || !shown(anchor['visibility']) || match(anchor, g.context).hide) return null;
+      const root = g.root ? found.get(g.root) : undefined;
+      const held = withheld(anchor, g.context);
+      return {
+        via: r.via,
+        ref: await r.reference('status', g.id),
+        starter: root ? fenced(object(root['account'])['acct'], 64) : null,
+        started_at: createdAt(root?.['created_at']),
+        last_activity: g.latest,
+        partial_root: !g.root,
+        participants: g.participants,
+        owner_participated: g.owned,
+        observed_replies: g.replies,
+        ...(digest ? { shares: g.shares, posts: g.posts } : {}),
+        author: fenced(object(anchor['account'])['acct'], 64),
+        visibility: anchor['visibility'],
+        cw: fenced(anchor['spoiler_text'], 100),
+        ...permalink(anchor, r.instance),
+        ...(held ?? { excerpt: fenced(anchor['content'], 140) }),
+      };
+    },
+  });
 }

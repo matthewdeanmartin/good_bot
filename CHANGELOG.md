@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Link public posts, page through saved posts with an explicit continuation flag and expand long previews on demand.
 - Personal Cloudflare setup with multiple OAuth clients, a portable local console and a standalone product site with fictional demos and agent guides.
 - Courier can check mutuals and, with separate approval, accept pending follow requests from confirmed linked accounts. Relationship tools now show both request directions.
+- Find worthwhile posts with sweep, a ranked and varied shortlist from up to five feeds with reasons, tone hints and stable pages, in Good Bot 0.14.0.
+- List the readable Mastodon lists on every account and read them by reference.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.
@@ -48,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Explain why Connect is disabled on the Accounts page and show the account label rules.
 - Connect a dedicated Courier in suspended setup mode, review and repair missing Mastodon settings with temporary access, and keep all sends direct.
 - Restore the verified Good Bot owner across restarts, upgrade live 30-day sessions and ask for the right Mastodon login.
+- Apply each account's Mastodon filters. Good Bot previously showed posts the owner had chosen to hide.
 
 ### Changed
 - Remember HTTPS owner sessions across tabs and browser restarts for up to 30 days, with a seven-day idle timeout.
@@ -58,3 +61,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep new owner logins for 365 days without an inactivity timeout. Dot authorization stays separate.
 - Remember polling batch sizes per account and stream, start at 10 items, and show successful smaller retries in Audit.
 - Moved public Help into the owner console menu and aligned the setup guide with other tabs. Publish the standalone product site through GitHub Pages when its inputs change.
+- Digest and discussions keep one saved order across pages, and a digest no longer merges every post that shares a hashtag.
+- Feeds, searches and digests show a content warning without the text behind it. Open the post to read it.

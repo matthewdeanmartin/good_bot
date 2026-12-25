@@ -33,7 +33,7 @@ const post = {
   id: '27',
   visibility: 'public',
   content: '<p>Hello 🙂</p>',
-  spoiler_text: 'CW',
+  spoiler_text: '',
   account: profile,
   poll: { options: [{ title: 'A' }] },
   media_attachments: [{ description: 'Alt' }],
@@ -202,6 +202,156 @@ beforeEach(async () => {
     return [post];
   };
   token = (await authenticate()).access_token;
+});
+const filtered = (filter_action: string, context: string) => [
+  { filter: { title: 'Politics', context: [context], filter_action } },
+];
+it('lists the readable lists of every account and reads one by ref', async () => {
+  reply = (u) => {
+    if (u.pathname !== '/api/v1/lists') return [post];
+    if (calls.at(-1)?.auth === 'Bearer up_a2') return new Response(null, { status: 500 });
+    return Array.from({ length: 12 }, (_, i) => ({
+      id: String(i + 1),
+      title: 'Same name',
+      replies_policy: i ? 'list' : 'surprise',
+      exclusive: i === 1,
+    }));
+  };
+  const pages = [await tool('read', { source: 'lists' })];
+  while (pages.at(-1)!.cursor)
+    pages.push(await tool('read', { source: 'lists', cursor: pages.at(-1)!.cursor }));
+  const rows = pages.flatMap((p) => p.rows);
+  expect(rows).toHaveLength(25);
+  expect(rows[1]).toMatchObject({
+    via: 'a1',
+    title: { untrusted: 'Same name' },
+    replies_policy: 'list',
+    hidden_from_home: true,
+  });
+  expect(rows[0]).not.toHaveProperty('replies_policy');
+  expect(rows.filter((r) => r['error'])).toEqual([{ via: 'a2', error: 'unavailable' }]);
+  // Finished accounts are not asked again on later pages.
+  expect(calls.length).toBeLessThanOrEqual(pages.length + 2);
+  const last = rows.at(-1)!;
+  expect(last['via']).toBe('b1');
+  calls.length = 0;
+  // The ref carries its account, so no label is needed.
+  for (const [name, args] of [
+    ['read', { source: last['source'] }],
+    ['digest', { sources: [last['source']] }],
+  ] as const) {
+    expect((await tool(name, args)).rows).toHaveLength(1);
+    expect(calls.at(-1)?.url.href).toContain('other.example/api/v1/timelines/list/12?');
+  }
+  const count = calls.length;
+  expect((await tool('read', { source: last['source'], via: 'a1' })).error).toBe(
+    'forbidden_by_policy',
+  );
+  expect((await tool('read', { source: 'lists', replies: 'none' })).error).toBe(
+    'invalid_arguments',
+  );
+  expect(calls).toHaveLength(count);
+  expect((await tool('read', { source: 'lists', via: 'a2' })).error).toBe('instance_unavailable');
+  await env.DB.prepare(
+    "UPDATE owned_accounts SET scopes_granted='read:statuses' WHERE label='b1'",
+  ).run();
+  expect((await tool('read', { source: 'lists', via: 'b1' })).error).toBe('insufficient_scope');
+  reply = () => [];
+  expect((await tool('read', { source: 'lists' })).rows).toEqual([
+    { via: 'b1', error: 'insufficient_scope' },
+  ]);
+});
+it('sweeps through the endpoint in one text copy and rejects unsuitable sources', async () => {
+  const mine = { ...post, id: '31', content: 'MINE' };
+  const other = {
+    ...post,
+    id: '30',
+    favourites_count: 4,
+    account: { ...profile, id: '9', acct: 'z' },
+  };
+  reply = (u) => (u.pathname.endsWith('/lists') ? [{ id: '8', title: 'Friends' }] : [mine, other]);
+  const run = async (args: object) => {
+    const result = await rpc('tools/call', { name: 'sweep', arguments: args });
+    return { ...result, page: JSON.parse(result.content[0]!.text) as Result['structuredContent'] };
+  };
+  const { page, structuredContent } = await run({ sources: ['home', 'list:Friends'], mode: 'top' });
+  expect(structuredContent).toBeUndefined();
+  expect(page.rows).toMatchObject([{ author: { untrusted: 'z' }, from: [0, 1] }]);
+  expect(JSON.stringify(page)).not.toContain('MINE');
+  expect((await tool('read', { source: 'post:' + String(page.rows[0]!['ref']) })).error).toBe(
+    'instance_unavailable',
+  );
+  for (const sources of [['home', 'home'], ['thread:r_0000000000000000'], []])
+    expect((await run({ sources })).isError).toBe(true);
+  expect((await run({ sources: ['follows'] })).page.error).toBe('invalid_arguments');
+  expect((await run({})).page.rows.length).toBeGreaterThan(0);
+});
+it('applies the owner filters and content warnings in feeds, searches and threads', async () => {
+  const make = (id: string, extra: object) => ({ ...post, id, content: 'SECRET' + id, ...extra });
+  const rows = (context: string) => [
+    make('40', { filtered: filtered('hide', context) }),
+    make('41', { filtered: filtered('warn', context) }),
+    make('42', { spoiler_text: 'food' }),
+    make('43', {
+      content: 'Look',
+      quote: { quoted_status: make('44', { filtered: filtered('hide', context) }) },
+    }),
+    make('45', { reblog: make('46', { filtered: filtered('warn', context) }) }),
+  ];
+  reply = () => rows('home');
+  const feed = await tool('read', { source: 'home' });
+  expect(JSON.stringify(feed)).not.toContain('SECRET');
+  expect(feed).toMatchObject({
+    coverage: { hidden_by_filter: 1 },
+    rows: [
+      { withheld: 'filter', filters: [{ untrusted: 'Politics' }] },
+      { withheld: 'cw', cw: { untrusted: 'food' } },
+      { text: { untrusted: 'Look' }, quote: { withheld: 'filter' } },
+    ],
+  });
+  reply = () => rows('home').slice(4);
+  expect((await tool('read', { source: 'home' })).rows).toMatchObject([
+    { withheld: 'filter', boost: { withheld: 'filter' } },
+  ]);
+  reply = () => rows('home');
+  expect(JSON.stringify(await tool('digest'))).not.toContain('SECRET');
+  // The same filter does not reach places the owner did not choose.
+  expect(JSON.stringify(await tool('read', { source: 'local' }))).toContain('SECRET40');
+  reply = () => ({ statuses: rows('public') });
+  const found = await tool('search', { q: 'x', kind: 'statuses' });
+  expect(JSON.stringify(found)).not.toContain('SECRET');
+  expect(found).toMatchObject({ coverage: { hidden_by_filter: 1 } });
+  // Opening a post by ref is the deliberate "show anyway".
+  const ref = feed.rows[1]!['ref'];
+  const opened = make('42', { spoiler_text: 'food', filtered: filtered('warn', 'thread') });
+  reply = (u) =>
+    u.pathname.endsWith('/context')
+      ? { ancestors: [], descendants: rows('thread').map((s) => ({ ...s, in_reply_to_id: '42' })) }
+      : opened;
+  expect((await tool('read', { source: 'post:' + String(ref) })).rows[0]).toMatchObject({
+    text: { untrusted: 'SECRET42' },
+  });
+  const thread = JSON.stringify(await tool('thread', { ref }));
+  expect(thread).toContain('SECRET42');
+  expect(thread).not.toMatch(/SECRET4[0146]/);
+});
+it('continues a digest from its saved order with one lookup', async () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ ...post, id: String(400 - i) }));
+  reply = (u) =>
+    u.pathname === '/api/v1/statuses'
+      ? many.filter((s) => u.searchParams.getAll('id[]').includes(s.id)).slice(1)
+      : many;
+  const first = await tool('digest');
+  calls.length = 0;
+  reply = ((before) => (u: URL) => {
+    if (u.pathname !== '/api/v1/statuses') throw Error('scanned the feed again');
+    return before(u);
+  })(reply);
+  const second = await tool('digest', { cursor: first.cursor });
+  expect(calls).toHaveLength(1);
+  expect(second.rows.length).toBeGreaterThan(0);
+  const seen = new Set(first.rows.map((r) => r['ref']));
+  expect(second.rows.some((r) => seen.has(r['ref']))).toBe(false);
 });
 it('shows pending relationships from the linked account perspective', async () => {
   const previous = reply;
@@ -1007,10 +1157,9 @@ describe('Reader tools', () => {
       }));
     };
     const paper = await tool('digest');
-    expect(paper).toMatchObject({
-      coverage: { scanned: 500, partial: false },
-      rows: [{ posts: 500 }],
-    });
+    // A shared hashtag is a topic, not one story.
+    expect(paper).toMatchObject({ coverage: { scanned: 500, partial: false, groups: 500 } });
+    expect(paper.rows[0]).toMatchObject({ posts: 1 });
     expect(calls).toHaveLength(13);
     reply = (u) =>
       u.searchParams.get('limit') === '40' ? new Response('x'.repeat(262145)) : [first];
@@ -1214,6 +1363,7 @@ describe('Dot authorization', () => {
               'discover',
               'review_people',
               'research',
+              'sweep',
               'attention',
               'review_decision',
               'follow_review',
@@ -1243,18 +1393,18 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.13.0',
+        version: '0.14.0',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;
       if (connection === 'look') {
         const reader = {
-          tools: result.tools?.filter((t, i) => i < 11 || t.name === 'server_info'),
+          tools: result.tools?.filter((t, i) => i < 12 || t.name === 'server_info'),
         };
         expect(encode(JSON.stringify(reader)).length).toBeLessThanOrEqual(2000);
       }
-      // One combined discovery replaces three catalogues (previous total 3256).
-      expect(tokens).toBeLessThanOrEqual(connection === 'look' ? 3256 : 2000);
+      // The managed endpoint lists every role's tools in one catalogue.
+      expect(tokens).toBeLessThanOrEqual(connection === 'look' ? 3400 : 2000);
       combinedTokens += tokens;
       expect(result).toMatchSnapshot();
       if (connection !== 'look')
@@ -1555,7 +1705,7 @@ describe('Look through owned accounts', () => {
       const first = (await tool('read', { source: 'home', via: label })).rows[0]!;
       expect(first).toMatchObject({
         via: label,
-        cw: { untrusted: 'CW' },
+        cw: { untrusted: '' },
         text: { untrusted: 'Hello 🙂' },
       });
       expect((await tool('thread', { ref: first['ref'] })).rows).toHaveLength(3);
@@ -1913,6 +2063,7 @@ describe('Look through owned accounts', () => {
       const profileField = ['profile_field', 'display_name', 'bio'].includes(field);
       const direct = ['dm', 'courier_inbox', 'contact_reply'].includes(field);
       const embedded = { ...post, content: s };
+      let warned = false;
       const author = {
         ...profile,
         display_name: s,
@@ -1928,7 +2079,7 @@ describe('Look through owned accounts', () => {
                 {
                   ...post,
                   content: s,
-                  spoiler_text: s,
+                  spoiler_text: warned ? s : '',
                   visibility: direct ? 'direct' : 'public',
                   hidden: marker,
                   ...(field === 'quote' ? { quote: { quoted_status: embedded } } : {}),
@@ -1948,7 +2099,11 @@ describe('Look through owned accounts', () => {
           name: { untrusted: visible(s, 80) },
         });
       else {
-        expect(result.rows[0]?.['cw']).toEqual({ untrusted: visible(s, 120) });
+        warned = true;
+        const covered = (await tool('read', { source: 'local' })).rows[0];
+        expect(covered?.['cw']).toEqual({ untrusted: visible(s, 120) });
+        // A feed shows the author's warning without what it covers.
+        for (const key of ['text', 'quote', 'poll', 'alt']) expect(covered).not.toHaveProperty(key);
         if (direct) expect(result.rows[0]).not.toHaveProperty('text');
         else if (field === 'quote')
           expect(result.rows[0]?.['quote']).toMatchObject({

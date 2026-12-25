@@ -219,12 +219,12 @@ Owner UI (localhost) ──/owner API, ──────▶│ cron + Queues: p
 
 | Role | Tools added |
 |---|---|
-| **Look** (read only, via owned accounts) | `server_info`, `accounts`, `read`, `thread`, `who`, `search`, `version`, `discussions`, `digest`, `discover`, `review_people`, `research` |
+| **Look** (read only, via owned accounts) | `server_info`, `accounts`, `read`, `thread`, `who`, `search`, `version`, `discussions`, `digest`, `discover`, `review_people`, `research`, `sweep` |
 | **Secretary** (no direct Mastodon writes) | `server_info`, `shift`, `item`, `attention`, `review_decision`, `follow_review` |
 | **Courier** | `server_info`, `message`, `contacts`, `courier_status`, `inbox`, `reply`, `courier_search`, `courier_mute`, `courier_follow_requests`, `courier_approve_follow` |
 
 In 0.6 the managed endpoint is `/mcp/look`. Each role includes the previous
-row. Discovery always lists all 24 tools so a cached list survives role changes.
+row. Discovery always lists every tool so a cached list survives role changes.
 `server_info` returns the endpoint name in `connection`, the current `role`
 and its `allowed_tools`. See [route cleanup](FIX_ROUTES.md) and the
 [release plan](RELEASE_PLAN.md). Other tools in §9 are roadmap items.
@@ -240,13 +240,14 @@ text plus structured content, fit the budgets, and fence untrusted text.
 | `accounts(cursor?)` | Optional signed continuation | Owned accounts in label order. Enrollment has no fixed account count. Each response fits the tool budget. |
 | `server_info()` | All connections | Environment, endpoint, Worker release, build ID and time, supported protocols, live tool names |
 | `version()` | n/a | Current release, environment, build ID, build time and features |
-| `read(source, via?, cursor?, replies?, boosts?, since?, until?)` | `home`, `list:<name>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows`, `post:<ref>`, `rest:<ref>`, `full:<ref>` | Up to 10 posts with reply and boost filters, up to four bookmarks per page or up to five follow events newest first |
+| `read(source, via?, cursor?, replies?, boosts?, since?, until?)` | `home`, `lists`, `list:<name>`, `list:<ref>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows`, `post:<ref>`, `rest:<ref>`, `full:<ref>` | Up to 10 posts with reply and boost filters, up to four bookmarks per page or up to five follow events newest first |
 | `thread(ref, via?, mode?, cursor?, since?, until?)` | `conversation` (default) or `self` | Paged, parent-linked posts with focus and owned-account markers |
 | `who(ref_or_handle, via?)` | n/a | Profile summary, relationship to each owned account, memory entry, `#nobot` flag |
 | `search(q, kind?, via?, author?, since?, until?, cursor?)` | n/a | Accounts, tags and posts as that instance sees them. Full-text post search covers only what the instance indexes (opted-in posts). |
 | `shift(ack?)` | n/a | **Call first.** Per-account counts, top items across accounts, watch hits, proposal results, a **memory brief** (VIPs active today, due reminders), `next_wake_hint` |
 | `item(ref)` | n/a | Full detail of one item, including full DM text |
 | `digest(sources?, via?, since?, until?, cursor?)` | Up to three feeds | Sampled stories clustered by thread, preview URL or tag |
+| `sweep(sources?, mode?, via?, since?, until?, cursor?)` | Up to five feeds. `mix`, `social`, `discussion`, `gems`, `interests` or `top` | A ranked shortlist of up to 50 with reasons and tone. See [sweep](sprints/sweep.md). |
 | `discussions(source?, via?, sort?, since?, until?, cursor?)` | recent or participants | Active conversations with status refs and observed counts |
 | `review_people(refs, via?, cursor?)` | Account refs | Profiles, relationships and posting samples |
 | `research(refs, via?, cursor?)` | Status refs | Excerpts and context grouped by discussion |
@@ -308,6 +309,8 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D32 | Include validated public permalinks. Preview 600 Unicode characters and allow explicit single-post expansion with read. Bookmark continuation uses the server's bookmark cursor and coverage.has_more. See [Look](sprints/sprint03.md). |
 | D33 | [Personal installations](../SELF_HOSTING.md) use isolated Cloudflare resources, a local console and a private list of exact public OAuth client ID and HTTPS callback pairs. All clients on one installation share the same owner boundary. See [future hosting](epic_hosted_service.md). |
 | D34 | [Courier trust](secretary_courier_use_cases.md) on /mcp/look requires the Courier role, a ready, unpaused courier and confirmed active linked accounts with courier_ok. Read only their incoming status. Accept one pending request after explicit owner instruction and separate write:follows opt-in. Reject outside recipients, stale pins, missing request evidence and identity drift. Never initiate follows or alter messaging eligibility. The legacy audience is unchanged. |
+| D35 | [Sweep](sprints/sweep.md) ranks a bounded sample on Look with fixed rules and no model (D9). At most 30 Mastodon requests, usually far fewer. Never enumerate followers. Angry posts are labelled and moved after page one, not hidden. |
+| D36 | Mastodon returns posts matching a `hide` filter and leaves hiding to the client. Good Bot applies each account's own filters, in the contexts the owner chose, wherever it shows posts. Feeds withhold text behind a `warn` filter or content warning. Opening one post by ref shows it. |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

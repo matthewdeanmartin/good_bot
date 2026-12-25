@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4523`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4721`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -48,7 +48,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read home, bookmarks, follows (newest first), local, tag:name, list:name, account:ref or post:ref (600 chars). For more_text use rest:ref or full:ref. replies=self keeps self replies, none hides all. boosts=exclude. Repeat filters with cursor.",
+      "description": "Read home, lists (catalogue), bookmarks, follows (newest first), local, tag:name, list:name or list:ref, account:ref or post:ref (600 chars). For more_text use rest:ref or full:ref. replies=self keeps self replies, none hides all. boosts=exclude. Repeat filters with cursor.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -519,6 +519,69 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "research",
+      "securitySchemes": [
+        {
+          "scopes": [],
+          "type": "oauth2",
+        },
+      ],
+    },
+    {
+      "_meta": {
+        "securitySchemes": [
+          {
+            "scopes": [],
+            "type": "oauth2",
+          },
+        ],
+      },
+      "annotations": {
+        "readOnlyHint": true,
+      },
+      "description": "Find the good stuff: a varied, ranked shortlist from up to five read sources, with reasons. Angry posts come after page one.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "type": "string",
+          },
+          "mode": {
+            "enum": [
+              "mix",
+              "social",
+              "discussion",
+              "gems",
+              "interests",
+              "top",
+            ],
+            "type": "string",
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string",
+          },
+          "sources": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string",
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array",
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string",
+          },
+          "via": {
+            "type": "string",
+          },
+        },
+        "required": [],
+        "type": "object",
+      },
+      "name": "sweep",
       "securitySchemes": [
         {
           "scopes": [],
