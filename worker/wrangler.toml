@@ -57,6 +57,8 @@ required = ["OWNER_ACTORS", "TOKEN_MASTER_KEY"]
 MCP_CLIENTS = "[]"
 MCP_REDIRECT_URI = "" # Exact callback for the preregistered good_bot_dot client.
 ENVIRONMENT = "production"
+# "true" adds timings to sweep results. Costs tokens, so staging only.
+DEBUG = "false"
 # The only origin allowed to call /owner/* (the localhost Owner UI, README §7).
 OWNER_UI_ORIGIN = "https://goodbot.local"
 # Dev and tests only: lets the Worker talk to mastodon_mock on 127.0.0.1 over HTTP.
@@ -101,6 +103,7 @@ required = ["OWNER_ACTORS", "TOKEN_MASTER_KEY"]
 MCP_CLIENTS = "[]"
 MCP_REDIRECT_URI = ""
 ENVIRONMENT = "staging"
+DEBUG = "true"
 OWNER_UI_ORIGIN = "https://goodbot.local"
 ALLOW_HTTP_LOOPBACK = "false"
 

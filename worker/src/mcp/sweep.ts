@@ -32,7 +32,7 @@ const PARALLEL = 4;
 
 /** Counts every request, and stops asking as soon as the server is short of patience. */
 function meter(get: Get) {
-  const state = { calls: 0, gaps: new Set<string>(), stopped: false };
+  const state = { calls: 0, gaps: new Set<string>(), stopped: false, oversized: 0, slowest: 0 };
   let lists: Promise<unknown> | undefined;
   let free = PARALLEL;
   const waiting: (() => void)[] = [];
@@ -58,6 +58,7 @@ function meter(get: Get) {
         throw new UpstreamError('rate_limited');
       }
       state.calls++;
+      const began = Date.now();
       try {
         return await get(path, params, (h) => {
           const left = h.get('X-RateLimit-Remaining');
@@ -66,7 +67,10 @@ function meter(get: Get) {
         });
       } catch (e) {
         if (e instanceof UpstreamError && e.code === 'rate_limited') state.stopped = true;
+        if (e instanceof UpstreamError && e.reason === 'oversized') state.oversized++;
         throw e;
+      } finally {
+        state.slowest = Math.max(state.slowest, Date.now() - began);
       }
     });
     if (path === '/api/v1/lists') lists = result;
@@ -433,7 +437,8 @@ async function rank(
   mode: Mode,
   known: Awaited<ReturnType<typeof habits>>,
 ) {
-  const mutual = wants(mode, 'social') ? await mutuals(get, gaps, posts) : new Set<string>();
+  // Independent of the thread checks below, so do not wait for it yet.
+  const relating = wants(mode, 'social') ? mutuals(get, gaps, posts) : new Set<string>();
   const checked = new Map<string, Replies>();
   let lookups = 0;
   const inspect = async (list: Post[]) => {
@@ -462,6 +467,7 @@ async function rank(
       );
     await inspect(lively.slice(0, mode === 'mix' ? CONTEXTS / 2 : CONTEXTS));
   }
+  const mutual = await relating;
   const reasons = (p: Post) => {
     const url = object(p.s['card'])['url'];
     const voices = participants(p);
@@ -597,6 +603,8 @@ export async function sweep(
   token: string | undefined,
   excludeWithheld = false,
 ) {
+  const began = Date.now();
+  const timing: Row = {};
   const known = new Map<string, Row>();
   let start: number | null = null;
   let snapshot: Snapshot<Pick> | null;
@@ -608,11 +616,18 @@ export async function sweep(
       gather(r, get, state.gaps, sources, w, own),
       habits(r, get, state.gaps, mode),
     ]);
+    const gathered = Date.now();
     // Before ranking, so readable posts take the places instead of leaving holes.
     const readable = excludeWithheld
       ? found.posts.filter((p) => !withheld(p.s, p.context, [...p.filters]))
       : found.posts;
     const entries = await rank(get, state.gaps, readable, mode, personal);
+    Object.assign(timing, {
+      feeds_ms: gathered - began,
+      checks_ms: Date.now() - gathered,
+      slowest_call_ms: state.slowest,
+      oversized_retries: state.oversized,
+    });
     for (const p of found.posts) known.set(p.id, p.s);
     const times = found.posts.map((p) => p.at).filter(Number.isFinite);
     const iso = (ms: number) => (times.length ? new Date(ms).toISOString() : null);
@@ -640,6 +655,7 @@ export async function sweep(
     });
   }
   const { entries, coverage } = snapshot;
+  const paging = Date.now();
   const calm = entries.findIndex((e) => e.tone === 'heated');
   return snapshotPage(r, scope, snapshot, start, {
     known,
@@ -653,6 +669,7 @@ export async function sweep(
         ? coverage
         : { via: r.via, candidates: entries.length, heated: coverage['heated'] }),
       delivered,
+      ...(r.debug ? { timing: { ...timing, page_ms: Date.now() - paging } } : {}),
     }),
     render: async (e, found) => {
       const s = found.get(e.id);

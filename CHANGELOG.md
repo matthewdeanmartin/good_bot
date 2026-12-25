@@ -71,3 +71,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Feeds, searches and digests show a content warning without the text behind it. Open the post to read it.
 - Social sweeps favour the people the owner replies to, in Good Bot 0.14.1.
 - Sweeps learn from favourites on accounts connected or reconnected from this version, count quotes and fetch busy feeds faster.
+- Save the references of a page together and overlap independent checks for faster reads and sweeps, with timings behind a DEBUG setting, in Good Bot 0.15.2.

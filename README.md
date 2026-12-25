@@ -164,16 +164,29 @@ MCP protocol versions. Look also retains the `version` tool. A client
 with an older tool list can check `accounts.build`. Compare with `/health` on
 the same Worker to confirm which deployment answered.
 
-### Try the 0.5 reader
+### Try the reader
 
 | Ask Dot | MCP calls |
 | --- | --- |
-| Give me a short morning paper from home, with sources. | `digest`, then `thread` for context |
+| What is worth reading today? | `read` with `source:"lists"`, then `sweep` over home and a few lists |
+| Give me a short morning paper from home, with sources. | `sweep` with `exclude_withheld:true` or `digest`, then `thread` for context |
+| What is trending, and what are people saying about it? | `read` with `source:"trending_links"`, then `read` the `source` of a row |
+| What kind of posts do I like? | `read` with `source:"favourites"` |
 | Which conversations were active yesterday? | `discussions` with a date window |
 | Who followed me most recently? Should I follow back? | `read` with `source:"follows"`, then `review_people` with the first account ref |
 | Show my saved posts or summarize them. | `read` with `source:"bookmarks"` or `digest` with `sources:["bookmarks"]` |
 | Show me three interesting authors and examples of their writing. | `discover`, then `review_people` |
 | What are people saying about SQLite? | `search`, then `research` on selected refs |
+
+`sweep` ranks a sample of up to five feeds with fixed rules and says why each
+post was picked. Angry posts come last. It makes at most 30 Mastodon requests.
+See [how sweep works](spec/sprints/sweep.md). Your Mastodon filters apply
+wherever Good Bot shows posts, each on the account that owns them.
+
+Accounts connected before 0.15 need **Reconnect** on the Accounts page before
+Dot can read favourites. Reconnecting keeps settings and history. Set
+`DEBUG = "true"` in `worker/wrangler.toml` to add timings to sweep results. It is
+on for staging and off for production.
 
 In **Accounts** on goodbot.local, enable **Discover people** per account to
 allow suggestions. **Secondary account alerts** is a separate opt-in. It

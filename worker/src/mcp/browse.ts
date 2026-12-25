@@ -43,6 +43,9 @@ export interface Reader {
   grant: string;
   now: number;
   scopes: ReadonlySet<string>;
+  prime: (wanted: [kind: string, id: unknown][]) => Promise<void>;
+  /** Report where the time went. Off in production, where it is only noise. */
+  debug: boolean;
 }
 const listRef = /^list:(r_[A-Za-z0-9_-]{16})$/;
 /** Paged by an ID that is not a status ID, so only the Link header can continue. */

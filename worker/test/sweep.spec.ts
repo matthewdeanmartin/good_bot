@@ -4,7 +4,7 @@ import { scopesFor } from '../src/capabilities';
 import { importMasterKey } from '../src/crypto/vault';
 import { UpstreamError } from '../src/mastodon/client';
 import type { Reader } from '../src/mcp/browse';
-import { saveRef } from '../src/mcp/refs';
+import { referencer } from '../src/mcp/refs';
 import { MAX_CALLS, sweep } from '../src/mcp/sweep';
 import type { Mode } from '../src/mcp/sweep';
 import { insertAccount } from '../src/owner/accounts';
@@ -126,7 +126,8 @@ beforeEach(async () => {
     get now() {
       return clock;
     },
-    reference: (kind, id) => saveRef(env.DB, 'owner', account, 'social.example', kind, String(id)),
+    debug: false,
+    ...referencer(env.DB, 'owner', account, 'social.example'),
   };
 });
 async function run(
@@ -332,6 +333,21 @@ it('gives the places of withheld posts to readable ones on request', async () =>
     withheld_excluded: 30,
   });
   expect((await run('top')).coverage).not.toHaveProperty('withheld_excluded');
+});
+it('reports timings only in debug mode, and on every page', async () => {
+  feeds[home] = Array.from({ length: 60 }, (_, i) => status(i / 4, String(100 + i)));
+  expect((await run('gems')).coverage).not.toHaveProperty('timing');
+  r.debug = true;
+  clock += 1000;
+  const [first, second] = await all('gems');
+  expect(Object.keys(first!.coverage['timing'] as object)).toEqual([
+    'feeds_ms',
+    'checks_ms',
+    'slowest_call_ms',
+    'oversized_retries',
+    'page_ms',
+  ]);
+  expect(Object.keys(second!.coverage['timing'] as object)).toEqual(['page_ms']);
 });
 it('previews 250 characters in any script', async () => {
   feeds[home] = ['a', '日', '🌻'].map((c, i) =>

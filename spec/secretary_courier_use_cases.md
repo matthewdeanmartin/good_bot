@@ -1,6 +1,6 @@
 # 25 jobs for a personal Mastodon secretary
 
-This is a capability review of Good Bot 0.13.0 against the tools exposed on
+This is a capability review of Good Bot 0.15.2 against the tools exposed on
 /mcp/look. It describes what a connected agent can do when asked. It does
 not imply that a particular agent has run every example. Check server_info
 for the live role and allowed_tools. Each role includes the previous one.
@@ -16,12 +16,12 @@ in the owner's voice.
 
 | # | What I would ask | Support | How it works or where it stops |
 |---|---|---|---|
-| 1 | What did I miss overnight? Give me five original posts, one per author. | Yes | Look · digest groups stories. Use read with boosts=exclude and replies=none for strict originals. Ask for a bounded time window. |
-| 2 | Which discussions drew several people in, even if the first post is old? | Yes | Look · discussions sorted by participants, then thread on a representative post. Results cover the sampled feed. |
+| 1 | What did I miss overnight? Give me five original posts, one per author. | Yes | Look · sweep ranks a varied shortlist and digest groups stories. Use read with boosts=exclude and replies=none for strict originals. Ask for a bounded time window. |
+| 2 | Which discussions drew several people in, even if the first post is old? | Yes | Look · sweep with mode=discussion, or discussions sorted by participants, then thread on a representative post. Results cover the sampled feed. |
 | 3 | Reassemble this person's long self-thread and mark any missing parts. | Yes | Look · thread with mode=self, parent refs and cursors. Gaps remain visible if a server lacks posts. |
 | 4 | Give me three bookmarks worth reopening this weekend. | Yes | Look · read bookmarks until the agreed page limit or no more cursor. Expand only promising posts with rest:ref. |
 | 5 | Compare what two instances say about the same topic. | Yes | Look · search and research separately under each label. Deduplicate public permalinks. Index coverage can differ. |
-| 6 | Surface interesting posts from people I already trust. | Partial | Look · read then who for selected authors to check mutuals. No relationship fields on every feed row or built-in mutuals ranking. |
+| 6 | Surface interesting posts from people I already trust. | Yes | Look · sweep with mode=social favours people the owner replies to, people who write to the owner, mutuals and posts several friends shared. |
 | 7 | Which saved posts have I already read in previous chats? | Gap | Bookmark cursors support paging. There is no durable per-post reading ledger or reviewed-bookmark filter. |
 
 ## People and trust

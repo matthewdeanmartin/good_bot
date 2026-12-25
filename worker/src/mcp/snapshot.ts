@@ -130,6 +130,7 @@ export async function snapshotPage<T>(
   const end = start === null || first < barrier ? barrier : entries.length;
   const window = entries.slice(first, Math.min(end, first + o.limit));
   const found = await fetchStatuses(r, window.flatMap(o.ids), o.known);
+  await r.prime([...found.keys()].map((id) => ['status', id]));
   const reserve = '0'.repeat(84);
   const rows: Row[] = [];
   let at = first;

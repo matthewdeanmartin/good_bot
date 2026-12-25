@@ -492,6 +492,45 @@ it('adds counts, previews, edits and poll votes only when asked', async () => {
   ).toMatchObject(extra);
   expect((await tool('thread', { ref, verbose: true })).rows[0]).toMatchObject(extra);
 });
+it('saves the refs of a page together and reuses them exactly', async () => {
+  const quoted = { ...post, id: '900', account: { ...profile, id: '901' } };
+  reply = () =>
+    Array.from({ length: 5 }, (_, i) => ({
+      ...post,
+      id: String(50 - i),
+      in_reply_to_id: '7',
+      in_reply_to_account_id: '8',
+      ...(i ? {} : { quote: { quoted_status: quoted } }),
+    }));
+  let writes = 0;
+  const prepare = env.DB.prepare.bind(env.DB);
+  config.DB = new Proxy(env.DB, {
+    get: (db, key) => {
+      if (key === 'prepare')
+        return (sql: string) => {
+          if (sql.includes('INTO mcp_refs')) writes++;
+          return prepare(sql);
+        };
+      const value: unknown = Reflect.get(db, key);
+      return typeof value === 'function' ? (value.bind(db) as unknown) : value;
+    },
+  });
+  try {
+    const first = await tool('read', { source: 'home' });
+    expect(writes).toBe(1);
+    expect(first.rows.length).toBeGreaterThan(1);
+    // Refs are stable, distinct per kind and usable.
+    expect((await tool('read', { source: 'home' })).rows).toEqual(first.rows);
+    const row = first.rows[0]!;
+    expect(
+      new Set([row['ref'], row['author_ref'], row['parent_ref'], row['parent_author_ref']]).size,
+    ).toBe(4);
+    reply = () => ({ ...post, id: '50' });
+    expect((await tool('read', { source: 'post:' + String(row['ref']) })).rows).toHaveLength(1);
+  } finally {
+    config.DB = env.DB;
+  }
+});
 it('continues a digest from its saved order with one lookup', async () => {
   const many = Array.from({ length: 30 }, (_, i) => ({ ...post, id: String(400 - i) }));
   reply = (u) =>
@@ -1550,7 +1589,7 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.15.1',
+        version: '0.15.2',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;

@@ -8,7 +8,7 @@ import { readOwnerConfig } from '../owner/config';
 import type { Deps } from '../owner/routes';
 import { array, fenced, object, packet, Refusal, size, visible } from './format';
 import type { Row } from './format';
-import { cursor, saveRef, loadRef } from './refs';
+import { cursor, saveRef, loadRef, referencer, statusRefs } from './refs';
 import { conversation, createdAt, includePost, remoteId, replyKind } from './conversation';
 
 import {
@@ -404,19 +404,13 @@ export async function look(
     return packet(rows);
   }
   const get = await reader(account);
-  const cache = new Map<string, Promise<string>>();
-  const reference = (kind: string, id: unknown) => {
-    const remote = remoteId(id);
-    const k = kind + ':' + remote;
-    const saved =
-      cache.get(k) ?? saveRef(env.DB, owner, account.id, account.instance, kind, remote);
-    cache.set(k, saved);
-    return saved;
-  };
+  const { reference, prime } = referencer(env.DB, owner, account.id, account.instance);
   const sourceLabel = { via: account.label, instance: account.instance };
   const r = {
     get,
     reference,
+    prime,
+    debug: env.DEBUG === 'true',
     key,
     grant,
     owner,
@@ -681,6 +675,7 @@ export async function look(
           offset: String(offset),
         }),
       ).slice(0, 10);
+      if (!links) await prime(page.flatMap(statusRefs));
       if (coverage) coverage['scanned'] = page.length;
       for (const [i, raw] of page.entries()) {
         const v = object(raw);
@@ -794,6 +789,7 @@ export async function look(
       ),
       seen = new Set<string>();
     if (coverage) coverage['scanned'] = page.length;
+    await prime(page.slice(0, 10).flatMap(statusRefs));
     let last = '',
       overflow = false;
     for (const v of page.slice(0, 10)) {
@@ -829,6 +825,7 @@ export async function look(
     const start = anchor ? posts.findIndex((p) => p['id'] === anchor) + 1 : 0;
     if (anchor && !start) throw new Refusal('invalid_cursor');
     let delivered = '';
+    await prime(posts.slice(start, start + 20).flatMap(statusRefs));
     for (const post of posts.slice(start)) {
       if (!inWindow(post, opts)) continue;
       // The requested post was opened on purpose. Around it, owner filters
@@ -910,6 +907,7 @@ export async function look(
         .map((v) => ({ group, v })),
     );
     if (coverage) coverage['scanned'] = matches.length;
+    await prime(matches.flatMap(({ group, v }) => (group === 'statuses' ? statusRefs(v) : [])));
     for (const [i, { group, v }] of matches.entries()) {
       if (i < offset % 30 || !inWindow(v, opts)) continue;
       if (author && object(object(v)['account'])['id'] !== bound?.remote_id) continue;

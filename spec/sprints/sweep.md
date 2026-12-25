@@ -60,6 +60,15 @@ justified anger from bait, so the agent decides.
 Heated posts never share a page with the rest and never appear on page one. An
 agent reads a whole page, so moving something lower on the page does nothing.
 
+## Speed
+
+Mastodon's response time dominates. Feed pages, the owner's habits, mutual
+checks and thread checks overlap where they do not depend on each other, with at
+most four requests in flight. The refs of a page are saved in one statement.
+With `DEBUG` on, coverage has a `timing` object: `feeds_ms` for sampling,
+`checks_ms` for mutual and thread checks, `slowest_call_ms`, `oversized_retries`
+and `page_ms` for saving and rendering.
+
 ## Snapshots
 
 The order is saved in D1 for an hour: status IDs, reason codes, tone, boost
