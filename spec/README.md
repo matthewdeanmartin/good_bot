@@ -247,7 +247,7 @@ text plus structured content, fit the budgets, and fence untrusted text.
 | `shift(ack?)` | n/a | **Call first.** Per-account counts, top items across accounts, watch hits, proposal results, a **memory brief** (VIPs active today, due reminders), `next_wake_hint` |
 | `item(ref)` | n/a | Full detail of one item, including full DM text |
 | `digest(sources?, via?, since?, until?, cursor?)` | Up to three feeds | Sampled stories clustered by thread, preview URL or tag |
-| `sweep(sources?, mode?, via?, since?, until?, cursor?)` | Up to five feeds. `mix`, `social`, `discussion`, `gems`, `interests` or `top` | A ranked shortlist of up to 50 with reasons and tone. See [sweep](sprints/sweep.md). |
+| `sweep(sources?, mode?, via?, since?, until?, exclude_withheld?, cursor?)` | Up to five feeds. `mix`, `social`, `discussion`, `gems`, `interests` or `top` | A ranked shortlist of up to 50 with reasons and tone. See [sweep](sprints/sweep.md). |
 | `discussions(source?, via?, sort?, since?, until?, cursor?)` | recent or participants | Active conversations with status refs and observed counts |
 | `review_people(refs, via?, cursor?)` | Account refs | Profiles, relationships and posting samples |
 | `research(refs, via?, cursor?)` | Status refs | Excerpts and context grouped by discussion |

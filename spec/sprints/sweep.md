@@ -40,6 +40,12 @@ Recent correspondents come from the inbox poll and cost no request. Relationship
 checks cover at most 120 authors already in the pool, strongest posts first.
 `some_authors_unchecked` reports the rest.
 
+## Rows
+
+Previews are 250 characters in any script. Withheld posts keep their places by
+default. With `exclude_withheld` they leave the pool before ranking, so readable
+posts fill the shortlist at no extra cost to the server.
+
 ## Tone
 
 Fixed rules in `worker/src/mcp/tone.ts`, adapted from Mawkingbird's Calm mode.

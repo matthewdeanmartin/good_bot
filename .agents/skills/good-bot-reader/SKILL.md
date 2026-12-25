@@ -125,6 +125,8 @@ with `read` on `post:<ref>` or `thread` instead of trusting the order.
    distinct people, not replies. `gems` finds quiet authors and ignores
    popularity. `interests` uses bookmarks, favourites, followed hashtags
    and overlap between sources. `top` is likes and boosts.
+   Add `exclude_withheld:true` when covered posts are no use, as in a digest.
+   Their places go to readable posts. `withheld_excluded` counts them.
 4. Page with the cursor and the same arguments. The order is saved for an hour,
    so pages never reshuffle. After `cursor_expired`, start again.
 
@@ -149,6 +151,9 @@ A sweep costs up to 30 requests, and repeating it within 15 minutes returns
 the saved result. Never loop over modes to be thorough. When
 `every_post_scanned` is false, say it was a sample and give `from` and `to`.
 For fuller coverage of a busy feed, sweep a shorter window with `since`.
+Mastodon keeps about 800 posts in Home and in each list, so a busy Home may
+reach back only hours whatever `since` says. Lists of quieter people reach
+further. Report the `from` you got, not the window you asked for.
 
 `mostly_quoted` means more people quoted a post than liked it, which is often
 criticism. `read` on `quotes:<ref>` shows what they said.

@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read trending posts and links, who is discussing a link, quotes of a post, favourites and list members in Good Bot 0.15.0.
 - Reconnect a Mastodon account in place, keeping its settings, inbox and reviews.
 - Ask for counts, link previews, edit times and poll votes with verbose.
+- Leave withheld posts out of a sweep with exclude_withheld, and preview 250 characters in any script, in Good Bot 0.15.1.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.

@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4727`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4728`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -211,7 +211,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Search the selected instance for accounts, hashtags and indexed statuses.",
+      "description": "Search one instance for accounts, hashtags and indexed posts.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -272,7 +272,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Report version, build and features.",
+      "description": "Version, build, features.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
@@ -454,7 +454,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Compare account refs, relationships and sample posts.",
+      "description": "Compare accounts, relationships and sample posts.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -499,7 +499,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Expand status refs with parent context, grouped by thread.",
+      "description": "Status refs with parent context, by thread.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -544,12 +544,15 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Find the good stuff: ranked, varied shortlist from up to five read sources, with reasons. Angry posts last.",
+      "description": "Find the good stuff: varied shortlist from up to five read sources, with reasons. Angry posts last.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "cursor": {
             "type": "string",
+          },
+          "exclude_withheld": {
+            "type": "boolean",
           },
           "mode": {
             "enum": [

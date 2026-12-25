@@ -131,13 +131,20 @@ beforeEach(async () => {
 });
 async function run(
   mode: Mode = 'mix',
-  o: { sources?: string[]; cursor?: string | undefined; since?: string; until?: string } = {},
+  o: {
+    sources?: string[];
+    cursor?: string | undefined;
+    since?: string;
+    until?: string;
+    exclude?: boolean;
+  } = {},
 ) {
   const sources = o.sources ?? ['home'];
   const window = { since: o.since, until: o.until };
   const scope = ['owner', mode, ...sources, o.since ?? '', o.until ?? ''];
   const own = new Set(['person1@social.example']);
-  const result = await sweep(r, sources, mode, window, own, scope, o.cursor);
+  if (o.exclude) scope.push('exclude_withheld');
+  const result = await sweep(r, sources, mode, window, own, scope, o.cursor, o.exclude);
   expect(result).not.toHaveProperty('structuredContent');
   expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(8192);
   return JSON.parse(result.content[0]!.text) as Page;
@@ -306,6 +313,37 @@ it('keeps a warning that only the boost carried, on every page and from any sour
     });
     expect(page.rows.filter((row) => row['media'] === 'filtered')).toHaveLength(1);
   }
+});
+it('gives the places of withheld posts to readable ones on request', async () => {
+  const covered = Array.from({ length: 30 }, (_, i) =>
+    status(i / 10, String(100 + i), { spoiler_text: 'food', favourites_count: 500 }),
+  );
+  const open = Array.from({ length: 60 }, (_, i) => status(4 + i / 10, String(200 + i)));
+  feeds[home] = [...covered, ...open];
+  const count = async (exclude: boolean) => {
+    const pages = await all('top', { exclude });
+    const rows = pages.flatMap((p) => p.rows);
+    return [rows.length, rows.filter((row) => row['withheld']).length];
+  };
+  expect(await count(false)).toEqual([50, 30]);
+  expect(await count(true)).toEqual([50, 0]);
+  expect((await run('top', { exclude: true })).coverage).toMatchObject({
+    unique_originals: 90,
+    withheld_excluded: 30,
+  });
+  expect((await run('top')).coverage).not.toHaveProperty('withheld_excluded');
+});
+it('previews 250 characters in any script', async () => {
+  feeds[home] = ['a', '日', '🌻'].map((c, i) =>
+    status(i + 1, String(100 + i), { content: '<p>' + c.repeat(400) + '</p>' }),
+  );
+  feeds[home].push(status(5, '110', { content: 'Short and complete, nothing cut from the end' }));
+  const lengths = (await run('gems')).rows.map((row) => {
+    const { untrusted } = row['text'] as { untrusted: string };
+    return [Array.from(untrusted).length, untrusted.endsWith('…')];
+  });
+  expect(lengths.filter(([n]) => n === 250)).toHaveLength(3);
+  expect(lengths.filter(([, cut]) => !cut)).toEqual([[44, false]]);
 });
 it('tells sparse sources from outranked ones and dates a boosted old post', async () => {
   const old = status(24 * 365, '50', { visibility: 'unlisted', favourites_count: 90 });

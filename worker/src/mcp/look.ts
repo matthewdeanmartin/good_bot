@@ -97,6 +97,7 @@ const schemas = {
     ...dates,
     sources: z.array(sourceSchema).min(1).max(5).optional(),
     mode: z.enum(modes).optional(),
+    exclude_withheld: z.boolean().optional(),
   }),
 };
 type Name = keyof typeof schemas;
@@ -112,17 +113,17 @@ const descriptions: Record<Name, string> = {
   discussions: 'Active threads in a feed by latest reply or participants.',
   digest: 'Cluster stories from up to three sources. Default home.',
   discover: 'Suggest people from home, tag:name, thread:ref or account:ref. Opt-in.',
-  review_people: 'Compare account refs, relationships and sample posts.',
-  research: 'Expand status refs with parent context, grouped by thread.',
+  review_people: 'Compare accounts, relationships and sample posts.',
+  research: 'Status refs with parent context, by thread.',
   sweep:
-    'Find the good stuff: ranked, varied shortlist from up to five read sources, with reasons. Angry posts last.',
+    'Find the good stuff: varied shortlist from up to five read sources, with reasons. Angry posts last.',
   accounts: 'List owned accounts by label. Pass cursor for more.',
   read: 'Read home, lists, bookmarks, favourites, trending, trending_links, follows, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. Repeat filters with cursor.',
   thread:
     'Read a discussion or connected author posts (mode=self). Repeat ref and mode with cursor.',
   who: 'Profile and relationships including pending requests.',
-  search: 'Search the selected instance for accounts, hashtags and indexed statuses.',
-  version: 'Report version, build and features.',
+  search: 'Search one instance for accounts, hashtags and indexed posts.',
+  version: 'Version, build, features.',
 };
 export const catalogue = Object.entries(schemas).map(([name, schema]) => ({
   name,
@@ -448,7 +449,9 @@ export async function look(
         throw new Refusal('invalid_arguments');
       const own = new Set(accounts.map((a) => a.handle.toLowerCase()));
       const mode = (args['mode'] ?? 'mix') as Mode;
-      return sweep(r, sources, mode, opts, own, scope, args['cursor']);
+      const exclude = fields['exclude_withheld'] === true;
+      if (exclude) scope.push('exclude_withheld');
+      return sweep(r, sources, mode, opts, own, scope, args['cursor'], exclude);
     }
     if (name === 'digest' || name === 'discussions')
       return stories(

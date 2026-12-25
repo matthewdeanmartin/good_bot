@@ -283,6 +283,12 @@ it('sweeps through the endpoint in one text copy and rejects unsuitable sources'
   );
   for (const sources of [['home', 'home'], ['thread:r_0000000000000000'], []])
     expect((await run({ sources })).isError).toBe(true);
+  other.spoiler_text = 'food';
+  expect((await run({ mode: 'top', exclude_withheld: true })).page).toMatchObject({
+    rows: [],
+    coverage: { withheld_excluded: 1 },
+  });
+  other.spoiler_text = '';
   expect((await run({ sources: ['follows'] })).page.error).toBe('invalid_arguments');
   expect((await run({})).page.rows.length).toBeGreaterThan(0);
 });
@@ -1544,7 +1550,7 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.15.0',
+        version: '0.15.1',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;
