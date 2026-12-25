@@ -13,6 +13,8 @@ import { parseInstance } from './instance';
 import { codeChallenge, randomString } from './pkce';
 
 export interface ConnectForm {
+  /** Replace the token of this enrolled account instead of adding one. */
+  reconnect?: string;
   label: string;
   purpose: string;
   capabilities: Capability[];

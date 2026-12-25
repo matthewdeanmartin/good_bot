@@ -14,7 +14,7 @@ response and real results.
 | Tool catalogue per connection (names, descriptions, schemas, annotations) | ≤ 2,000 tokens, or ≤ 3,400 on the managed endpoint, which lists every role's tools. Measure the combination too when the owner enables more than one connection. |
 | Default result | ≤ 10 rows, ≤ 4 KiB serialized, including the structured copy and the text copy |
 | `sweep` page | ≤ 20 rows, ≤ 8 KiB. One text copy with no structured copy, which would halve the shortlist. |
-| Mastodon requests per `sweep` | ≤ 30. ≤ 10 feed pages of 40, 3 relationship batches, 1 page of the owner's own posts, 2 interest lookups and 10 threads. Stop early on a 429 or a nearly spent rate limit. Later pages cost 1. |
+| Mastodon requests per `sweep` | ≤ 30. ≤ 10 feed pages of 40, 3 relationship batches, 1 page of the owner's own posts, 3 interest lookups and 10 threads. Stop early on a 429 or a nearly spent rate limit. Later pages cost 1. |
 | Hard maximum result | 8 KiB. Drop whole rows, never a content warning, source label or truncation notice. |
 | `shift` packet | ≤ 8 KiB with 20 accounts. Measured with a 20-account fixture. |
 | Calls per normal shift | `shift` + a handful of `item`s. Dot should never page through raw notifications. |

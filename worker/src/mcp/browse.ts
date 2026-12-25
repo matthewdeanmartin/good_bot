@@ -42,8 +42,12 @@ export interface Reader {
   key: string;
   grant: string;
   now: number;
+  scopes: ReadonlySet<string>;
 }
 const listRef = /^list:(r_[A-Za-z0-9_-]{16})$/;
+/** Paged by an ID that is not a status ID, so only the Link header can continue. */
+export const pagedByLink = (source: string) =>
+  source === 'bookmarks' || source === 'favourites' || source.startsWith('quotes:');
 export async function resolve(r: Reader, ref: string, kind: string) {
   const bound = await loadRef(r.db, r.owner, ref, kind);
   if (bound.account !== r.account || bound.instance !== r.instance)
@@ -53,6 +57,13 @@ export async function resolve(r: Reader, ref: string, kind: string) {
 export async function feedPath(r: Reader, source: string, params: Record<string, string>) {
   if (source === 'home') return '/api/v1/timelines/home';
   if (source === 'bookmarks') return '/api/v1/bookmarks';
+  if (source === 'favourites') return '/api/v1/favourites';
+  if (source.startsWith('quotes:'))
+    return '/api/v1/statuses/' + (await resolve(r, source.slice(7), 'status')) + '/quotes';
+  if (source.startsWith('link:')) {
+    params['url'] = await resolve(r, source.slice(5), 'link');
+    return '/api/v1/timelines/link';
+  }
   if (source === 'local') {
     params['local'] = 'true';
     return '/api/v1/timelines/public';

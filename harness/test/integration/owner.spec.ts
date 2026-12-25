@@ -75,7 +75,7 @@ async function pkceToken(origin: string, username: string, scopes: string) {
 }
 
 const READ =
-  'read:accounts read:statuses read:notifications read:lists read:follows read:bookmarks read:search read:mutes read:blocks';
+  'read:accounts read:statuses read:notifications read:lists read:follows read:bookmarks read:search read:mutes read:blocks read:favourites';
 
 describe('sprint 02: owner identity and connecting accounts (real Worker + mocks)', () => {
   let session = '';
@@ -290,7 +290,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     ]);
     const serverInfo = await client.callTool({ name: 'server_info', arguments: {} });
     expect(serverInfo.structuredContent).toMatchObject({
-      rows: [{ connection: 'look', version: '0.14.2', endpoint: '/mcp/look' }],
+      rows: [{ connection: 'look', version: '0.15.0', endpoint: '/mcp/look' }],
     });
     const release = await client.callTool({ name: 'version', arguments: {} });
     expect(release.structuredContent).toMatchObject({

@@ -43,7 +43,7 @@ tokens first touch storage, so encryption at rest ships now, not later.
 
 | Capability | Scopes |
 |---|---|
-| read (always) | `read:accounts read:statuses read:notifications read:lists read:follows read:bookmarks read:search read:mutes read:blocks` |
+| read (always) | `read:accounts read:statuses read:notifications read:lists read:follows read:bookmarks read:search read:mutes read:blocks`, plus optional `read:favourites` (D37) |
 | mutes/blocks | `write:mutes write:blocks` |
 | favourites | `write:favourites` |
 | follows | `write:follows` |

@@ -24,7 +24,7 @@ let serial = 0;
 const person = (id: string) => ({ id, acct: 'person' + id });
 /** A status the way Mastodon numbers it: milliseconds, then 16 low bits. */
 function status(hoursAgo: number, author: string, extra: Record<string, unknown> = {}): Status {
-  const ms = start - hoursAgo * HOUR;
+  const ms = Math.round(start - hoursAgo * HOUR);
   return {
     id: ((BigInt(ms) << 16n) + BigInt(++serial % 65536)).toString(),
     created_at: new Date(ms).toISOString(),
@@ -122,6 +122,7 @@ beforeEach(async () => {
     via: 'me',
     key: env.TOKEN_MASTER_KEY,
     grant: 'g',
+    scopes: new Set(scopesFor([])),
     get now() {
       return clock;
     },
@@ -190,7 +191,7 @@ it('turns one busy feed into a varied shortlist without reading all of it', asyn
   expect(texts(first).join()).toContain('GOOD');
   expect(find('GOOD')[0]).toMatchObject({
     why: expect.arrayContaining(['mutual']) as unknown,
-    counts: [60, 20, 0],
+    counts: [60, 20, 0, 0],
     tone: 'calm',
   });
   const read = calls.filter((u) => u.pathname === home).flatMap((u) => timeline(feeds[home]!, u));
@@ -336,11 +337,13 @@ it('ranks each mode on its own evidence', async () => {
     replies_count: 50,
     content: 'MONOLOGUE thread by one person',
   });
+  const liked = status(8, '46', { content: 'From someone the owner has liked before' });
   const linked = status(4, '42', { card: { url: 'https://news.example/a' } });
   const tagged = status(5, '43', { tags: [{ name: 'SQLite' }] });
   const both = status(6, '44');
   const friend = status(7, '7');
-  feeds[home] = [asked, monologue, linked, tagged, both, friend];
+  feeds[home] = [asked, monologue, linked, tagged, both, friend, liked];
+  feeds['/api/v1/favourites'] = [status(700, '46')];
   feeds['/api/v1/timelines/list/8'] = [both];
   feeds['/api/v1/bookmarks'] = [status(900, '45', { card: { url: 'https://news.example/a' } })];
   const base = respond;
@@ -372,6 +375,7 @@ it('ranks each mode on its own evidence', async () => {
   expect(await why('interests', ['home', 'list:Friends'])).toEqual([
     ['saved_link'],
     ['in_sources:2'],
+    ['liked_author'],
     ['followed_tag'],
   ]);
   expect((await why('top'))[0]).toContain('popular');
@@ -420,6 +424,27 @@ it('pages in order when IDs carry no time, and shrinks oversized pages', async (
   }));
   clock += 1000;
   expect((await run('gems')).coverage).toMatchObject({ scanned: 200, every_post_scanned: false });
+});
+it('fetches far apart points together, a few at a time, and works without favourites access', async () => {
+  feeds[home] = Array.from({ length: 800 }, (_, i) => status(i / 34, String(100 + (i % 300))));
+  let open = 0,
+    most = 0;
+  const get = r.get;
+  r.get = async (...args) => {
+    most = Math.max(most, ++open);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    try {
+      return await get(...args);
+    } finally {
+      open--;
+    }
+  };
+  r.scopes = new Set(['read:statuses']);
+  const page = await run('mix');
+  expect(most).toBe(4);
+  expect(page.coverage).toMatchObject({ scanned: 400, unique_originals: 400 });
+  expect(page.coverage.gaps).toContain('favourites_need_reconnect');
+  expect(calls.some((u) => u.pathname === '/api/v1/favourites')).toBe(false);
 });
 it('stops when the server asks, keeps what it has and names what is missing', async () => {
   feeds[home] = Array.from({ length: 30 }, (_, i) =>

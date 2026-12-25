@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Find worthwhile posts with sweep, a ranked and varied shortlist from up to five feeds with reasons, tone hints and stable pages, in Good Bot 0.14.0.
 - List the readable Mastodon lists on every account and read them by reference.
 - Sweep reports coverage for each source, when a boost reached the feed and each post's visibility, in Good Bot 0.14.2.
+- Read trending posts and links, who is discussing a link, quotes of a post, favourites and list members in Good Bot 0.15.0.
+- Reconnect a Mastodon account in place, keeping its settings, inbox and reviews.
+- Ask for counts, link previews, edit times and poll votes with verbose.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.
@@ -66,3 +69,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Digest and discussions keep one saved order across pages, and a digest no longer merges every post that shares a hashtag.
 - Feeds, searches and digests show a content warning without the text behind it. Open the post to read it.
 - Social sweeps favour the people the owner replies to, in Good Bot 0.14.1.
+- Sweeps learn from favourites on accounts connected or reconnected from this version, count quotes and fetch busy feeds faster.

@@ -16,6 +16,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   scopes_unverifiable:
     'That instance cannot say what good_bot would be allowed to do (it needs Mastodon 4.3 or newer). Nothing was saved.',
   already_connected: 'That account is already connected.',
+  different_account:
+    'You signed in as a different Mastodon account. Nothing was changed. Sign out on that instance, then reconnect again.',
   label_taken: 'Another account already uses that label.',
   not_a_local_account: 'That is not an account on this instance.',
   upstream_unauthorized: 'The instance did not accept the token.',
@@ -145,6 +147,7 @@ export class CallbackPage implements OnInit {
           capabilities: done.connect.capabilities,
           client_id: done.client.client_id,
           client_secret: done.client.client_secret,
+          ...(done.connect.reconnect ? { reconnect: done.connect.reconnect } : {}),
         });
       }
       const pending = this.browser.session.getItem('pending_mcp');

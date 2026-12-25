@@ -620,6 +620,25 @@ describe('AccountsPage', () => {
     });
   });
 
+  it('reconnects an account in place and says why it helps', async () => {
+    const a = account({ capabilities: ['lists'], scopes_granted: ['read:statuses'] });
+    api['listAccounts']?.mockResolvedValue([
+      a,
+      account({ id: 'a2', scopes_granted: ['read:favourites'] }),
+    ]);
+    const f = await render();
+    const rows = (f.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('tbody tr');
+    expect(text(rows[0]!)).toContain('learn from your favourites');
+    expect(text(rows[1]!)).not.toContain('learn from your favourites');
+    await f.componentInstance.reconnect(a);
+    expect(oauth['beginConnect']).toHaveBeenCalledWith(a.instance, {
+      label: a.label,
+      purpose: a.purpose,
+      capabilities: ['lists'],
+      reconnect: a.id,
+    });
+  });
+
   it('explains each account permission without changing it', async () => {
     const f = await render();
     const el = f.nativeElement as HTMLElement;
@@ -703,6 +722,7 @@ describe('AccountsPage', () => {
     const verify = vi.spyOn(page, 'verify').mockResolvedValue();
     const revoke = vi.spyOn(page, 'revoke').mockResolvedValue();
     const purge = vi.spyOn(page, 'purge').mockResolvedValue();
+    const reconnect = vi.spyOn(page, 'reconnect').mockResolvedValue();
     const connect = vi.spyOn(page, 'connect').mockResolvedValue();
     const firstRow = el.querySelector<HTMLElement>('tbody tr')!;
     const [approver, courier, discovery, secondary] = Array.from(
@@ -722,7 +742,9 @@ describe('AccountsPage', () => {
     buttons.forEach((b) => {
       b.click();
     });
-    expect([verify, revoke, purge].map((s) => s.mock.calls.length)).toEqual([1, 1, 1]);
+    expect([verify, revoke, reconnect, purge].map((s) => s.mock.calls.length)).toEqual([
+      1, 1, 1, 1,
+    ]);
     const cap = el.querySelector<HTMLInputElement>('fieldset input')!;
     cap.dispatchEvent(new Event('change'));
     await f.whenStable();

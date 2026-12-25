@@ -17,6 +17,10 @@ read about half of a completely full feed, and a single post nobody shared can
 fall between pages. `every_post_scanned` reports this. A shorter window or fewer
 sources gives fuller coverage.
 
+On a busy feed those points are fetched together, with at most four requests in
+flight. On a quiet one pages are joined end to end instead, so nothing is
+skipped.
+
 Merge boosts into the original and remember who shared it. Mastodon itself folds
 recent repeat boosts in Home, so `boosted_by` is a lower bound. Skip the owner's
 own posts. Show at most two posts per author and one per conversation.
@@ -28,7 +32,7 @@ own posts. Show at most two posts per author and one per conversation.
 | `social` | People the owner replies to (last 40 own posts, private ones ignored), people who replied to or mentioned the owner in 90 days, mutuals, posts shared by several people |
 | `discussion` | At least three distinct participants, checked against the thread for up to ten posts |
 | `gems` | Authors with one or two posts in the pool, taken in turn from six parts of the window. Popularity is ignored. |
-| `interests` | Bookmarked authors and links, followed hashtags, presence in several sources |
+| `interests` | Bookmarked authors and links, favourited authors (last 40), followed hashtags, presence in several sources |
 | `top` | (likes + 1) × (boosts + 1) × √(replies + 1), at least one like |
 | `mix` | One from each in turn |
 
@@ -42,7 +46,8 @@ Fixed rules in `worker/src/mcp/tone.ts`, adapted from Mawkingbird's Calm mode.
 Swearing alone and content warnings are not hostility here. A ratio (many
 replies, few likes) is only `mixed` until the replies are read, because a
 friendly question has the same shape. Angry replies, hostile wording or a
-hostile quote post make it `heated`. The word list is English. Other languages
+hostile quote post make it `heated`. Five or more quotes that outnumber likes
+and boosts make it at least `mixed`. The word list is English. Other languages
 are `unknown` unless the replies say otherwise. The rules cannot separate
 justified anger from bait, so the agent decides.
 

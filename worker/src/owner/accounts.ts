@@ -124,6 +124,52 @@ export async function insertAccount(
   return view(created);
 }
 
+/**
+ * Swap in a new token for an account that is already enrolled, keeping its
+ * label, settings, inbox and reviews. Null when `id` is a different identity.
+ */
+export async function replaceCredentials(
+  db: D1Database,
+  master: CryptoKey,
+  id: string,
+  a: Omit<NewAccount, 'label' | 'purpose'>,
+  now: number,
+): Promise<AccountView | null> {
+  const token = await seal(master, aad(a.owner, id, 'token'), a.token);
+  const secret =
+    a.client === null
+      ? null
+      : await seal(master, aad(a.owner, id, 'client_secret'), a.client.clientSecret);
+  const [updated] = await db.batch([
+    db
+      .prepare(
+        `UPDATE owned_accounts SET token_sealed=?5,client_id=?6,client_secret_sealed=?7,capabilities=?8,
+           scopes_granted=?9,handle=?10,status='active',health='ok',updated_at=?11,last_verified_at=?11
+         WHERE owner=?1 AND id=?2 AND instance=?3 AND account_id=?4`,
+      )
+      .bind(
+        a.owner,
+        id,
+        a.instance,
+        a.accountId,
+        token,
+        a.client?.clientId ?? null,
+        secret,
+        JSON.stringify(a.capabilities),
+        a.scopesGranted.join(' '),
+        a.handle,
+        now,
+      ),
+    // The old token's backoff says nothing about the new one.
+    db
+      .prepare(
+        'DELETE FROM account_health WHERE owner=?1 AND account=?2 AND EXISTS(SELECT 1 FROM owned_accounts WHERE owner=?1 AND id=?2 AND instance=?3 AND account_id=?4)',
+      )
+      .bind(a.owner, id, a.instance, a.accountId),
+  ]);
+  return updated?.meta.changes ? getAccount(db, a.owner, id) : null;
+}
+
 async function getRow(db: D1Database, owner: string, id: string): Promise<Row | null> {
   return db
     .prepare(`SELECT * FROM owned_accounts WHERE owner = ?1 AND id = ?2`)

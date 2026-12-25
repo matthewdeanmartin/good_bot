@@ -22,6 +22,7 @@ export const READ_SCOPES = [
   'read:search',
   'read:mutes',
   'read:blocks',
+  'read:favourites',
 ] as const;
 
 /** Signing in only needs to prove who you are. */

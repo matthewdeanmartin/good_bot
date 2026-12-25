@@ -240,7 +240,7 @@ text plus structured content, fit the budgets, and fence untrusted text.
 | `accounts(cursor?)` | Optional signed continuation | Owned accounts in label order. Enrollment has no fixed account count. Each response fits the tool budget. |
 | `server_info()` | All connections | Environment, endpoint, Worker release, build ID and time, supported protocols, live tool names |
 | `version()` | n/a | Current release, environment, build ID, build time and features |
-| `read(source, via?, cursor?, replies?, boosts?, since?, until?)` | `home`, `lists`, `list:<name>`, `list:<ref>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows`, `post:<ref>`, `rest:<ref>`, `full:<ref>` | Up to 10 posts with reply and boost filters, up to four bookmarks per page or up to five follow events newest first |
+| `read(source, via?, cursor?, replies?, boosts?, since?, until?, verbose?)` | `home`, `lists`, `list:<name>`, `list:<ref>`, `members:<ref>`, `favourites`, `trending`, `trending_links`, `link:<ref>`, `quotes:<ref>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows`, `post:<ref>`, `rest:<ref>`, `full:<ref>` | Up to 10 posts with reply and boost filters, up to four bookmarks per page or up to five follow events newest first |
 | `thread(ref, via?, mode?, cursor?, since?, until?)` | `conversation` (default) or `self` | Paged, parent-linked posts with focus and owned-account markers |
 | `who(ref_or_handle, via?)` | n/a | Profile summary, relationship to each owned account, memory entry, `#nobot` flag |
 | `search(q, kind?, via?, author?, since?, until?, cursor?)` | n/a | Accounts, tags and posts as that instance sees them. Full-text post search covers only what the instance indexes (opted-in posts). |
@@ -311,6 +311,8 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D34 | [Courier trust](secretary_courier_use_cases.md) on /mcp/look requires the Courier role, a ready, unpaused courier and confirmed active linked accounts with courier_ok. Read only their incoming status. Accept one pending request after explicit owner instruction and separate write:follows opt-in. Reject outside recipients, stale pins, missing request evidence and identity drift. Never initiate follows or alter messaging eligibility. The legacy audience is unchanged. |
 | D35 | [Sweep](sprints/sweep.md) ranks a bounded sample on Look with fixed rules and no model (D9). At most 30 Mastodon requests, usually far fewer. Never enumerate followers. Angry posts are labelled and moved after page one, not hidden. |
 | D36 | Mastodon returns posts matching a `hide` filter and leaves hiding to the client. Good Bot applies each account's own filters, in the contexts the owner chose, wherever it shows posts. Feeds withhold text behind a `warn` filter or content warning. Opening one post by ref shows it. |
+| D37 | `read:favourites` is requested with the other read scopes but optional, so accounts connected earlier keep working. Reconnect replaces a token in place for the same Mastodon account ID and keeps its history. Another identity is refused. |
+| D38 | Trending is read separately and never feeds `sweep` or `digest`. Mastodon's follow suggestions and familiar followers are not used. Per-post extras require `verbose`, because tokens cost the owner money. |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

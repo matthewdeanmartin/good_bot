@@ -14,6 +14,7 @@ import {
   approverHandles,
   credentials,
   findDuplicate,
+  replaceCredentials,
   getAccount,
   insertAccount,
   listAccounts,
@@ -225,6 +226,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
         capabilities: { field: listOf(isCapability, 4), required: true },
         client_id: { field: text(1, 256), required: false },
         client_secret: { field: text(1, 256), required: false },
+        reconnect: { field: text(1, 64), required: false },
       },
       await jsonBody(c.req.raw),
     );
@@ -255,6 +257,39 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
     const check = checkScopes(scopes, capabilities);
     if (!check.ok) return c.json({ error: check.reason, scopes: check.scopes }, 400);
 
+    const identity = {
+      owner: OWNER_ID,
+      instance: instance.host,
+      accountId: account.id,
+      handle: `${account.username}@${instance.host}`.toLowerCase(),
+      actorUri: account.uri,
+      capabilities,
+      scopesGranted: [...scopes].sort(),
+      token,
+      client:
+        v.client_id !== undefined && v.client_secret !== undefined
+          ? { clientId: v.client_id, clientSecret: v.client_secret }
+          : null,
+    };
+    if (v.reconnect !== undefined) {
+      const master = c.var.config.masterKey;
+      const old = await credentials(c.env.DB, master, OWNER_ID, v.reconnect);
+      const at = deps.now();
+      const updated = await replaceCredentials(c.env.DB, master, v.reconnect, identity, at);
+      if (updated === null) return fail(409, 'different_account');
+      // Mastodon can hand back the same token. Never revoke the one now in use.
+      if (old?.client && old.token !== token)
+        await revokeToken(deps.fetch, instance.baseUrl, old.client, old.token);
+      await audit(c.env.DB, at, {
+        owner: OWNER_ID,
+        actor: `owner:${c.var.session.handle}`,
+        action: 'account.reconnect',
+        target: updated.id,
+        outcome: 'ok',
+      });
+      return c.json({ account: updated });
+    }
+
     const label = v.label ?? '';
     const dup = await findDuplicate(c.env.DB, OWNER_ID, instance.host, account.id, label);
     if (dup !== null) return fail(409, dup);
@@ -264,20 +299,9 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
       c.env.DB,
       c.var.config.masterKey,
       {
-        owner: OWNER_ID,
-        instance: instance.host,
-        accountId: account.id,
-        handle: `${account.username}@${instance.host}`.toLowerCase(),
-        actorUri: account.uri,
+        ...identity,
         label,
         purpose: v.purpose ?? '',
-        capabilities,
-        scopesGranted: [...scopes].sort(),
-        token,
-        client:
-          v.client_id !== undefined && v.client_secret !== undefined
-            ? { clientId: v.client_id, clientSecret: v.client_secret }
-            : null,
       },
       now,
     );

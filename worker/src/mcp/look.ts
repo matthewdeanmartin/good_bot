@@ -11,11 +11,20 @@ import type { Row } from './format';
 import { cursor, saveRef, loadRef } from './refs';
 import { conversation, createdAt, includePost, remoteId, replyKind } from './conversation';
 
-import { feedPath, inWindow, pageLink, position, resolve, windowScope } from './browse';
+import {
+  feedPath,
+  inWindow,
+  pagedByLink,
+  pageLink,
+  position,
+  resolve,
+  windowScope,
+} from './browse';
 import { match, sourceContext, withheld } from './filters';
 import type { Context } from './filters';
 import { sample, stories } from './stories';
 import { modes, sweep } from './sweep';
+import { counts } from './tone';
 import type { Mode } from './sweep';
 import { checkBatch, people, research } from './review';
 const continuation = z
@@ -49,6 +58,7 @@ const schemas = {
     cursor: continuation,
     replies: z.enum(['all', 'self', 'none']).optional(),
     boosts: z.enum(['include', 'exclude']).optional(),
+    verbose: z.boolean().optional(),
   }),
   thread: z.strictObject({
     ref,
@@ -56,6 +66,7 @@ const schemas = {
     via,
     cursor: continuation,
     mode: z.enum(['conversation', 'self']).optional(),
+    verbose: z.boolean().optional(),
   }),
   who: z.strictObject({ ref_or_handle: z.string().min(1).max(260), via }),
   search: z.strictObject({
@@ -89,16 +100,24 @@ const schemas = {
   }),
 };
 type Name = keyof typeof schemas;
+/** What the ref in a source such as `list:r_...` points at. */
+const refKinds: Partial<Record<string, string>> = {
+  list: 'list',
+  members: 'list',
+  link: 'link',
+  thread: 'status',
+  quotes: 'status',
+};
 const descriptions: Record<Name, string> = {
-  discussions: 'Group active threads by latest reply or participants in a feed.',
-  digest: 'Cluster stories from up to three read sources. Defaults to home.',
+  discussions: 'Active threads in a feed by latest reply or participants.',
+  digest: 'Cluster stories from up to three sources. Default home.',
   discover: 'Suggest people from home, tag:name, thread:ref or account:ref. Opt-in.',
   review_people: 'Compare account refs, relationships and sample posts.',
   research: 'Expand status refs with parent context, grouped by thread.',
   sweep:
-    'Find the good stuff: a varied, ranked shortlist from up to five read sources, with reasons. Angry posts come after page one.',
-  accounts: 'List owned accounts by label. Pass the returned cursor for more.',
-  read: 'Read home, lists (catalogue), bookmarks, follows (newest first), local, tag:name, list:name or list:ref, account:ref or post:ref (600 chars). For more_text use rest:ref or full:ref. replies=self keeps self replies, none hides all. boosts=exclude. Repeat filters with cursor.',
+    'Find the good stuff: ranked, varied shortlist from up to five read sources, with reasons. Angry posts last.',
+  accounts: 'List owned accounts by label. Pass cursor for more.',
+  read: 'Read home, lists, bookmarks, favourites, trending, trending_links, follows, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. Repeat filters with cursor.',
   thread:
     'Read a discussion or connected author posts (mode=self). Repeat ref and mode with cursor.',
   who: 'Profile and relationships including pending requests.',
@@ -148,7 +167,8 @@ export async function look(
   const opts = { since: args['since'], until: args['until'] };
   if (opts.since && opts.until && Date.parse(opts.since) >= Date.parse(opts.until))
     throw new Refusal('invalid_arguments');
-  const fields: Record<string, string | string[] | undefined> = parsed.data;
+  const fields: Record<string, string | string[] | boolean | undefined> = parsed.data;
+  const verbose = fields['verbose'] === true;
   const refs = Array.isArray(fields['refs']) ? fields['refs'] : [];
   const sources = Array.isArray(fields['sources'])
     ? fields['sources']
@@ -179,6 +199,9 @@ export async function look(
           'list_catalogue',
           'owner_filters',
           'sweep',
+          'trending',
+          'favourites',
+          'verbose',
         ],
       },
     ]);
@@ -264,7 +287,7 @@ export async function look(
     throw new Refusal('invalid_arguments');
   // A source that names a ref also names the account it belongs to.
   const scoped = sources
-    .map((s) => /^(account|thread|list):(r_[A-Za-z0-9_-]{16})$/.exec(s))
+    .map((s) => /^(account|thread|list|members|link|quotes):(r_[A-Za-z0-9_-]{16})$/.exec(s))
     .find((m) => m);
   const refKey =
     part?.[2] ??
@@ -278,11 +301,9 @@ export async function look(
         env.DB,
         owner,
         refKey,
-        scoped?.[1] === 'list'
-          ? 'list'
-          : part || name === 'thread' || name === 'research' || scoped?.[1] === 'thread'
-            ? 'status'
-            : 'account',
+        part || name === 'thread' || name === 'research'
+          ? 'status'
+          : (refKinds[scoped?.[1] ?? ''] ?? 'account'),
       )
     : null;
   const viaLabel = args['via'];
@@ -321,6 +342,8 @@ export async function look(
     if (name === 'discover' || name === 'review_people')
       required.push('read:accounts', 'read:follows', 'read:statuses');
     if (sources.includes('bookmarks')) required.push('read:bookmarks');
+    if (sources.includes('favourites')) required.push('read:favourites');
+    if (source.startsWith('members:')) required.push('read:lists');
     if (sources.some((s) => s.startsWith('list:'))) required.push('read:lists');
     if (!instance || !creds || !required.every((scope) => a.scopes_granted?.includes(scope)))
       throw new Refusal('insufficient_scope');
@@ -401,6 +424,7 @@ export async function look(
     instance: account.instance,
     via: account.label,
     now: deps.now(),
+    scopes: new Set(account.scopes_granted),
   };
   if (['digest', 'discussions', 'discover', 'review_people', 'research', 'sweep'].includes(name)) {
     const scope = windowScope(
@@ -417,7 +441,10 @@ export async function look(
       opts,
     );
     if (name === 'sweep') {
-      if (new Set(sources).size !== sources.length || sources.some((s) => s.startsWith('thread:')))
+      if (
+        new Set(sources).size !== sources.length ||
+        sources.some((s) => /^(thread|quotes):/.test(s))
+      )
         throw new Refusal('invalid_arguments');
       const own = new Set(accounts.map((a) => a.handle.toLowerCase()));
       const mode = (args['mode'] ?? 'mix') as Mode;
@@ -456,6 +483,35 @@ export async function look(
         })),
     };
   }
+  // Costs tokens on every row, so only on request.
+  const details = (s: Row, held: boolean): Row => {
+    if (!verbose) return {};
+    const n = counts(s);
+    const card = object(s['card']),
+      poll = object(s['poll']);
+    const edited = createdAt(s['edited_at']);
+    return {
+      counts: [n.likes, n.boosts, n.replies, n.quotes],
+      ...(edited ? { edited_at: edited } : {}),
+      ...(!held && card['url']
+        ? {
+            card: {
+              title: fenced(card['title'], 100),
+              site: fenced(card['provider_name'], 40),
+              url: fenced(card['url'], 300),
+            },
+          }
+        : {}),
+      ...(!held && poll['id']
+        ? {
+            poll_votes: array(poll['options'])
+              .slice(0, 3)
+              .map((o) => object(o)['votes_count'] ?? null),
+            poll_closed: poll['expired'] === true,
+          }
+        : {}),
+    };
+  };
   let hidden = 0;
   const hides = (post: Row, context: Context | null) => {
     const hide = match(post, context).hide;
@@ -473,7 +529,8 @@ export async function look(
     const s = object(raw),
       author = object(s['account']);
     const quoted = object(object(s['quote'])['quoted_status']);
-    const quote = !nested && !held && quoted['id'] ? quoted : null;
+    // Every row of a quotes page would repeat the same quoted post.
+    const quote = !nested && !held && quoted['id'] && !source.startsWith('quotes:') ? quoted : null;
     const quoteHidden = quote && match(quote, context).hide;
     const visibility = s['visibility'];
     if (!['public', 'unlisted', 'private', 'direct'].some((v) => v === visibility))
@@ -506,6 +563,7 @@ export async function look(
         : {
             ...permalink(s, sourceLabel.instance),
             ...(held ?? body(s)),
+            ...(s['reblog'] ? {} : details(s, !!held)),
             ...(!nested && s['reblog']
               ? { boost: await status(s['reblog'], context, held, true) }
               : {}),
@@ -543,6 +601,7 @@ export async function look(
         cw: fenced(post['spoiler_text'], 120),
         ...permalink(post, account.instance),
         ...body(post, selection),
+        ...details(post, false),
       },
     ]);
   }
@@ -554,7 +613,7 @@ export async function look(
     const boosts = args['boosts'] ?? 'include';
     const scope = windowScope([owner, account.id, account.instance, grant, source], opts);
     if (replies !== 'all' || boosts !== 'include') scope.push(replies, boosts);
-    const params: Record<string, string> = { limit: source === 'bookmarks' ? '1' : '10' };
+    const params: Record<string, string> = { limit: pagedByLink(source) ? '1' : '10' };
     if (args['cursor']) {
       const [id = '', sig = ''] = args['cursor'].split('.');
       await cursor(key, scope, id, sig);
@@ -608,13 +667,76 @@ export async function look(
       if (!next && more && more !== params['max_id']) next = await cursor(key, scope, more);
       return packet(rows, truncated, next, undefined, coverage);
     }
+    if (source === 'trending' || source === 'trending_links') {
+      const links = source === 'trending_links';
+      if (links && (args['replies'] || args['boosts'] || opts.since || opts.until))
+        throw new Refusal('invalid_arguments');
+      const offset = Number(params['max_id'] ?? 0);
+      const page = array(
+        await get('/api/v1/trends/' + (links ? 'links' : 'statuses'), {
+          limit: '10',
+          offset: String(offset),
+        }),
+      ).slice(0, 10);
+      if (coverage) coverage['scanned'] = page.length;
+      for (const [i, raw] of page.entries()) {
+        const v = object(raw);
+        const url = v['url'];
+        let row: Row;
+        if (links) {
+          if (typeof url !== 'string' || !/^https?:/.test(url) || url.length > 1000) continue;
+          const recent = array(v['history']).slice(0, 2).map(object);
+          const total = (key: string) =>
+            recent.reduce((sum, day) => sum + (Number(day[key]) || 0), 0);
+          row = {
+            via: account.label,
+            source:
+              'link:' + (await saveRef(env.DB, owner, account.id, account.instance, 'link', url)),
+            title: fenced(v['title'], 120),
+            site: fenced(v['provider_name'], 40),
+            url: fenced(url, 300),
+            summary: fenced(v['description'], 140),
+            posts: total('uses'),
+            people: total('accounts'),
+          };
+        } else {
+          if (!inWindow(v, opts) || !includePost(v, replies, boosts) || hides(v, context)) continue;
+          row = await feed(v, context);
+        }
+        if (!add(row)) {
+          next = await cursor(key, scope, String(offset + i));
+          return packet(rows, true, next, undefined, coverage);
+        }
+      }
+      if (page.length === 10) next = await cursor(key, scope, String(offset + 10));
+      return packet(rows, truncated, next, undefined, coverage);
+    }
+    if (source.startsWith('members:')) {
+      if (args['replies'] || args['boosts'] || opts.since || opts.until)
+        throw new Refusal('invalid_arguments');
+      const list = await resolve(r, source.slice(8), 'list');
+      const page = array(await get('/api/v1/lists/' + list + '/accounts', params)).slice(0, 10);
+      let last = '';
+      for (const raw of page) {
+        const a = object(raw);
+        const member = {
+          ref: await reference('account', a['id']),
+          handle: fenced(a['acct'], 96),
+          name: fenced(a['display_name'], 40),
+        };
+        if (!add(member)) return packet(rows, true, await cursor(key, scope, last));
+        last = remoteId(a['id']);
+      }
+      if (page.length === 10) next = await cursor(key, scope, last);
+      return packet(rows, false, next);
+    }
     const path = await feedPath(r, source, params);
     if (source.startsWith('account:')) {
       if (boosts === 'exclude') params['exclude_reblogs'] = 'true';
       if (replies === 'none') params['exclude_replies'] = 'true';
     }
-    if (source === 'bookmarks' && coverage) {
-      // Mastodon paginates by bookmark ID, not status ID. Advance only
+    if (pagedByLink(source) && coverage) {
+      // Mastodon paginates by bookmark, like or quote ID, not status ID. Advance only
       // after the associated row fits, including when filters skip it.
       const seen = new Set<string>();
       const cursors = new Set<string>();
@@ -631,7 +753,9 @@ export async function look(
         });
         if (!Array.isArray(page) || page.length > 1) throw new Refusal('instance_unavailable');
         if (!page.length) {
-          after = '';
+          // A quote the owner may not see leaves a gap, not the end.
+          after = link && !cursors.has(link) ? link : '';
+          if (after) continue;
           break;
         }
         const v = object(page[0]);
@@ -640,6 +764,7 @@ export async function look(
           !seen.has(id) &&
           inWindow(v, opts) &&
           includePost(v, replies, boosts) &&
+          !hides(v, context) &&
           !add(await feed(v, context))
         )
           break;

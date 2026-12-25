@@ -67,6 +67,9 @@ import { OwnerApi } from '../core/owner-api.service';
                   [class.bad]="a.health !== 'ok' || a.status === 'revoked'"
                   >{{ a.status === 'revoked' ? 'revoked' : a.health }}</span
                 >
+                @if (a.status === 'active' && !a.scopes_granted?.includes('read:favourites')) {
+                  <br />Reconnect to let Dot learn from your favourites.
+                }
               </td>
               <td data-label="Permissions">
                 @for (p of permissions; track p.id) {
@@ -101,6 +104,14 @@ import { OwnerApi } from '../core/owner-api.service';
                       Revoke
                     </button>
                   }
+                  <button
+                    class="usa-button usa-button--unstyled"
+                    type="button"
+                    [disabled]="!!busy()"
+                    (click)="reconnect(a)"
+                  >
+                    Reconnect
+                  </button>
                   <button
                     class="usa-button usa-button--unstyled danger"
                     type="button"
@@ -273,6 +284,18 @@ export class AccountsPage implements OnInit {
         label: v.label,
         purpose: v.purpose,
         capabilities: CAPABILITIES.map((c) => c.id).filter((id) => this.chosen().has(id)),
+      }),
+    );
+  }
+
+  /** Fresh authorization with the same capabilities. Stored history stays. */
+  async reconnect(account: Account): Promise<void> {
+    await this.run(() =>
+      this.oauth.beginConnect(account.instance, {
+        label: account.label,
+        purpose: account.purpose,
+        capabilities: account.capabilities,
+        reconnect: account.id,
       }),
     );
   }

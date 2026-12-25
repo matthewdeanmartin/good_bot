@@ -61,6 +61,7 @@ export const counts = (s: Row) => ({
   likes: count(s, 'favourites_count'),
   boosts: count(s, 'reblogs_count'),
   replies: count(s, 'replies_count'),
+  quotes: count(s, 'quotes_count'),
 });
 
 export interface Replies {
@@ -85,7 +86,7 @@ export function readReplies(status: Row, context: Row): Replies {
 }
 
 export function tone(status: Row, replies?: Replies): { tone: Tone; signs: string[] } {
-  const { likes, boosts, replies: total } = counts(status);
+  const { likes, boosts, replies: total, quotes } = counts(status);
   const signs: string[] = [];
   const score = rage(textOf(status));
   const judged = english(status);
@@ -99,6 +100,8 @@ export function tone(status: Row, replies?: Replies): { tone: Tone; signs: strin
   // Many replies and few likes is also what a friendly question looks like.
   // Only the replies themselves can tell the two apart.
   if (ratio && !heard) return { tone: 'mixed', signs: ['ratio'] };
+  // People quote what they want to argue with. The quotes source shows how.
+  if (quotes >= 5 && quotes >= likes + boosts) return { tone: 'mixed', signs: ['mostly_quoted'] };
   if (heard && share >= 0.15)
     return {
       tone: 'mixed',

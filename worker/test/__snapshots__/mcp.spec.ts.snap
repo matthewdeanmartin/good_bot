@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4721`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `4727`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -17,7 +17,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "List owned accounts by label. Pass the returned cursor for more.",
+      "description": "List owned accounts by label. Pass cursor for more.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -48,7 +48,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read home, lists (catalogue), bookmarks, follows (newest first), local, tag:name, list:name or list:ref, account:ref or post:ref (600 chars). For more_text use rest:ref or full:ref. replies=self keeps self replies, none hides all. boosts=exclude. Repeat filters with cursor.",
+      "description": "Read home, lists, bookmarks, favourites, trending, trending_links, follows, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. Repeat filters with cursor.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -82,6 +82,9 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           "until": {
             "format": "date-time",
             "type": "string",
+          },
+          "verbose": {
+            "type": "boolean",
           },
           "via": {
             "type": "string",
@@ -137,6 +140,9 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           "until": {
             "format": "date-time",
             "type": "string",
+          },
+          "verbose": {
+            "type": "boolean",
           },
           "via": {
             "type": "string",
@@ -293,7 +299,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Group active threads by latest reply or participants in a feed.",
+      "description": "Active threads in a feed by latest reply or participants.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -347,7 +353,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Cluster stories from up to three read sources. Defaults to home.",
+      "description": "Cluster stories from up to three sources. Default home.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -538,7 +544,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Find the good stuff: a varied, ranked shortlist from up to five read sources, with reasons. Angry posts come after page one.",
+      "description": "Find the good stuff: ranked, varied shortlist from up to five read sources, with reasons. Angry posts last.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

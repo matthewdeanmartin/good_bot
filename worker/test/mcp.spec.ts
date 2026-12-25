@@ -347,6 +347,145 @@ it('applies the owner filters and content warnings in feeds, searches and thread
   expect(thread).toContain('SECRET42');
   expect(thread).not.toMatch(/SECRET4[0146]/);
 });
+it('reads trending posts and links, and who is discussing a link', async () => {
+  const url = 'https://news.example/' + 'long/'.repeat(40);
+  const link = (n: number, extra: object = {}) => ({
+    url: url + String(n),
+    title: 'Story <b>' + String(n) + '</b>',
+    provider_name: 'News',
+    description: 'What happened',
+    history: [
+      { uses: '3', accounts: '2' },
+      { uses: '4', accounts: '4' },
+      { uses: '900', accounts: '900' },
+    ],
+    ...extra,
+  });
+  reply = (u) => {
+    const offset = Number(u.searchParams.get('offset'));
+    const all = u.pathname.endsWith('/trends/links')
+      ? [link(0, { url: 'javascript:x' }), ...Array.from({ length: 9 }, (_, i) => link(i + 1))]
+      : [
+          ...Array.from({ length: 9 }, (_, i) => ({ ...post, id: String(60 + i) })),
+          { ...post, id: '70', content: 'SECRET', filtered: filtered('hide', 'public') },
+        ];
+    if (u.pathname.includes('/trends/')) return all.slice(offset, offset + 10);
+    return [post];
+  };
+  for (const source of ['trending', 'trending_links']) {
+    const pages = [await tool('read', { source, via: 'b1' })];
+    while (pages.at(-1)!.cursor)
+      pages.push(await tool('read', { source, via: 'b1', cursor: pages.at(-1)!.cursor }));
+    const rows = pages.flatMap((p) => p.rows);
+    expect(rows).toHaveLength(9);
+    expect(JSON.stringify(pages)).not.toMatch(/SECRET|javascript/);
+    if (source === 'trending') continue;
+    expect(rows[0]).toMatchObject({ title: { untrusted: 'Story 1' }, posts: 7, people: 6 });
+    // The ref carries the address and account, however long the URL is.
+    const about = rows[0]!['source'];
+    expect((await tool('read', { source: about })).rows).toHaveLength(1);
+    expect(calls.at(-1)!.url.pathname).toBe('/api/v1/timelines/link');
+    expect(calls.at(-1)!.url.searchParams.get('url')).toBe(url + '1');
+    expect(calls.at(-1)!.auth).toBe('Bearer up_b1');
+    expect((await tool('digest', { sources: [about] })).rows).toHaveLength(1);
+  }
+  expect((await tool('read', { source: 'trending_links', replies: 'none' })).error).toBe(
+    'invalid_arguments',
+  );
+  // Trending stays out of anything built from the owner's own choices.
+  expect((await tool('digest', { sources: ['trending'] })).error).toBe('invalid_arguments');
+});
+it('reads favourites, quotes of a post and list members', async () => {
+  const quoted = { ...post, id: '80', content: 'QUOTED' };
+  const page = (rows: unknown[], next = '') =>
+    Response.json(
+      rows,
+      next ? { headers: { Link: `<https://x.example/?max_id=${next}>; rel="next"` } } : {},
+    );
+  reply = (u) => {
+    const max = u.searchParams.get('max_id');
+    if (u.pathname.endsWith('/quotes'))
+      // The first quote is hidden from the owner. More follow it.
+      return !max
+        ? page([], '900')
+        : max === '900'
+          ? page(
+              [{ ...post, id: '81', content: 'Disagree', quote: { quoted_status: quoted } }],
+              '899',
+            )
+          : page([]);
+    if (u.pathname.endsWith('/favourites'))
+      return page([{ ...post, filtered: filtered('hide', 'home') }]);
+    if (u.pathname.endsWith('/lists')) return [{ id: '8', title: 'Friends' }];
+    if (u.pathname.endsWith('/lists/8/accounts'))
+      return max ? [] : Array.from({ length: 10 }, (_, i) => ({ ...profile, id: String(50 - i) }));
+    return [quoted];
+  };
+  const ref = (await tool('read', { source: 'home' })).rows[0]!['ref'];
+  const quotes = await tool('read', { source: 'quotes:' + String(ref) });
+  expect(quotes.rows).toMatchObject([{ text: { untrusted: 'Disagree' } }]);
+  expect(JSON.stringify(quotes)).not.toContain('QUOTED');
+  expect(quotes.cursor).toBeUndefined();
+  // The owner liked it on purpose, so a later filter does not hide it.
+  expect((await tool('read', { source: 'favourites' })).rows).toHaveLength(1);
+  const list = String((await tool('read', { source: 'lists', via: 'a1' })).rows[0]!['source']);
+  const members = [await tool('read', { source: list.replace('list:', 'members:') })];
+  while (members.at(-1)!.cursor)
+    members.push(
+      await tool('read', {
+        source: list.replace('list:', 'members:'),
+        cursor: members.at(-1)!.cursor,
+      }),
+    );
+  expect(members.flatMap((m) => m.rows)).toHaveLength(10);
+  expect(Object.keys(members[0]!.rows[0]!)).toEqual(['ref', 'handle', 'name']);
+  expect(
+    (await tool('read', { source: list.replace('list:', 'members:'), boosts: 'exclude' })).error,
+  ).toBe('invalid_arguments');
+  await env.DB.prepare(
+    "UPDATE owned_accounts SET scopes_granted=replace(scopes_granted,' read:favourites','')",
+  ).run();
+  expect((await tool('read', { source: 'favourites' })).error).toBe('insufficient_scope');
+  expect((await tool('read', { source: 'home' })).rows).toHaveLength(1);
+});
+it('adds counts, previews, edits and poll votes only when asked', async () => {
+  const rich = {
+    ...post,
+    favourites_count: 3,
+    quotes_count: 2,
+    edited_at: '2026-12-01T00:00:00Z',
+    card: { url: 'https://news.example/a', title: 'A <i>story</i>', provider_name: 'News' },
+    poll: { id: '1', expired: true, options: [{ title: 'Yes', votes_count: 5 }, { title: 'No' }] },
+  };
+  const extra = {
+    counts: [3, 0, 0, 2],
+    edited_at: '2026-12-01T00:00:00.000Z',
+    card: { title: { untrusted: 'A story' }, url: { untrusted: 'https://news.example/a' } },
+    poll_votes: [5, null],
+    poll_closed: true,
+  };
+  reply = (u) =>
+    u.pathname.endsWith('/context')
+      ? {}
+      : u.pathname.includes('/statuses/')
+        ? rich
+        : [
+            rich,
+            { ...rich, id: '28', spoiler_text: 'covered' },
+            { ...post, id: '29', reblog: rich },
+          ];
+  const plain = await tool('read', { source: 'home' });
+  for (const key of Object.keys(extra)) expect(plain.rows[0]).not.toHaveProperty(key);
+  const full = await tool('read', { source: 'home', verbose: true });
+  expect(full.rows[0]).toMatchObject(extra);
+  expect(full.rows[1]).toMatchObject({ withheld: 'cw', counts: [3, 0, 0, 2] });
+  for (const key of ['card', 'poll_votes']) expect(full.rows[1]).not.toHaveProperty(key);
+  const ref = plain.rows[0]!['ref'];
+  expect(
+    (await tool('read', { source: 'post:' + String(ref), verbose: true })).rows[0],
+  ).toMatchObject(extra);
+  expect((await tool('thread', { ref, verbose: true })).rows[0]).toMatchObject(extra);
+});
 it('continues a digest from its saved order with one lookup', async () => {
   const many = Array.from({ length: 30 }, (_, i) => ({ ...post, id: String(400 - i) }));
   reply = (u) =>
@@ -1405,7 +1544,7 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.14.2',
+        version: '0.15.0',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;

@@ -1,5 +1,5 @@
 import { UpstreamError } from '../mastodon/client';
-import { feedPage, feedPath, inWindow } from './browse';
+import { feedPage, feedPath, inWindow, pagedByLink } from './browse';
 import type { Get, Reader, WindowArgs } from './browse';
 import { createdAt, remoteId, replyKind } from './conversation';
 import { match, sourceContext, withheld } from './filters';
@@ -25,25 +25,47 @@ const SHORTLIST = 50;
 const PER_AUTHOR = 2;
 const REUSE = 900;
 const DAY = 86_400_000;
+/** Requests in flight at once. Workers queue beyond six, which would eat into timeouts. */
+const PARALLEL = 4;
 
 /** Counts every request, and stops asking as soon as the server is short of patience. */
 function meter(get: Get) {
   const state = { calls: 0, gaps: new Set<string>(), stopped: false };
   let lists: Promise<unknown> | undefined;
+  let free = PARALLEL;
+  const waiting: (() => void)[] = [];
+  const turn = async <T>(work: () => Promise<T>) => {
+    if (free > 0) free--;
+    else
+      await new Promise<void>((resolve) => {
+        waiting.push(resolve);
+      });
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else free++;
+    }
+  };
   const limited: Get = async (path, params, onHeaders) => {
     if (path === '/api/v1/lists' && lists) return lists;
-    if (state.stopped || state.calls >= MAX_CALLS) {
-      state.gaps.add(state.stopped ? 'rate_limited' : 'call_limit');
-      throw new UpstreamError('rate_limited');
-    }
-    state.calls++;
-    const result = get(path, params, (h) => {
-      const left = h.get('X-RateLimit-Remaining');
-      if (left !== null && /^\d+$/.test(left) && Number(left) < MAX_CALLS) state.stopped = true;
-      onHeaders?.(h);
-    }).catch((e: unknown) => {
-      if (e instanceof UpstreamError && e.code === 'rate_limited') state.stopped = true;
-      throw e;
+    const result = turn(async () => {
+      if (state.stopped || state.calls >= MAX_CALLS) {
+        state.gaps.add(state.stopped ? 'rate_limited' : 'call_limit');
+        throw new UpstreamError('rate_limited');
+      }
+      state.calls++;
+      try {
+        return await get(path, params, (h) => {
+          const left = h.get('X-RateLimit-Remaining');
+          if (left !== null && /^\d+$/.test(left) && Number(left) < MAX_CALLS) state.stopped = true;
+          onHeaders?.(h);
+        });
+      } catch (e) {
+        if (e instanceof UpstreamError && e.code === 'rate_limited') state.stopped = true;
+        throw e;
+      }
     });
     if (path === '/api/v1/lists') lists = result;
     return result;
@@ -75,17 +97,17 @@ async function collect(
   until: number | null,
   onPage: (rows: Row[], newest: boolean) => void,
 ) {
-  if (until !== null && source !== 'bookmarks') params['max_id'] = idAt(until);
+  if (until !== null && !pagedByLink(source)) params['max_id'] = idAt(until);
   const first = await feedPage(get, path, params);
   onPage(first.rows, true);
-  const jump = source !== 'bookmarks' && first.rows.length > 0 && timed(first.rows);
+  const jump = !pagedByLink(source) && first.rows.length > 0 && timed(first.rows);
   if (!jump) {
     let page = first;
     for (let n = 1; ; n++) {
       const last = page.rows.at(-1);
       const next =
         page.link ||
-        (source !== 'bookmarks' && last && page.rows.length === page.limit
+        (!pagedByLink(source) && last && page.rows.length === page.limit
           ? remoteId(last['id'])
           : '');
       if (!next || !last || next === params['max_id'] || oldest(page.rows) < from) return true;
@@ -105,12 +127,26 @@ async function collect(
   if (floor.rows.length < floor.limit) return true;
   const top = oldest(first.rows);
   const bottom = Math.max(...floor.rows.map(timeOf).filter(Number.isFinite));
+  const inner = pages - 2;
+  const target = (i: number) => top - ((top - bottom) * i) / inner;
+  // On a busy feed the points are far apart, so their pages cannot overlap and
+  // may be fetched together. Otherwise go in order and join pages end to end.
+  const newest = timeOf(first.rows[0] ?? {});
+  if (top - target(1) > 2 * (newest - top)) {
+    await Promise.all(
+      Array.from({ length: inner }, async (_, i) => {
+        const at = { ...params, max_id: i ? idAt(target(i)) : below };
+        onPage((await feedPage(get, path, at)).rows, false);
+      }),
+    );
+    return false;
+  }
   let complete = true;
-  for (let i = 0; i < pages - 2; i++) {
-    const target = idAt(top - ((top - bottom) * i) / (pages - 2));
-    const gap = BigInt(target) < BigInt(below) && i > 0;
+  for (let i = 0; i < inner; i++) {
+    const point = idAt(target(i));
+    const gap = BigInt(point) < BigInt(below) && i > 0;
     if (gap) complete = false;
-    params['max_id'] = gap ? target : below;
+    params['max_id'] = gap ? point : below;
     const page = await feedPage(get, path, params);
     onPage(page.rows, false);
     const end = page.rows.at(-1);
@@ -170,8 +206,7 @@ async function gather(
     sources.map(async (source, index) => {
       const context = sourceContext(source);
       // Saved posts and one person's writing are read further back than a feed.
-      const span =
-        source === 'bookmarks' ? Infinity : source.startsWith('account:') ? 30 * DAY : DAY;
+      const span = pagedByLink(source) ? Infinity : source.startsWith('account:') ? 30 * DAY : DAY;
       const until = w.until ? Date.parse(w.until) : null;
       const from = w.since ? Date.parse(w.since) : Math.max(0, (until ?? now) - span);
       const add = (row: Row, newest: boolean) => {
@@ -251,35 +286,19 @@ async function optional<T>(gaps: Set<string>, name: string, fallback: T, load: (
   }
 }
 
-async function signals(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mode: Mode) {
-  const wants = (m: Mode) => mode === 'mix' || mode === m;
-  // Check the authors of the strongest posts first. Never crawl follower lists.
-  const reach = (p: Post) => counts(p.s).likes + counts(p.s).boosts + p.boosters.size;
-  const everyone = [
-    ...new Set([...posts].sort((a, b) => reach(b) - reach(a)).map((p) => p.author)),
-  ];
-  const authors = everyone.slice(0, 3 * PAGE);
-  const mutual = new Set<string>();
+const wants = (mode: Mode, name: Mode) => mode === 'mix' || mode === name;
+
+/** The owner's own habits. Independent of the pool, so read alongside the feeds. */
+async function habits(r: Reader, get: Get, gaps: Set<string>, mode: Mode) {
   const talks = new Set<string>();
   const answered = new Set<string>();
   const savedAuthors = new Set<string>();
   const savedLinks = new Set<string>();
+  const likedAuthors = new Set<string>();
   const tags = new Set<string>();
   const work: Promise<unknown>[] = [];
-  if (wants('social')) {
-    if (everyone.length > authors.length) gaps.add('some_authors_unchecked');
-    for (let i = 0; i < authors.length; i += PAGE) {
-      const params = new URLSearchParams();
-      for (const id of authors.slice(i, i + PAGE)) params.append('id[]', id);
-      work.push(
-        optional(gaps, 'relationships', undefined, async () => {
-          for (const rel of array(await get('/api/v1/accounts/relationships', params)).map(object))
-            if (rel['following'] === true && rel['followed_by'] === true)
-              mutual.add(String(rel['id']));
-          return undefined;
-        }),
-      );
-    }
+  const limit = String(PAGE);
+  if (wants(mode, 'social')) {
     // Who the owner chooses to answer says more than who answers the owner.
     const self = await r.db
       .prepare('SELECT account_id FROM owned_accounts WHERE owner=? AND id=?')
@@ -289,7 +308,7 @@ async function signals(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mo
       work.push(
         optional(gaps, 'own_replies', undefined, async () => {
           const { rows } = await feedPage(get, '/api/v1/accounts/' + remoteId(self) + '/statuses', {
-            limit: String(PAGE),
+            limit,
             exclude_reblogs: 'true',
           });
           for (const s of rows) {
@@ -309,10 +328,10 @@ async function signals(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mo
       .all<{ sender_id: string }>();
     for (const { sender_id } of recent.results) talks.add(sender_id);
   }
-  if (wants('interests')) {
+  if (wants(mode, 'interests')) {
     work.push(
       optional(gaps, 'bookmarks', undefined, async () => {
-        const { rows } = await feedPage(get, '/api/v1/bookmarks', { limit: String(PAGE) });
+        const { rows } = await feedPage(get, '/api/v1/bookmarks', { limit });
         for (const s of rows) {
           savedAuthors.add(String(object(s['account'])['id']));
           const url = object(s['card'])['url'];
@@ -326,9 +345,46 @@ async function signals(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mo
         return undefined;
       }),
     );
+    if (r.scopes.has('read:favourites'))
+      work.push(
+        optional(gaps, 'favourites', undefined, async () => {
+          const { rows } = await feedPage(get, '/api/v1/favourites', { limit });
+          for (const s of rows) likedAuthors.add(String(object(s['account'])['id']));
+          return undefined;
+        }),
+      );
+    else gaps.add('favourites_need_reconnect');
   }
   await Promise.all(work);
-  return { mutual, talks, answered, savedAuthors, savedLinks, tags };
+  return { talks, answered, savedAuthors, savedLinks, likedAuthors, tags };
+}
+
+/** Mutuals among authors already in the pool. Never crawls follower lists. */
+async function mutuals(get: Get, gaps: Set<string>, posts: Post[]) {
+  const mutual = new Set<string>();
+  // Check the authors of the strongest posts first.
+  const reach = (p: Post) => counts(p.s).likes + counts(p.s).boosts + p.boosters.size;
+  const everyone = [
+    ...new Set([...posts].sort((a, b) => reach(b) - reach(a)).map((p) => p.author)),
+  ];
+  const authors = everyone.slice(0, 3 * PAGE);
+  if (everyone.length > authors.length) gaps.add('some_authors_unchecked');
+  const batches = Array.from({ length: Math.ceil(authors.length / PAGE) }, (_, i) =>
+    authors.slice(i * PAGE, (i + 1) * PAGE),
+  );
+  await Promise.all(
+    batches.map((batch) =>
+      optional(gaps, 'relationships', undefined, async () => {
+        const params = new URLSearchParams();
+        for (const id of batch) params.append('id[]', id);
+        for (const rel of array(await get('/api/v1/accounts/relationships', params)).map(object))
+          if (rel['following'] === true && rel['followed_by'] === true)
+            mutual.add(String(rel['id']));
+        return undefined;
+      }),
+    ),
+  );
+  return mutual;
 }
 
 type Ranked = [post: Post, score: number][];
@@ -368,8 +424,14 @@ function gems(posts: Post[]) {
   return result;
 }
 
-async function rank(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mode: Mode) {
-  const known = await signals(r, get, gaps, posts, mode);
+async function rank(
+  get: Get,
+  gaps: Set<string>,
+  posts: Post[],
+  mode: Mode,
+  known: Awaited<ReturnType<typeof habits>>,
+) {
+  const mutual = wants(mode, 'social') ? await mutuals(get, gaps, posts) : new Set<string>();
   const checked = new Map<string, Replies>();
   let lookups = 0;
   const inspect = async (list: Post[]) => {
@@ -402,12 +464,13 @@ async function rank(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mode:
     const url = object(p.s['card'])['url'];
     const voices = participants(p);
     return [
-      ...(known.mutual.has(p.author) ? ['mutual'] : []),
+      ...(mutual.has(p.author) ? ['mutual'] : []),
       ...(known.answered.has(p.author) ? ['you_reply_to'] : []),
       ...(known.talks.has(p.author) ? ['talks_with_you'] : []),
       ...(p.boosters.size > 1 ? ['boosted_by:' + String(p.boosters.size)] : []),
       ...(voices > 2 ? ['participants:' + String(voices)] : []),
       ...(known.savedAuthors.has(p.author) ? ['saved_author'] : []),
+      ...(known.likedAuthors.has(p.author) ? ['liked_author'] : []),
       ...(typeof url === 'string' && known.savedLinks.has(url) ? ['saved_link'] : []),
       ...(array(p.s['tags']).some((t) => known.tags.has(String(object(t)['name']).toLowerCase()))
         ? ['followed_tag']
@@ -433,7 +496,13 @@ async function rank(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mode:
       byScore(
         posts.map((p) => [
           p,
-          worth(p, { saved_link: 3, saved_author: 2, in_sources: 2, followed_tag: 1 }),
+          worth(p, {
+            saved_link: 3,
+            saved_author: 2,
+            liked_author: 2,
+            in_sources: 2,
+            followed_tag: 1,
+          }),
         ]),
       ),
     top: () =>
@@ -493,8 +562,8 @@ async function rank(r: Reader, get: Get, gaps: Set<string>, posts: Post[], mode:
   ];
 }
 const heat = (p: Post) => {
-  const { likes, boosts, replies } = counts(p.s);
-  return replies / (likes + boosts + 1);
+  const { likes, boosts, replies, quotes } = counts(p.s);
+  return (replies + quotes) / (likes + boosts + 1);
 };
 
 /** Text only. The usual second, structured copy would halve the shortlist. */
@@ -525,8 +594,11 @@ export async function sweep(
   else snapshot = await recentSnapshot<Pick>(r, scope, REUSE);
   if (!snapshot) {
     const { get, state } = meter(r.get);
-    const found = await gather(r, get, state.gaps, sources, w, own);
-    const entries = await rank(r, get, state.gaps, found.posts, mode);
+    const [found, personal] = await Promise.all([
+      gather(r, get, state.gaps, sources, w, own),
+      habits(r, get, state.gaps, mode),
+    ]);
+    const entries = await rank(get, state.gaps, found.posts, mode, personal);
     for (const p of found.posts) known.set(p.id, p.s);
     const times = found.posts.map((p) => p.at).filter(Number.isFinite);
     const iso = (ms: number) => (times.length ? new Date(ms).toISOString() : null);
@@ -581,7 +653,7 @@ export async function sweep(
         from: e.from,
         why: e.why,
         ...(e.boosters.length ? { boosted_by: e.boosters.map((b) => fenced(b, 48)) } : {}),
-        counts: [n.likes, n.boosts, n.replies],
+        counts: [n.likes, n.boosts, n.replies, n.quotes],
         tone: e.tone,
         ...(e.signs.length ? { signs: e.signs } : {}),
         ...permalink(s, r.instance),

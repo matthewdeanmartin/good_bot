@@ -8,12 +8,12 @@ import type { Row } from './format';
  */
 export type Context = 'home' | 'public' | 'thread' | 'account' | 'notifications';
 
-/** Where the owner's client would be showing this source. Saved posts are never filtered. */
+/** Where the owner's client would show this source. Saved and liked posts are never filtered. */
 export function sourceContext(source: string): Context | null {
   if (source === 'home' || source.startsWith('list:')) return 'home';
-  if (source === 'bookmarks') return null;
+  if (source === 'bookmarks' || source === 'favourites') return null;
   if (source.startsWith('account:')) return 'account';
-  if (source.startsWith('thread:')) return 'thread';
+  if (source.startsWith('thread:') || source.startsWith('quotes:')) return 'thread';
   return 'public';
 }
 

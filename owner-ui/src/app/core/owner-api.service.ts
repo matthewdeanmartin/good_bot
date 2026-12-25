@@ -53,6 +53,7 @@ export interface ConnectRequest {
   capabilities: Capability[];
   client_id: string;
   client_secret: string;
+  reconnect?: string;
 }
 
 export type AccountPatch = Partial<

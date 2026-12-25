@@ -366,7 +366,11 @@ describe('accounts', () => {
   it.each([
     ['tok_greedy', 'excess_scopes', ['write:statuses']],
     ['tok_umbrella', 'excess_scopes', ['read', 'write']],
-    ['tok_short', 'missing_scopes', READ_ONLY.filter((s) => s !== 'read:accounts')],
+    [
+      'tok_short',
+      'missing_scopes',
+      READ_ONLY.filter((s) => s !== 'read:accounts' && s !== 'read:favourites'),
+    ],
   ])('refuses %s (%s)', async (token, error, scopes) => {
     const res = await c.connect(token, 'social.example', 'x');
     expect(res).toMatchObject({ status: 400, json: { error, scopes } });
@@ -410,6 +414,62 @@ describe('accounts', () => {
     expect((await c.call('POST', '/owner/accounts', [])).json).toEqual({
       error: 'body_not_object',
     });
+  });
+
+  it('reconnects in place, keeping history, and only as the same account', async () => {
+    const set = (token: string, id: string, username: string, scopes: string[]) =>
+      c.mastodon.tokens.set(token, { instance: 'social.example', id, username, scopes });
+    const older = READ_ONLY.filter((s) => s !== 'read:favourites');
+    set('tok_before', '101', 'me', older);
+    const client = { client_id: 'cid', client_secret: 'csecret' };
+    const first = await c.connect('tok_before', 'social.example', 'me', [], client);
+    // Accounts from before the favourites scope still connect and work.
+    expect(first).toMatchObject({ status: 201, json: { account: { health: 'ok' } } });
+    const id = (first.json['account'] as { id: string }).id;
+    await c.call('PATCH', `/owner/accounts/${id}`, { discovery: true, purpose: 'kept' });
+    await env.DB.prepare(
+      'INSERT INTO account_health(owner,account,retry_at) SELECT owner,id,9999999999 FROM owned_accounts WHERE id=?',
+    )
+      .bind(id)
+      .run();
+    set('tok_after', '101', 'me', ALL);
+    const all = ['lists', 'follows', 'favourites', 'mutes_blocks'];
+    const again = await c.connect('tok_after', 'social.example', 'ignored', all, {
+      ...client,
+      reconnect: id,
+    });
+    expect(again).toMatchObject({
+      status: 200,
+      json: {
+        account: {
+          id,
+          label: 'me',
+          purpose: 'kept',
+          discovery: true,
+          scopes_granted: [...ALL].sort(),
+        },
+      },
+    });
+    expect([...c.mastodon.revoked]).toEqual(['tok_before']);
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM account_health').first('n')).toBe(0);
+    // The same token coming back must stay usable.
+    await c.connect('tok_after', 'social.example', 'me', all, { ...client, reconnect: id });
+    expect(c.mastodon.revoked.has('tok_after')).toBe(false);
+    for (const [token, target] of [
+      ['tok_stranger', id],
+      ['tok_me', 'acct_missing'],
+    ] as const)
+      expect(
+        (await c.connect(token, 'social.example', 'me', [], { reconnect: target })).json,
+      ).toEqual({ error: 'different_account' });
+    expect((await c.call('POST', `/owner/accounts/${id}/verify`)).json['account']).toMatchObject({
+      health: 'ok',
+    });
+    // It also restores an account whose access was revoked.
+    await c.call('POST', `/owner/accounts/${id}/revoke`);
+    expect(
+      (await c.connect('tok_me', 'social.example', 'me', [], { reconnect: id })).json['account'],
+    ).toMatchObject({ id, status: 'active' });
   });
 
   it('updates settings, but capabilities need a reconnect', async () => {

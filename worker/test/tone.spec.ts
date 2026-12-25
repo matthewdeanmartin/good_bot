@@ -41,6 +41,7 @@ it('separates good, angry and tricky posts, and says why', () => {
       ['You are pathetic', 'What a disgusting take', 'I disagree', 'Liar'],
       'heated',
     ],
+    ['Bold claim', { quotes_count: 30, favourites_count: 4 }, null, 'mixed'],
     ['Das ist schön', { language: 'de' }, null, 'unknown'],
     ['Hmm', { language: null }, null, 'unknown'],
   ];

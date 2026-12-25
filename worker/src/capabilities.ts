@@ -16,7 +16,11 @@ export const READ_SCOPES = [
   'read:search',
   'read:mutes',
   'read:blocks',
+  'read:favourites',
 ] as const;
+
+/** Requested, but accounts connected before it existed keep working without it. */
+const OPTIONAL_SCOPES: readonly string[] = ['read:favourites'];
 
 const WRITE_SCOPES: Readonly<Record<Capability, readonly string[]>> = {
   mutes_blocks: ['write:mutes', 'write:blocks'],
@@ -78,7 +82,7 @@ export function checkScopes(
       s.startsWith('admin:'),
   );
   if (excess.length > 0) return { ok: false, reason: 'excess_scopes', scopes: excess.sort() };
-  const missing = [...expected].filter((s) => !have.has(s));
+  const missing = [...expected].filter((s) => !have.has(s) && !OPTIONAL_SCOPES.includes(s));
   if (missing.length > 0) return { ok: false, reason: 'missing_scopes', scopes: missing };
   return { ok: true };
 }

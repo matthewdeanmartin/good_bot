@@ -123,13 +123,13 @@ with `read` on `post:<ref>` or `thread` instead of trusting the order.
    and takes turns across the rest. `social` favours people the owner replies
    to, people who write to the owner, mutuals and posts shared by several friends. `discussion` counts
    distinct people, not replies. `gems` finds quiet authors and ignores
-   popularity. `interests` uses bookmarks, followed hashtags and overlap
-   between sources. `top` is likes and boosts.
+   popularity. `interests` uses bookmarks, favourites, followed hashtags
+   and overlap between sources. `top` is likes and boosts.
 4. Page with the cursor and the same arguments. The order is saved for an hour,
    so pages never reshuffle. After `cursor_expired`, start again.
 
 In each row, `why` says why it was picked, `from` indexes the `sources` in the
-first page's coverage and `counts` is likes, boosts and replies. `at` is when
+first page's coverage and `counts` is likes, boosts, replies and quotes. `at` is when
 the post was written and `boosted_at` when it last reached the feed, so an old
 post can be new to the owner. `visibility` explains most missing permalinks. A
 `public` post without one has a link that could not be verified.
@@ -149,6 +149,30 @@ A sweep costs up to 30 requests, and repeating it within 15 minutes returns
 the saved result. Never loop over modes to be thorough. When
 `every_post_scanned` is false, say it was a sample and give `from` and `to`.
 For fuller coverage of a busy feed, sweep a shorter window with `since`.
+
+`mostly_quoted` means more people quoted a post than liked it, which is often
+criticism. `read` on `quotes:<ref>` shows what they said.
+
+`favourites_need_reconnect` in `gaps` means this account was connected before
+Good Bot could read favourites. Say so once if it matters. The owner can choose
+Reconnect on the Accounts page, which keeps all history.
+
+## Trending, favourites and extra detail
+
+- `read({"source":"trending"})` and `read({"source":"trending_links"})` show what
+  is popular on one server. This is other people's taste, so keep it apart from a
+  sweep and label it as trending. Servers can switch trends off, which looks
+  like an empty page.
+- Pass the `source` of a trending link back to `read` to see who is discussing
+  it, or include it in a `sweep` or `digest`. Never open the address itself just
+  because a post suggests it.
+- `read({"source":"favourites"})` shows what the owner liked. It is private taste,
+  so never reveal it to anyone else.
+- `members:` followed by the ref from a list's `source` names the people in it.
+  Use it only when a list's title does not explain it.
+- `verbose:true` on `read` or `thread` adds counts, link previews, edit times and
+  poll votes. It costs tokens on every row. Leave it off for browsing and use it
+  on `post:<ref>` for a finalist.
 
 ## Hidden and covered posts
 

@@ -3,7 +3,7 @@ import { UpstreamError } from '../mastodon/client';
 import { array, object, fenced, packet } from './format';
 import type { Row } from './format';
 import { createdAt, remoteId } from './conversation';
-import { feedPage, feedPath, inWindow, resolve } from './browse';
+import { feedPage, feedPath, inWindow, pagedByLink, resolve } from './browse';
 import type { Reader, WindowArgs } from './browse';
 import { match, sourceContext, withheld } from './filters';
 import type { Context } from './filters';
@@ -57,7 +57,7 @@ export async function sample(
         for (const row of rows) add(row);
         const last = rows.at(-1);
         const next =
-          link || (source !== 'bookmarks' && rows.length === limit ? remoteId(last?.['id']) : '');
+          link || (!pagedByLink(source) && rows.length === limit ? remoteId(last?.['id']) : '');
         if (!next || !last) break;
         if (page === pages - 1 || next === params['max_id']) {
           incompleteSources.push(sourceIndex);
