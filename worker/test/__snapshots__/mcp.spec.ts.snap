@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5064`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5089`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -48,7 +48,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, watch:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. Repeat filters with cursor.",
+      "description": "Read home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, watch:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. compact cuts tokens. Repeat filters with cursor.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -58,6 +58,9 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
               "exclude",
             ],
             "type": "string",
+          },
+          "compact": {
+            "type": "boolean",
           },
           "cursor": {
             "type": "string",
@@ -119,6 +122,9 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "compact": {
+            "type": "boolean",
+          },
           "cursor": {
             "type": "string",
           },
@@ -218,6 +224,9 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           "author": {
             "pattern": "^r_[A-Za-z0-9_-]{16}$",
             "type": "string",
+          },
+          "compact": {
+            "type": "boolean",
           },
           "cursor": {
             "type": "string",
@@ -1774,5 +1783,24 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       ],
     },
   ],
+}
+`;
+
+exports[`compact results > measures wire bytes and the tokens each client passes to the model 1`] = `
+{
+  "compact": {
+    "both_copies": 1214,
+    "calls": 2,
+    "one_copy": 1093,
+    "posts": 9,
+    "wire_bytes": 4205,
+  },
+  "standard": {
+    "both_copies": 4410,
+    "calls": 6,
+    "one_copy": 2092,
+    "posts": 9,
+    "wire_bytes": 15532,
+  },
 }
 `;

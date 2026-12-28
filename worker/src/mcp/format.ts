@@ -77,6 +77,20 @@ export function packet(
     content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }],
   };
 }
+/**
+ * Text only, with no structured copy. Every client tested passes text to the
+ * model, and some pass both copies. See spec/sprints/compact.md.
+ */
+export const single = ((rows, truncated = false, cursor, build, coverage) => ({
+  content: packet(rows, truncated, cursor, build, coverage).content,
+})) as (...args: Parameters<typeof packet>) => Pick<ReturnType<typeof packet>, 'content'>;
+
+/** Characters, not bytes, so every script gets the same amount of reading. */
+const PREVIEW = 250;
+export function clip(text: string) {
+  const chars = Array.from(text);
+  return chars.length > PREVIEW ? chars.slice(0, PREVIEW - 1).join('') + '…' : text;
+}
 export function size(value: unknown) {
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }

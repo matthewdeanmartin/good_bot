@@ -1598,7 +1598,7 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.16.0',
+        version: '0.17.0',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;
@@ -2348,5 +2348,155 @@ describe('Look through owned accounts', () => {
         '<style>hide</style><p>safe &amp; <a href="javascript:test">label</a></p><div hidden>hidden</div>',
       ),
     ).toBe('safe & label');
+  });
+});
+describe('compact results', () => {
+  const url = (id: string) => 'https://social.example/@writer/' + id;
+  const status = (id: string, words: number, extra: object = {}) => ({
+    ...post,
+    id,
+    url: url(id),
+    created_at: '2026-12-01T00:00:00Z',
+    account: { ...profile, id: '77', acct: 'writer' },
+    content: '<p>' + 'A gardener wrote about "tomatoes" & rain. '.repeat(words) + '</p>',
+    poll: null,
+    media_attachments: [],
+    ...extra,
+  });
+  const sharer = { ...profile, id: '78', acct: 'sharer@other.example' };
+  const page = [
+    status('99', 2),
+    status('98', 20, { media_attachments: [{ description: 'A red tomato' }] }),
+    status('97', 8, { spoiler_text: 'Food' }),
+    status('96', 8, { filtered: filtered('warn', 'home') }),
+    status('95', 1, { account: sharer, url: null, reblog: status('50', 6) }),
+    status('94', 5, {
+      account: sharer,
+      url: null,
+      filtered: filtered('warn', 'home'),
+      reblog: status('51', 6),
+    }),
+    status('93', 3, { quote: { quoted_status: status('52', 9, { spoiler_text: 'Rain' }) } }),
+    status('92', 4, { in_reply_to_id: '90', in_reply_to_account_id: '77' }),
+    status('91', 6, { visibility: 'unlisted' }),
+    status('90', 1, { filtered: filtered('hide', 'home') }),
+  ];
+  interface Page {
+    rows: Record<string, unknown>[];
+    truncated: boolean;
+    cursor?: string;
+    coverage: Record<string, unknown>;
+  }
+  async function brief(name: string, args: Record<string, unknown>) {
+    const result = await rpc('tools/call', { name, arguments: { ...args, compact: true } });
+    expect(result).not.toHaveProperty('structuredContent');
+    expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(4096);
+    return { result, data: JSON.parse(result.content[0]!.text) as Page };
+  }
+  beforeEach(() => {
+    reply = (u) => {
+      const max = u.searchParams.get('max_id');
+      return page.filter((s) => !max || Number(s.id) < Number(max));
+    };
+  });
+
+  it('keeps warnings, coverage, cursor, author, permalink and a 250-character preview', async () => {
+    const pages = [(await brief('read', { source: 'home' })).data];
+    while (pages.at(-1)!.cursor && pages.length < 9)
+      pages.push((await brief('read', { source: 'home', cursor: pages.at(-1)!.cursor })).data);
+    const rows = pages.flatMap((p) => p.rows);
+    expect(rows).toHaveLength(9);
+    expect(pages[0]).toMatchObject({
+      truncated: true,
+      coverage: { scanned: 10, via: 'a1', instance: 'social.example' },
+    });
+    expect(pages.filter((p) => p.coverage['hidden_by_filter'] === 1)).toHaveLength(1);
+    expect(rows[0]).toEqual({
+      ref: expect.stringMatching(/^r_/) as string,
+      author: { untrusted: 'writer' },
+      at: '2026-12-01T00:00:00.000Z',
+      visibility: 'public',
+      permalink: url('99'),
+      text: { untrusted: expect.stringContaining('tomatoes') as string },
+    });
+    const long = (rows[1]!['text'] as { untrusted: string }).untrusted;
+    expect(Array.from(long)).toHaveLength(250);
+    expect(long.endsWith('…')).toBe(true);
+    expect(rows[1]).toMatchObject({ alt: [{ untrusted: 'A red tomato' }] });
+    expect(rows[2]).toMatchObject({ withheld: 'cw', cw: { untrusted: 'Food' } });
+    const warned = { withheld: 'filter', filters: [{ untrusted: 'Politics' }] };
+    expect(rows[3]).toMatchObject(warned);
+    expect(rows[4]).toMatchObject({
+      author: { untrusted: 'writer' },
+      permalink: url('50'),
+      boosted_by: [{ untrusted: 'sharer@other.example' }],
+      boosted_at: '2026-12-01T00:00:00.000Z',
+    });
+    // The filter matched only the boost, whose wrapper is gone.
+    expect(rows[5]).toMatchObject({ ...warned, permalink: url('51') });
+    expect(rows[6]).toMatchObject({
+      quote: { withheld: 'cw', cw: { untrusted: 'Rain' }, permalink: url('52') },
+    });
+    expect(rows[7]).toMatchObject({ reply: 'self', parent_ref: expect.any(String) as string });
+    expect(rows[8]).toMatchObject({ visibility: 'unlisted' });
+    expect(rows[8]).not.toHaveProperty('permalink');
+    for (const i of [2, 3, 5]) expect(rows[i]).not.toHaveProperty('text');
+    expect(rows[6]!['quote']).not.toHaveProperty('text');
+  });
+
+  it('applies to thread and search, and opens one post in full', async () => {
+    const focus = status('98', 20);
+    reply = (u) =>
+      u.pathname.endsWith('/context')
+        ? { ancestors: [], descendants: [status('99', 1, { in_reply_to_id: '98' })] }
+        : u.pathname.endsWith('/search')
+          ? { statuses: [focus], accounts: [profile], hashtags: [{ name: 'rain' }] }
+          : u.pathname.includes('/statuses/')
+            ? focus
+            : [focus];
+    const found = (await brief('search', { q: 'rain' })).data;
+    expect(found.rows[0]).toMatchObject({ via: 'a1', handle: { untrusted: 'a1' } });
+    expect(found.rows[1]).toMatchObject({ permalink: url('98') });
+    expect(found.rows[2]).toMatchObject({ tag: { untrusted: 'rain' } });
+    const ref = String(found.rows[1]!['ref']);
+    const thread = (await brief('thread', { ref })).data;
+    expect(thread.rows.map((row) => row['focus'])).toEqual([true, undefined]);
+    const text = async (source: string) =>
+      ((await brief('read', { source })).data.rows[0]!['text'] as { untrusted: string }).untrusted;
+    expect(await text('post:' + ref)).toHaveLength(600);
+    expect((await text('full:' + ref)).length).toBeGreaterThan(800);
+  });
+
+  it('measures wire bytes and the tokens each client passes to the model', async () => {
+    // Random refs and signatures would make token counts drift.
+    const fixed = (value: unknown) =>
+      (typeof value === 'string' ? value : JSON.stringify(value))
+        .replace(/r_[A-Za-z0-9_-]{16}/g, 'r_0123456789abcdef')
+        .replace(/\.[A-Za-z0-9_-]{43}/g, '.' + 'aB3_'.repeat(10) + 'xyz');
+    async function cost(args: Record<string, unknown>) {
+      const total = { calls: 0, posts: 0, wire_bytes: 0, one_copy: 0, both_copies: 0 };
+      let cursor: string | undefined;
+      do {
+        const result = await rpc('tools/call', {
+          name: 'read',
+          arguments: { source: 'home', ...args, ...(cursor ? { cursor } : {}) },
+        });
+        const text = result.content[0]!.text;
+        const data = JSON.parse(text) as Page;
+        total.calls++;
+        total.posts += data.rows.length;
+        total.wire_bytes += new TextEncoder().encode(fixed(result)).length;
+        // Claude Code passes the structured copy, or the text when there is none.
+        total.one_copy += encode(fixed(text)).length;
+        // Codex passes the whole result.
+        total.both_copies += encode(fixed(result)).length;
+        cursor = data.cursor;
+      } while (cursor);
+      return total;
+    }
+    const standard = await cost({});
+    const compact = await cost({ compact: true });
+    expect(compact.posts).toBe(standard.posts);
+    expect({ standard, compact }).toMatchSnapshot();
   });
 });

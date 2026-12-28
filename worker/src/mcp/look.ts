@@ -6,7 +6,8 @@ import { parseInstance } from '../mastodon/instance';
 import { credentials, listAccounts } from '../owner/accounts';
 import { readOwnerConfig } from '../owner/config';
 import type { Deps } from '../owner/routes';
-import { array, fenced, object, packet, Refusal, size, visible } from './format';
+import { compact } from './compact';
+import { array, fenced, object, packet, Refusal, single, size, visible } from './format';
 import type { Row } from './format';
 import { cursor, saveRef, loadRef, referencer, statusRefs } from './refs';
 import { conversation, createdAt, includePost, remoteId, replyKind } from './conversation';
@@ -60,6 +61,7 @@ const schemas = {
     replies: z.enum(['all', 'self', 'none']).optional(),
     boosts: z.enum(['include', 'exclude']).optional(),
     verbose: z.boolean().optional(),
+    compact: z.boolean().optional(),
   }),
   thread: z.strictObject({
     ref,
@@ -68,6 +70,7 @@ const schemas = {
     cursor: continuation,
     mode: z.enum(['conversation', 'self']).optional(),
     verbose: z.boolean().optional(),
+    compact: z.boolean().optional(),
   }),
   who: z.strictObject({ ref_or_handle: z.string().min(1).max(260), via }),
   search: z.strictObject({
@@ -77,6 +80,7 @@ const schemas = {
     q: z.string().trim().min(1).max(160),
     kind: z.enum(['accounts', 'statuses', 'hashtags']).optional(),
     via,
+    compact: z.boolean().optional(),
   }),
   version: z.strictObject({}),
   discussions: z.strictObject({
@@ -120,7 +124,7 @@ const descriptions: Record<Name, string> = {
   sweep:
     'Find the good stuff: varied shortlist from up to five read sources, with reasons. Angry posts last.',
   accounts: 'List owned accounts by label. Pass cursor for more.',
-  read: 'Read home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, watch:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. Repeat filters with cursor.',
+  read: 'Read home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, watch:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. compact cuts tokens. Repeat filters with cursor.',
   thread:
     'Read a discussion or connected author posts (mode=self). Repeat ref and mode with cursor.',
   who: 'Profile and relationships including pending requests.',
@@ -172,6 +176,9 @@ export async function look(
     throw new Refusal('invalid_arguments');
   const fields: Record<string, string | string[] | boolean | undefined> = parsed.data;
   const verbose = fields['verbose'] === true;
+  const brief = fields['compact'] === true;
+  // Callers see one shape. Only the wire loses its structured copy.
+  const pack = brief ? (single as typeof packet) : packet;
   const refs = Array.isArray(fields['refs']) ? fields['refs'] : [];
   const sources = Array.isArray(fields['sources'])
     ? fields['sources']
@@ -206,6 +213,7 @@ export async function look(
           'favourites',
           'verbose',
           'watches',
+          'compact',
         ],
       },
     ]);
@@ -220,15 +228,16 @@ export async function look(
     : undefined;
   const reserve = coverage || build ? '0'.repeat(84) : undefined;
   const add = (row: Row) => {
+    if (brief) row = compact(row);
     if (
       !rows.length &&
-      'cw' in row &&
-      size(packet([row], false, reserve, build, coverage)) > budget
+      (brief || 'cw' in row) &&
+      size(pack([row], false, reserve, build, coverage)) > budget
     )
       budget = 8192;
     if (
       !rows.length &&
-      size(packet([row], false, reserve, build, coverage)) > budget &&
+      size(pack([row], false, reserve, build, coverage)) > budget &&
       'cw' in row
     ) {
       row = {
@@ -249,7 +258,7 @@ export async function look(
       };
       truncated = true;
     }
-    if (size(packet([...rows, row], false, reserve, build, coverage)) > budget) {
+    if (size(pack([...rows, row], false, reserve, build, coverage)) > budget) {
       truncated = true;
       return false;
     }
@@ -281,7 +290,7 @@ export async function look(
       }
       last = a.label;
     }
-    return packet(rows, !!next, next, build);
+    return pack(rows, !!next, next, build);
   }
   const accounts = await listAccounts(env.DB, owner);
   const source = args['source'] ?? args['seed'] ?? '';
@@ -400,15 +409,17 @@ export async function look(
               ),
               hidden_from_home: list['exclusive'] === true,
             };
-        if (!add(row)) return packet(rows, true, await cursor(key, scope, String(i * 1000 + n)));
+        if (!add(row)) return pack(rows, true, await cursor(key, scope, String(i * 1000 + n)));
       }
       skip = 0;
     }
-    return packet(rows);
+    return pack(rows);
   }
   const get = await reader(account);
   const { reference, prime } = referencer(env.DB, owner, account.id, account.instance);
   const sourceLabel = { via: account.label, instance: account.instance };
+  // Said once here instead of on every row.
+  if (brief && coverage) Object.assign(coverage, sourceLabel);
   const r = {
     get,
     reference,
@@ -591,7 +602,7 @@ export async function look(
     if (visibility !== 'public' && visibility !== 'unlisted' && visibility !== 'private')
       throw new Refusal('forbidden_by_policy');
     const selection = part[1] === 'rest' ? 'rest' : part[1] === 'full' ? 'full' : 'post';
-    return packet([
+    return pack([
       {
         ...sourceLabel,
         ref: refKey,
@@ -665,7 +676,7 @@ export async function look(
       }
       const more = link || (raw.length === 5 ? last : '');
       if (!next && more && more !== params['max_id']) next = await cursor(key, scope, more);
-      return packet(rows, truncated, next, undefined, coverage);
+      return pack(rows, truncated, next, undefined, coverage);
     }
     if (source === 'trending' || source === 'trending_links') {
       const links = source === 'trending_links';
@@ -706,11 +717,11 @@ export async function look(
         }
         if (!add(row)) {
           next = await cursor(key, scope, String(offset + i));
-          return packet(rows, true, next, undefined, coverage);
+          return pack(rows, true, next, undefined, coverage);
         }
       }
       if (page.length === 10) next = await cursor(key, scope, String(offset + 10));
-      return packet(rows, truncated, next, undefined, coverage);
+      return pack(rows, truncated, next, undefined, coverage);
     }
     if (source.startsWith('members:')) {
       if (args['replies'] || args['boosts'] || opts.since || opts.until)
@@ -725,11 +736,11 @@ export async function look(
           handle: fenced(a['acct'], 96),
           name: fenced(a['display_name'], 40),
         };
-        if (!add(member)) return packet(rows, true, await cursor(key, scope, last));
+        if (!add(member)) return pack(rows, true, await cursor(key, scope, last));
         last = remoteId(a['id']);
       }
       if (page.length === 10) next = await cursor(key, scope, last);
-      return packet(rows, false, next);
+      return pack(rows, false, next);
     }
     if (isWatch(source)) {
       const before = Number(params['max_id'] ?? 0);
@@ -744,7 +755,7 @@ export async function look(
           !hides(post, context) &&
           !add({ ...(await feed(post, context)), watch })
         )
-          return packet(
+          return pack(
             rows,
             true,
             last ? await cursor(key, scope, String(last)) : undefined,
@@ -754,7 +765,7 @@ export async function look(
         last = seq;
       }
       if (more) next = await cursor(key, scope, String(last));
-      return packet(rows, truncated, next, undefined, coverage);
+      return pack(rows, truncated, next, undefined, coverage);
     }
     const path = await feedPath(r, source, params);
     if (source.startsWith('account:')) {
@@ -801,7 +812,7 @@ export async function look(
         if (!after) break;
       }
       coverage['has_more'] = !!after;
-      return packet(
+      return pack(
         rows,
         truncated,
         after ? await cursor(key, scope, after) : undefined,
@@ -958,5 +969,5 @@ export async function look(
     if (!next && groups.some((g) => array(result[g]).length >= 10))
       next = await cursor(key, scope, String(offset - (offset % 30) + 30));
   }
-  return packet(rows, truncated, next, undefined, coverage);
+  return pack(rows, truncated, next, undefined, coverage);
 }

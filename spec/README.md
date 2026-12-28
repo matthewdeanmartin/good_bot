@@ -233,17 +233,18 @@ See [reader operations](sprints/reader-0.5.md) for limits and examples.
 ## 9. Tools
 
 Refs are opaque and scoped to (owner, account, instance, kind). Results are compact
-text plus structured content, fit the budgets, and fence untrusted text.
+text plus structured content, fit the budgets, and fence untrusted text. `sweep` and
+`compact` results are text only.
 
 | Tool | Args | Returns |
 |---|---|---|
 | `accounts(cursor?)` | Optional signed continuation | Owned accounts in label order. Enrollment has no fixed account count. Each response fits the tool budget. |
 | `server_info()` | All connections | Environment, endpoint, Worker release, build ID and time, supported protocols, live tool names |
 | `version()` | n/a | Current release, environment, build ID, build time and features |
-| `read(source, via?, cursor?, replies?, boosts?, since?, until?, verbose?)` | `home`, `lists`, `list:<name>`, `list:<ref>`, `members:<ref>`, `favourites`, `trending`, `trending_links`, `watches`, `watch:<ref>`, `link:<ref>`, `quotes:<ref>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows`, `post:<ref>`, `rest:<ref>`, `full:<ref>` | Up to 10 posts with reply and boost filters, up to four bookmarks per page or up to five follow events newest first |
-| `thread(ref, via?, mode?, cursor?, since?, until?)` | `conversation` (default) or `self` | Paged, parent-linked posts with focus and owned-account markers |
+| `read(source, via?, cursor?, replies?, boosts?, since?, until?, verbose?, compact?)` | `home`, `lists`, `list:<name>`, `list:<ref>`, `members:<ref>`, `favourites`, `trending`, `trending_links`, `watches`, `watch:<ref>`, `link:<ref>`, `quotes:<ref>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows`, `post:<ref>`, `rest:<ref>`, `full:<ref>` | Up to 10 posts with reply and boost filters, up to four bookmarks per page or up to five follow events newest first |
+| `thread(ref, via?, mode?, cursor?, since?, until?, verbose?, compact?)` | `conversation` (default) or `self` | Paged, parent-linked posts with focus and owned-account markers |
 | `who(ref_or_handle, via?)` | n/a | Profile summary, relationship to each owned account, memory entry, `#nobot` flag |
-| `search(q, kind?, via?, author?, since?, until?, cursor?)` | n/a | Accounts, tags and posts as that instance sees them. Full-text post search covers only what the instance indexes (opted-in posts). |
+| `search(q, kind?, via?, author?, since?, until?, cursor?, compact?)` | n/a | Accounts, tags and posts as that instance sees them. Full-text post search covers only what the instance indexes (opted-in posts). |
 | `shift(ack?)` | n/a | **Call first.** Per-account counts, top items across accounts, watch hits, proposal results, a **memory brief** (VIPs active today, due reminders), `next_wake_hint` |
 | `item(ref)` | n/a | Full detail of one item, including full DM text |
 | `digest(sources?, via?, since?, until?, cursor?)` | Up to three feeds | Sampled stories clustered by thread, preview URL or tag |
@@ -314,6 +315,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D37 | `read:favourites` is requested with the other read scopes but optional, so accounts connected earlier keep working. Reconnect replaces a token in place for the same Mastodon account ID and keeps its history. Another identity is refused. |
 | D38 | Trending is read separately and never feeds `sweep` or `digest`. Mastodon's follow suggestions and familiar followers are not used. Per-post extras require `verbose`, because tokens cost the owner money. |
 | D39 | [Watches](sprints/sprint10.md) are one Secretary tool, because three would cost too many catalogue tokens. They run inside the inbox poll and its rate budgets. Hits keep a short excerpt for `shift`, but reading them back fetches the live post. Look may read hits as a source and cannot change watches. |
+| D40 | [Compact](sprints/compact.md) is opt-in on `read`, `thread` and `search`. It sends one text copy and removes named repetition from rows. Clients differ on which copies reach the model, and text alone reaches it in each one tested. Defaults are unchanged. |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

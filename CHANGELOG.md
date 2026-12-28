@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ask for counts, link previews, edit times and poll votes with verbose.
 - Leave withheld posts out of a sweep with exclude_withheld, and preview 250 characters in any script, in Good Bot 0.15.1.
 - Watch hashtags, searches and accounts hourly, with new posts in each shift and as a source for the morning paper, in Good Bot 0.16.0.
+- Read, thread and search with compact for shorter rows in a single copy, keeping warnings, coverage and links, in Good Bot 0.17.0.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.

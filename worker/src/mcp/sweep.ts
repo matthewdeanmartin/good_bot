@@ -4,7 +4,7 @@ import type { Get, Reader, WindowArgs } from './browse';
 import { createdAt, qualified, remoteId, replyKind } from './conversation';
 import { match, sourceContext, withheld } from './filters';
 import type { Context } from './filters';
-import { array, fenced, object, visible } from './format';
+import { array, clip, fenced, object, single, visible } from './format';
 import type { packet, Row } from './format';
 import { permalink } from './post';
 import { BATCH, openSnapshot, recentSnapshot, saveSnapshot, snapshotPage } from './snapshot';
@@ -25,8 +25,6 @@ const CONTEXTS = 10;
 const SHORTLIST = 50;
 const PER_AUTHOR = 2;
 const REUSE = 900;
-/** Characters, not bytes, so every script gets the same amount of reading. */
-const PREVIEW = 250;
 const DAY = 86_400_000;
 /** Requests in flight at once. Workers queue beyond six, which would eat into timeouts. */
 const PARALLEL = 4;
@@ -585,25 +583,6 @@ const heat = (p: Post) => {
   return (replies + quotes) / (likes + boosts + 1);
 };
 
-const preview = (content: unknown) => {
-  const text = Array.from(visible(content, PREVIEW * 4));
-  return {
-    untrusted: text.length > PREVIEW ? text.slice(0, PREVIEW - 1).join('') + '…' : text.join(''),
-  };
-};
-
-/** Text only. The usual second, structured copy would halve the shortlist. */
-const single = (...args: Parameters<typeof packet>) => {
-  const [rows, truncated = false, cursor, , coverage] = args;
-  const text = JSON.stringify({
-    rows,
-    truncated: truncated || !!cursor,
-    ...(cursor ? { cursor } : {}),
-    coverage,
-  });
-  return { content: [{ type: 'text' as const, text }] };
-};
-
 export async function sweep(
   r: Reader,
   sources: string[],
@@ -702,7 +681,10 @@ export async function sweep(
         ...permalink(s, r.instance),
         ...(s['spoiler_text'] ? { cw: fenced(s['spoiler_text'], 60) } : {}),
         ...(blur ? { media: 'filtered' } : {}),
-        ...(withheld(s, e.context, e.filters) ?? { text: preview(s['content']) }),
+        ...(withheld(s, e.context, e.filters) ?? {
+          // Up to four bytes for each of the 250 characters.
+          text: { untrusted: clip(visible(s['content'], 1000)) },
+        }),
       };
     },
   });

@@ -209,6 +209,14 @@ or `oldest_check` with the current time.
 - `verbose:true` on `read` or `thread` adds counts, link previews, edit times and
   poll votes. It costs tokens on every row. Leave it off for browsing and use it
   on `post:<ref>` for a finalist.
+- `compact:true` on `read`, `thread` or `search` is the cheap way to browse. Pages
+  hold more posts, each with a 250-character preview ending in `…` when cut.
+  `via` and `instance` move to `coverage`, `created_at` becomes `at`, and `reply`
+  is `self`, `other` or `unknown` on replies only. Empty fields are left out, so
+  no `cw` or `withheld` means no warning. A boost shows the original post with
+  `boosted_by` and `boosted_at`. Author refs are left out, so use `who` with the
+  handle. To see more of a post, read `post:<ref>` or `full:<ref>`. Never start with
+  `rest:<ref>`, which skips the first 600 characters.
 
 ## Hidden and covered posts
 
