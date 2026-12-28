@@ -129,6 +129,12 @@ with `read` on `post:<ref>` or `thread` instead of trusting the order.
    Their places go to readable posts. `withheld_excluded` counts them.
 4. Page with the cursor and the same arguments. The order is saved for an hour,
    so pages never reshuffle. After `cursor_expired`, start again.
+5. Add `compact:true` for a newspaper or any long shortlist. The posts and order
+   are the same, and it can be switched on or off between pages. What is left out
+   has one meaning. No `visibility` is `public`, no `tone` is `calm`, no `from` is
+   the only source, and missing `counts` at the end are zero. Times are to the
+   minute. `in_sources` is dropped because `from` shows it. The biggest saving is
+   still to stop paging once there is enough to write about.
 
 In each row, `why` says why it was picked, `from` indexes the `sources` in the
 first page's coverage and `counts` is likes, boosts, replies and quotes. `at` is when

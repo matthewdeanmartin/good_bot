@@ -1,0 +1,16 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`shows the same shortlist in fewer tokens with compact 1`] = `
+{
+  "compact": {
+    "calls": 4,
+    "posts": 50,
+    "tokens": 6468,
+  },
+  "standard": {
+    "calls": 4,
+    "posts": 50,
+    "tokens": 7397,
+  },
+}
+`;

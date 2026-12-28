@@ -1,6 +1,7 @@
 import { UpstreamError } from '../mastodon/client';
 import { feedPage, feedPath, inWindow, pagedByLink } from './browse';
 import type { Get, Reader, WindowArgs } from './browse';
+import { compactPick } from './compact';
 import { createdAt, qualified, remoteId, replyKind } from './conversation';
 import { match, sourceContext, withheld } from './filters';
 import type { Context } from './filters';
@@ -592,6 +593,7 @@ export async function sweep(
   scope: string[],
   token: string | undefined,
   excludeWithheld = false,
+  brief = false,
 ) {
   const began = Date.now();
   const timing: Row = {};
@@ -666,7 +668,7 @@ export async function sweep(
       if (!s || !shown(s['visibility']) || match(s, e.context).hide) return null;
       const n = counts(s);
       const blur = e.blur || match(s, e.context).blur;
-      return {
+      const row: Row = {
         ref: await r.reference('status', e.id),
         author: fenced(object(s['account'])['acct'], 64),
         at: createdAt(s['created_at']),
@@ -686,6 +688,7 @@ export async function sweep(
           text: { untrusted: clip(visible(s['content'], 1000)) },
         }),
       };
+      return brief ? compactPick(row, sources.length) : row;
     },
   });
 }

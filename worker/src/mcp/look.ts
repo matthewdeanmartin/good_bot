@@ -103,6 +103,7 @@ const schemas = {
     sources: z.array(sourceSchema).min(1).max(5).optional(),
     mode: z.enum(modes).optional(),
     exclude_withheld: z.boolean().optional(),
+    compact: z.boolean().optional(),
   }),
 };
 type Name = keyof typeof schemas;
@@ -121,8 +122,7 @@ const descriptions: Record<Name, string> = {
   discover: 'Suggest people from home, tag:name, thread:ref or account:ref. Opt-in.',
   review_people: 'Compare accounts, relationships and sample posts.',
   research: 'Status refs with parent context, by thread.',
-  sweep:
-    'Find the good stuff: varied shortlist from up to five read sources, with reasons. Angry posts last.',
+  sweep: 'Find the good stuff in up to five read sources, with reasons. Angry posts last.',
   accounts: 'List owned accounts by label. Pass cursor for more.',
   read: 'Read home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, watch:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. compact cuts tokens. Repeat filters with cursor.',
   thread:
@@ -459,7 +459,8 @@ export async function look(
       const mode = (args['mode'] ?? 'mix') as Mode;
       const exclude = fields['exclude_withheld'] === true;
       if (exclude) scope.push('exclude_withheld');
-      return sweep(r, sources, mode, opts, own, scope, args['cursor'], exclude);
+      // Not part of the scope: `compact` changes how a saved sweep is shown, not its order.
+      return sweep(r, sources, mode, opts, own, scope, args['cursor'], exclude, brief);
     }
     if (name === 'digest' || name === 'discussions')
       return stories(

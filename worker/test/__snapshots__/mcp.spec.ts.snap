@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5089`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5093`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -553,10 +553,13 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Find the good stuff: varied shortlist from up to five read sources, with reasons. Angry posts last.",
+      "description": "Find the good stuff in up to five read sources, with reasons. Angry posts last.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "compact": {
+            "type": "boolean",
+          },
           "cursor": {
             "type": "string",
           },

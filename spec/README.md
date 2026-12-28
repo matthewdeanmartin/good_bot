@@ -248,7 +248,7 @@ text plus structured content, fit the budgets, and fence untrusted text. `sweep`
 | `shift(ack?)` | n/a | **Call first.** Per-account counts, top items across accounts, watch hits, proposal results, a **memory brief** (VIPs active today, due reminders), `next_wake_hint` |
 | `item(ref)` | n/a | Full detail of one item, including full DM text |
 | `digest(sources?, via?, since?, until?, cursor?)` | Up to three feeds | Sampled stories clustered by thread, preview URL or tag |
-| `sweep(sources?, mode?, via?, since?, until?, exclude_withheld?, cursor?)` | Up to five feeds. `mix`, `social`, `discussion`, `gems`, `interests` or `top` | A ranked shortlist of up to 50 with reasons and tone. See [sweep](sprints/sweep.md). |
+| `sweep(sources?, mode?, via?, since?, until?, exclude_withheld?, cursor?, compact?)` | Up to five feeds. `mix`, `social`, `discussion`, `gems`, `interests` or `top` | A ranked shortlist of up to 50 with reasons and tone. See [sweep](sprints/sweep.md). |
 | `discussions(source?, via?, sort?, since?, until?, cursor?)` | recent or participants | Active conversations with status refs and observed counts |
 | `review_people(refs, via?, cursor?)` | Account refs | Profiles, relationships and posting samples |
 | `research(refs, via?, cursor?)` | Status refs | Excerpts and context grouped by discussion |
@@ -315,7 +315,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D37 | `read:favourites` is requested with the other read scopes but optional, so accounts connected earlier keep working. Reconnect replaces a token in place for the same Mastodon account ID and keeps its history. Another identity is refused. |
 | D38 | Trending is read separately and never feeds `sweep` or `digest`. Mastodon's follow suggestions and familiar followers are not used. Per-post extras require `verbose`, because tokens cost the owner money. |
 | D39 | [Watches](sprints/sprint10.md) are one Secretary tool, because three would cost too many catalogue tokens. They run inside the inbox poll and its rate budgets. Hits keep a short excerpt for `shift`, but reading them back fetches the live post. Look may read hits as a source and cannot change watches. |
-| D40 | [Compact](sprints/compact.md) is opt-in on `read`, `thread` and `search`. It sends one text copy and removes named repetition from rows. Clients differ on which copies reach the model, and text alone reaches it in each one tested. Defaults are unchanged. |
+| D40 | [Compact](sprints/compact.md) is opt-in on `read`, `thread`, `search` and `sweep`. It sends one text copy and removes named repetition from rows. `sweep` always had one copy, so it saves less. Clients differ on which copies reach the model, and text alone reaches it in each one tested. Defaults are unchanged. |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

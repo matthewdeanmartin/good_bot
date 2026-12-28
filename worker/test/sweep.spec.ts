@@ -1,4 +1,5 @@
 import { env } from 'cloudflare:workers';
+import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import { beforeEach, expect, it } from 'vitest';
 import { scopesFor } from '../src/capabilities';
 import { importMasterKey } from '../src/crypto/vault';
@@ -138,6 +139,7 @@ async function run(
     since?: string;
     until?: string;
     exclude?: boolean;
+    compact?: boolean;
   } = {},
 ) {
   const sources = o.sources ?? ['home'];
@@ -145,7 +147,7 @@ async function run(
   const scope = ['owner', mode, ...sources, o.since ?? '', o.until ?? ''];
   const own = new Set(['person1@social.example']);
   if (o.exclude) scope.push('exclude_withheld');
-  const result = await sweep(r, sources, mode, window, own, scope, o.cursor, o.exclude);
+  const result = await sweep(r, sources, mode, window, own, scope, o.cursor, o.exclude, o.compact);
   expect(result).not.toHaveProperty('structuredContent');
   expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(8192);
   return JSON.parse(result.content[0]!.text) as Page;
@@ -553,4 +555,106 @@ it('never exceeds the call ceiling across five busy sources', async () => {
   const page = await run('mix', { sources });
   expect(calls.length).toBeLessThanOrEqual(MAX_CALLS);
   expect(page.coverage['calls']).toBe(calls.length);
+});
+
+/** A morning paper: three sources, authors from elsewhere, boosts and warnings. */
+function newspaper() {
+  const words =
+    'the council finally approved a new cycle path along the river after two years of meetings and I went to see the first stretch being surfaced this morning with a flask of tea and my daughter who asked better questions than any reporter about where the herons will go'.split(
+      ' ',
+    );
+  const posts = Array.from({ length: 60 }, (_, i) => {
+    const host = ['mastodon.social', 'hachyderm.io', 'fosstodon.org'][i % 3]!;
+    const text = Array.from({ length: 15 + ((i * 11) % 60) }, (_, k) => words[(k * 7 + i) % 47]);
+    return status(1 + (i % 22), String(200 + i), {
+      account: { id: String(200 + i), acct: 'writer' + String(i) + '@' + host },
+      url: 'https://' + host + '/@writer' + String(i) + '/' + String(115700000000000000 + i * 64),
+      content: '<p>' + text.join(' ') + '</p>',
+      favourites_count: i % 13,
+      reblogs_count: i % 5,
+      replies_count: i % 4,
+      language: i % 6 ? 'en' : 'de',
+      ...(i % 9 === 4 ? { spoiler_text: 'Politics, UK' } : {}),
+      ...(i % 10 === 3 ? { visibility: 'unlisted' } : {}),
+    });
+  });
+  feeds[home] = [
+    ...posts.slice(0, 45),
+    ...posts.slice(0, 16).map((p, i) => boost(0.5 + (i % 8), String(400 + (i % 3)), p)),
+  ];
+  feeds['/api/v1/timelines/tag/river'] = posts.slice(30, 55);
+  feeds['/api/v1/timelines/tag/herons'] = posts.slice(20, 60);
+  return ['home', 'tag:river', 'tag:herons'];
+}
+it('shows the same shortlist in fewer tokens with compact', async () => {
+  const sources = newspaper();
+  const standard = await all('mix', { sources });
+  const asked = calls.filter((u) => u.pathname !== '/api/v1/statuses').length;
+  const brief = await all('mix', { sources, compact: true });
+  // The saved order is reused, so switching costs no new sampling.
+  expect(calls.filter((u) => u.pathname !== '/api/v1/statuses')).toHaveLength(asked);
+  const full = standard.flatMap((p) => p.rows);
+  const rows = brief.flatMap((p) => p.rows);
+  expect(rows).toHaveLength(full.length);
+  for (const [i, row] of rows.entries()) {
+    const before = full[i]!;
+    for (const key of [
+      'ref',
+      'author',
+      'permalink',
+      'text',
+      'cw',
+      'withheld',
+      'boosted_by',
+      'from',
+    ])
+      expect(row[key]).toEqual(before[key]);
+    // Whatever is left out can be read back exactly, except seconds.
+    expect(row['visibility'] ?? 'public').toBe(before['visibility']);
+    expect(row['tone'] ?? 'calm').toBe(before['tone']);
+    const counts = (row['counts'] ?? []) as number[];
+    expect([...counts, 0, 0, 0, 0].slice(0, 4)).toEqual(before['counts']);
+    expect(Date.parse(String(row['at']))).toBe(Date.parse(String(before['at'])));
+    const shared = (row['from'] as number[]).length;
+    expect([
+      ...((row['why'] ?? []) as string[]),
+      ...(shared > 1 ? ['in_sources:' + String(shared)] : []),
+    ]).toEqual(before['why']);
+  }
+  expect(rows.some((row) => row['withheld'] === 'cw')).toBe(true);
+  expect(rows.some((row) => row['visibility'] === 'unlisted')).toBe(true);
+  expect(brief[0]!.coverage).toEqual({
+    ...standard[0]!.coverage,
+    delivered: brief[0]!.rows.length,
+  });
+  // Random refs and signatures would make token counts drift.
+  const cost = (pages: Page[]) => {
+    const text = JSON.stringify(pages)
+      .replace(/r_[A-Za-z0-9_-]{16}/g, 'r_0123456789abcdef')
+      .replace(/"cursor":"[^"]+"/g, '"cursor":"10000.' + 'aB3_'.repeat(10) + 'xyz"');
+    return {
+      calls: pages.length,
+      posts: pages.flatMap((p) => p.rows).length,
+      tokens: encode(text).length,
+    };
+  };
+  expect({ standard: cost(standard), compact: cost(brief) }).toMatchSnapshot();
+});
+it('keeps heated posts, filter warnings and covered media visible in compact', async () => {
+  const warn = { filter: { title: 'Politics', context: ['home'], filter_action: 'warn' } };
+  const blur = { filter: { title: 'Eyes', context: ['home'], filter_action: 'blur' } };
+  feeds[home] = [
+    status(1, '20', { filtered: [warn] }),
+    status(2, '21', { filtered: [blur] }),
+    status(3, '22', { content: '<p>these corrupt liars are pathetic traitors</p>' }),
+  ];
+  const rows = (await all('gems', { compact: true })).flatMap((p) => p.rows);
+  expect(rows).toHaveLength(3);
+  expect(rows).toContainEqual(
+    expect.objectContaining({ withheld: 'filter', filters: [{ untrusted: 'Politics' }] }),
+  );
+  expect(rows).toContainEqual(expect.objectContaining({ media: 'filtered' }));
+  expect(rows.at(-1)).toMatchObject({ tone: 'heated' });
+  // One source needs no index.
+  for (const row of rows) expect(row).not.toHaveProperty('from');
 });

@@ -1,4 +1,4 @@
-import { clip, object } from './format';
+import { array, clip, object } from './format';
 import type { Row } from './format';
 
 const blank = (value: unknown) =>
@@ -47,5 +47,29 @@ export function compact(row: Row): Row {
     ...(reply_kind === 'original' ? {} : { reply: reply_kind }),
     ...(text ? { text: { untrusted: clip(String(object(text)['untrusted'])) } } : {}),
     ...(quote ? { quote: compact(object(quote)) } : {}),
+  };
+}
+
+/**
+ * A sweep row already has one copy and a short preview, so only values the
+ * reader can infer go: usual ones, seconds, and a count that `from` repeats.
+ * Anything unusual, and every warning, stays.
+ */
+export function compactPick(row: Row, sources: number): Row {
+  const { at, boosted_at, visibility, from, why, counts, tone, ...rest } = row;
+  const minute = (time: unknown) =>
+    typeof time === 'string' ? time.replace(/:\d\d\.\d{3}Z$/, 'Z') : time;
+  const reasons = array(why).filter((reason) => !String(reason).startsWith('in_sources:'));
+  const numbers = [...array(counts)];
+  while (numbers.at(-1) === 0) numbers.pop();
+  return {
+    ...rest,
+    at: minute(at),
+    ...(boosted_at ? { boosted_at: minute(boosted_at) } : {}),
+    ...(visibility === 'public' ? {} : { visibility }),
+    ...(sources > 1 ? { from } : {}),
+    ...(reasons.length ? { why: reasons } : {}),
+    ...(numbers.length ? { counts: numbers } : {}),
+    ...(tone === 'calm' ? {} : { tone }),
   };
 }
