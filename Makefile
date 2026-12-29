@@ -162,7 +162,7 @@ audit:
 # one every tag ref looks unpinned. CI always runs in a checkout.
 lint-actions:
 	go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION) $(wildcard .github/workflows/*.yml)
-	@if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then 	  uvx zizmor==$(ZIZMOR_VERSION) --offline --min-confidence medium .github/workflows; 	else 	  echo "lint-actions: not a git repo yet; skipping zizmor (it needs git to read actions.lock)"; 	fi
+	@if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then 	  uvx zizmor==$(ZIZMOR_VERSION) --offline .github/workflows; 	else 	  echo "lint-actions: not a git repo yet; skipping zizmor (it needs git to read actions.lock)"; 	fi
 actions-lock:
 	gh actions-lock --no-interactive
 actions-relock:

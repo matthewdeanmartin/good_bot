@@ -41,4 +41,4 @@ jobs:
       - name: Audit workflow security
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv tool run --no-build --python 3.14 zizmor@1.33.1 --min-confidence medium .github/workflows
+        run: uv tool run --no-build --python 3.14 zizmor@1.33.1 .github/workflows
