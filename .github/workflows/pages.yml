@@ -37,6 +37,9 @@ jobs:
       - uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: web/dist
+      - name: Apply security policies to the built pages
+        working-directory: .
+        run: python3 -X utf8 .github/pages_policy.py web/dist
 
   deploy:
     needs: build
