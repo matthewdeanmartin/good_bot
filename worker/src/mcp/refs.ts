@@ -7,6 +7,21 @@ export interface Ref {
   kind: string;
   remote_id: string;
 }
+/** Verified owner identities for an accounts page. No profile fetches or handle matching. */
+export async function selfRefs(db: D1Database, owner: string, ids: string[]) {
+  const { results } = await db
+    .prepare(
+      `INSERT INTO mcp_refs(ref,owner,account,instance,kind,remote_id)
+    SELECT value->>'ref',a.owner,a.id,a.instance,'account',a.account_id
+    FROM json_each(?2) JOIN owned_accounts a ON a.id=value->>'id'
+    WHERE a.owner=?1 AND a.status='active' AND a.account_id<>'' AND a.account_id NOT GLOB '*[^0-9]*'
+    ON CONFLICT(owner,account,instance,kind,remote_id) DO UPDATE SET kind=excluded.kind
+    RETURNING account,ref`,
+    )
+    .bind(owner, JSON.stringify(ids.map((id) => ({ id, ref: 'r_' + randomToken(12) }))))
+    .all<{ account: string; ref: string }>();
+  return new Map(results.map((row) => [row.account, row.ref]));
+}
 export async function saveRef(
   db: D1Database,
   owner: string,

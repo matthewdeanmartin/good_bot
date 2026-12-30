@@ -316,6 +316,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D38 | Trending is read separately and never feeds `sweep` or `digest`. Mastodon's follow suggestions and familiar followers are not used. Per-post extras require `verbose`, because tokens cost the owner money. |
 | D39 | [Watches](sprints/sprint10.md) are one Secretary tool, because three would cost too many catalogue tokens. They run inside the inbox poll and its rate budgets. Hits keep a short excerpt for `shift`, but reading them back fetches the live post. Look may read hits as a source and cannot change watches. |
 | D40 | [Compact](sprints/compact.md) is opt-in on `read`, `thread`, `search` and `sweep`. It sends one text copy and removes named repetition from rows. `sweep` always had one copy, so it saves less. Clients differ on which copies reach the model, and text alone reaches it in each one tested. Defaults are unchanged. |
+| D41 | [Daily reading](sprints/reading.md) adds `my_posts` and `catch_up` to Look's `read`. Share collection across grants. Acknowledge only processed pages on the reading grant. Use 90 days of reciprocal reply metadata and batch mutual checks. |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

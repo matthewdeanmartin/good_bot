@@ -1,6 +1,7 @@
 import { audit } from '../audit';
 import { UpstreamError } from '../mastodon/client';
 import { object } from '../mcp/format';
+import { insertReplies, replyEvent } from '../mcp/replies';
 import { randomToken } from '../util/b64';
 import { historyRules, id, project, RULE_VERSION } from './triage';
 import type { Stream } from './triage';
@@ -56,6 +57,7 @@ export async function commitPage(
   const seen = new Set<string>();
   const items = [];
   const touches = [];
+  const replies = [];
 
   for (const entry of [...entries].reverse()) {
     const remote = id(object(entry)['id']);
@@ -71,6 +73,7 @@ export async function commitPage(
     // Reaction summaries discard sender identity. Capture only the outer
     // actor here, under the same revision guard as the page commit.
     if (stream === 'notifications' && item.visibility !== 'direct') {
+      replies.push(...replyEvent(object(entry), ownedId, now, true));
       const actor = object(object(entry)['account']);
       const handle = actor['acct'];
       const strength =
@@ -146,12 +149,20 @@ export async function commitPage(
       .bind(...match, JSON.stringify(touches)),
     db
       .prepare(
+        insertReplies +
+          ' WHERE EXISTS(SELECT 1 FROM cursors WHERE owner=?1 AND account=?2 AND stream=?4 AND revision=?5 AND ' +
+          live +
+          ')',
+      )
+      .bind(j.owner, j.account, JSON.stringify(replies), stream, previous.revision),
+    db
+      .prepare(
         'UPDATE cursors SET position=?5,revision=revision+1,pages=CASE WHEN tick=?6 THEN pages+1 ELSE 1 END,tick=?6,backlog=?7,page_size=?8,grow_after=?9 WHERE ' +
           guard,
       )
       .bind(...match, position, j.tick, Number(more), nextSize, growAfter),
   ]);
-  if (!result[3]?.meta.changes) return false;
+  if (!result.at(-1)?.meta.changes) return false;
   if (reduced)
     await audit(db, now, {
       owner: j.owner,

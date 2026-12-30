@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Watch hashtags, searches and accounts hourly, with new posts in each shift and as a source for the morning paper, in Good Bot 0.16.0.
 - Read, thread and search with compact for shorter rows in a single copy, keeping warnings, coverage and links, in Good Bot 0.17.0.
 - Shorter sweep rows with compact, keeping the same posts, order and warnings, in Good Bot 0.17.1.
+- Read new posts across your accounts and catch up with mutuals you exchange replies with. Good Bot remembers acknowledged pages for each MCP connection.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.

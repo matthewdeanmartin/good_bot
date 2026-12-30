@@ -9,7 +9,7 @@ import type { Deps } from '../owner/routes';
 import { compact } from './compact';
 import { array, fenced, object, packet, Refusal, single, size, visible } from './format';
 import type { Row } from './format';
-import { cursor, saveRef, loadRef, referencer, statusRefs } from './refs';
+import { cursor, saveRef, loadRef, referencer, statusRefs, selfRefs } from './refs';
 import { conversation, createdAt, includePost, remoteId, replyKind } from './conversation';
 
 import {
@@ -29,6 +29,8 @@ import { counts } from './tone';
 import type { Mode } from './sweep';
 import { isWatch, watchPosts } from './watch';
 import { checkBatch, people, research } from './review';
+import { reading } from './reading';
+import type { ReadingAccount } from './reading-sync';
 const continuation = z
   .string()
   .regex(/^\d{1,40}\.[A-Za-z0-9_-]{43}$/)
@@ -55,6 +57,7 @@ const schemas = {
   }),
   read: z.strictObject({
     source: sourceSchema,
+    ack: continuation,
     ...dates,
     via,
     cursor: continuation,
@@ -117,16 +120,15 @@ const refKinds: Partial<Record<string, string>> = {
   watch: 'watch',
 };
 const descriptions: Record<Name, string> = {
-  discussions: 'Active threads in a feed by latest reply or participants.',
-  digest: 'Cluster stories from up to three sources. Default home.',
+  discussions: 'Threads by latest reply or participants.',
+  digest: 'Cluster stories across 1–3 feeds (default home).',
   discover: 'Suggest people from home, tag:name, thread:ref or account:ref. Opt-in.',
   review_people: 'Compare accounts, relationships and sample posts.',
   research: 'Status refs with parent context, by thread.',
-  sweep: 'Find the good stuff in up to five read sources, with reasons. Angry posts last.',
-  accounts: 'List owned accounts by label. Pass cursor for more.',
-  read: 'Read home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, watch:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. compact cuts tokens. Repeat filters with cursor.',
-  thread:
-    'Read a discussion or connected author posts (mode=self). Repeat ref and mode with cursor.',
+  sweep: 'Rank up to five feeds with reasons. Angry posts last.',
+  accounts: 'Page through owned account labels.',
+  read: 'my_posts and catch_up span accounts (cursor acknowledges and continues, ack=coverage.ack finishes). Also home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name or refs after list:, members:, link:, quotes:, watch:, account:, post:, rest:, full:. Repeat filters with cursor.',
+  thread: 'Discussion or author thread (mode=self). Repeat ref and mode with cursor.',
   who: 'Profile and relationships including pending requests.',
   search: 'Search one instance for accounts, hashtags and indexed posts.',
   version: 'Version, build, features.',
@@ -144,7 +146,7 @@ export const catalogue = Object.entries(schemas).map(([name, schema]) => ({
           k,
           k === 'since' || k === 'until'
             ? { type: 'string', format: 'date-time' }
-            : k === 'cursor' || k === 'via'
+            : k === 'cursor' || k === 'via' || k === 'ack'
               ? { type: 'string' }
               : spec,
         ];
@@ -190,6 +192,8 @@ export async function look(
         features: [
           'reader_skill',
           'paged_accounts',
+          'my_posts',
+          'catch_up',
           'feed_filters',
           'follow_notifications',
           'courier_follow_requests',
@@ -270,11 +274,18 @@ export async function look(
     const [after = '', signature = ''] = (args['cursor'] ?? '').split('.');
     if (after) await cursor(env.TOKEN_MASTER_KEY, scope, after, signature);
     let last = '';
-    for (const a of await listAccounts(env.DB, owner, after)) {
+    const page = await listAccounts(env.DB, owner, after);
+    const self = await selfRefs(
+      env.DB,
+      owner,
+      page.map((a) => a.id),
+    );
+    for (const a of page) {
       if (
         rows.length === 10 ||
         !add({
           via: a.label,
+          self_ref: self.get(a.id),
           instance: a.instance,
           purpose: fenced(a.purpose, 120),
           capabilities: a.capabilities,
@@ -294,6 +305,12 @@ export async function look(
   }
   const accounts = await listAccounts(env.DB, owner);
   const source = args['source'] ?? args['seed'] ?? '';
+  const incremental = name === 'read' && (source === 'my_posts' || source === 'catch_up');
+  if (
+    (args['ack'] && (!incremental || args['cursor'])) ||
+    (incremental && (args['boosts'] || args['replies'] || opts.since || opts.until || verbose))
+  )
+    throw new Refusal('invalid_arguments');
   const who = args['ref_or_handle'] ?? '';
   const part = name === 'read' ? /^(post|rest|full):(r_[A-Za-z0-9_-]{16})$/.exec(source) : null;
   if (part && (args['cursor'] || args['boosts'] || args['replies'] || opts.since || opts.until))
@@ -352,6 +369,8 @@ export async function look(
                   ? ['read:lists', 'read:statuses']
                   : ['read:statuses'];
     if (name === 'sweep') required.push('read:follows', 'read:bookmarks');
+    if (incremental && source === 'catch_up')
+      required.push('read:notifications', 'read:follows', 'read:lists');
     if (name === 'discover' || name === 'review_people')
       required.push('read:accounts', 'read:follows', 'read:statuses');
     if (sources.includes('bookmarks')) required.push('read:bookmarks');
@@ -373,6 +392,50 @@ export async function look(
         new URLSearchParams(params),
         onHeaders,
       );
+  }
+  if (incremental) {
+    const chosen = accounts.filter((a) => a.status === 'active' && (!viaLabel || a === account));
+    const ids = await env.DB.prepare(
+      "SELECT id,account_id FROM owned_accounts WHERE owner=? AND status='active'",
+    )
+      .bind(owner)
+      .all<{ id: string; account_id: string }>();
+    const selves = new Map(ids.results.map((a) => [a.id, a.account_id]));
+    const readers: ReadingAccount[] = [];
+    for (const a of chosen) {
+      try {
+        const self = selves.get(a.id);
+        if (!self) continue;
+        readers.push({
+          ...referencer(env.DB, owner, a.id, a.instance),
+          key,
+          grant,
+          owner,
+          db: env.DB,
+          account: a.id,
+          instance: a.instance,
+          via: a.label,
+          now: deps.now(),
+          scopes: new Set(a.scopes_granted),
+          debug: false,
+          self,
+          get: await reader(a),
+          known: new Map(),
+        });
+      } catch (error) {
+        if (!(error instanceof Refusal) || error.message !== 'insufficient_scope') throw error;
+      }
+    }
+    return reading(
+      readers,
+      new Set([...config.ownerHandles, ...accounts.map((a) => a.handle)]),
+      source,
+      viaLabel,
+      args['cursor'],
+      args['ack'],
+      brief,
+      chosen.length - readers.length,
+    );
   }
   if (name === 'read' && source === 'lists') {
     if (args['boosts'] || args['replies'] || opts.since || opts.until)

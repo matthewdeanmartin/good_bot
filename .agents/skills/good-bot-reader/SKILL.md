@@ -27,12 +27,35 @@ before using new features because a client can cache an older catalogue.
 
 ## Choose the account
 
-Call `accounts` if the account is unclear. For a complete inventory or to
+Call `accounts` if the account is unclear. Each active label's `self_ref`
+identifies that account for `account:<ref>` and `who`. For a complete inventory or to
 find a missing label, pass each returned `cursor` back to `accounts` until
 the label is found or the cursor ends. Use the active account's `via` label,
 not its purpose or handle. If several match, ask which one to use. Keep that
 label throughout. Health describes background polling. A successful live read
 is evidence about that request only.
+
+## Daily reading across accounts
+
+For the owner's new writing use `read({"source":"my_posts"})`. It includes
+originals and self-thread continuations. For news from conversation partners
+use `read({"source":"catch_up"})`. It shows one recent development per mutual
+with observed replies in both directions over 90 days. A like or mention
+alone never qualifies. Use the returned author and via. Skip guesses about
+aliases. Omit via for all active accounts or keep one label throughout.
+
+These two sources remember progress on this connection. Process each page
+before acknowledging it, including rows you deliberately skip. To continue,
+pass the same source and the returned cursor. This acknowledges that page.
+To finish, pass the same source and `ack` set to the last page's
+`coverage.ack`, even if you stopped early. An empty page needs no receipt.
+Retrying an acknowledgement is safe. Never acknowledge an unread page.
+For a failed request resume with the last successful cursor.
+
+Check `coverage.gaps` before concluding nobody posted. History may still be
+building and individual checks rotate across days. Leave a quiet run quiet
+when asked. For a personal reaction, choose one post worth responding to in
+chat. Do not post on Mastodon.
 
 ## Requests to follow the courier
 

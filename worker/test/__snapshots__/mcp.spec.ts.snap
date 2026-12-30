@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5093`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5074`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -17,7 +17,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "List owned accounts by label. Pass cursor for more.",
+      "description": "Page through owned account labels.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -48,10 +48,13 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name, or a ref after list:, members:, link:, quotes:, watch:, account: or post: (600 chars, then rest: or full:). replies=self keeps self replies. verbose adds counts, links, edits, votes. compact cuts tokens. Repeat filters with cursor.",
+      "description": "my_posts and catch_up span accounts (cursor acknowledges and continues, ack=coverage.ack finishes). Also home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name or refs after list:, members:, link:, quotes:, watch:, account:, post:, rest:, full:. Repeat filters with cursor.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "ack": {
+            "type": "string",
+          },
           "boosts": {
             "enum": [
               "include",
@@ -118,7 +121,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read a discussion or connected author posts (mode=self). Repeat ref and mode with cursor.",
+      "description": "Discussion or author thread (mode=self). Repeat ref and mode with cursor.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -308,7 +311,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Active threads in a feed by latest reply or participants.",
+      "description": "Threads by latest reply or participants.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -362,7 +365,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Cluster stories from up to three sources. Default home.",
+      "description": "Cluster stories across 1–3 feeds (default home).",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -553,7 +556,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Find the good stuff in up to five read sources, with reasons. Angry posts last.",
+      "description": "Rank up to five feeds with reasons. Angry posts last.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
