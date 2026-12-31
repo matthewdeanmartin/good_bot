@@ -26,8 +26,7 @@ a {
   color: inherit;
   text-underline-offset: 4px;
 }
-a:hover,
-summary:hover {
+a:hover {
   color: var(--sea);
 }
 :focus-visible {
@@ -225,13 +224,6 @@ h3 {
 .choose:hover {
   background: #c5e6df;
 }
-.choose[aria-pressed='true'] {
-  background: var(--ink);
-  color: white;
-}
-.example + .example {
-  margin-top: 30px;
-}
 .question {
   margin: 0 0 17px auto;
   width: fit-content;
@@ -269,15 +261,17 @@ blockquote {
     serif;
   margin-top: 6px;
 }
-details {
+.tools,
+.faq section {
   border-top: var(--line);
   padding-top: 15px;
 }
-summary {
-  font-weight: bold;
-  cursor: pointer;
+.examples {
+  display: grid;
+  gap: 2rem;
+  align-content: start;
 }
-.reply summary {
+.tools h4 {
   font-size: 15px;
 }
 ol {
@@ -306,13 +300,13 @@ ol {
 .faq {
   border-top: var(--edge);
 }
-.faq summary {
+.faq h3 {
   font-size: 20px;
 }
-.faq details {
+.faq section {
   padding: 18px 0;
 }
-.faq details:first-child {
+.faq section:first-child {
   border: 0;
 }
 .faq p {

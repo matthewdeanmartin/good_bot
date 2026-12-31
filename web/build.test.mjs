@@ -55,8 +55,6 @@ test('publishable HTML, local links, agent docs and sitemap agree', (t) => {
   assert.equal(titles.size, urls.length);
   assert.equal(descriptions.size, urls.length);
   const home = text('index.html');
-  const controls = [...home.matchAll(/aria-controls="([^"]+)"/g)];
-  assert.ok(controls.length >= 5);
-  for (const [, id] of controls) assert.ok(home.includes('id="' + id + '"'));
-  assert.doesNotMatch(text('demo.js'), /fetch\(|XMLHttpRequest|WebSocket|sendBeacon/);
+  assert.ok([...home.matchAll(/href="#example-([^"]+)"/g)].length >= 5);
+  assert.doesNotMatch(home, /<details\b|aria-expanded|demo\.js/);
 });

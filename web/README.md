@@ -11,7 +11,7 @@ is needed for those commands.
 - Each slug in pages has a matching JSON file. Edit heading, description and sections for the guide. Keep heading and description unique and specific to the reader's question.
 - The demo uses prompt, answer, body, quote and calls from guides with demo enabled. Write original fictional exchanges and use only .example domains. Never paste real posts, screenshots, account names, URLs from your installation or credentials. Verify tool names against the Worker. The examples are static and never call a server.
 - Use plain text. The generator escapes HTML. Preserve slugs on published pages so existing links continue to work. Rebuild after editing. Check the rendered HTML and both agent documents before submitting changes.
-- Contributor changes use `make fmt` and `make check` after `make install`. The layout lives in build.mjs and site.css. demo.js progressively enhances the examples. With JavaScript disabled all five are readable.
+- Contributor changes use `make fmt` and `make check` after `make install`. The layout lives in build.mjs and site.css. The example links jump to five fully visible conversations.
 
 ## Build and hosting
 

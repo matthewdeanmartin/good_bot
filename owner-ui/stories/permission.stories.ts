@@ -7,14 +7,14 @@ const meta = {
     account: 'work',
     key: 'work-discovery',
     label: 'Discover people',
-    help: 'Lets Look suggest people to review when asked. Nobody is followed automatically.',
+    helpId: 'discovery-help',
     checked: false,
     disabled: false,
   },
   render: (args) => ({
     props: args,
     template:
-      '<div style="max-width:25rem;margin:auto"><app-permission [key]="key" [label]="label" [account]="account" [help]="help" [checked]="checked" [disabled]="disabled" (permissionChange)="checked=!checked"/></div>',
+      '<div style="max-width:25rem;margin:auto"><app-permission [key]="key" [label]="label" [account]="account" [helpId]="helpId" [checked]="checked" [disabled]="disabled" (permissionChange)="checked=!checked"/><p [id]="helpId">Lets Look suggest people to review when asked. Nobody is followed automatically.</p></div>',
   }),
 } satisfies Meta<Permission>;
 export default meta;

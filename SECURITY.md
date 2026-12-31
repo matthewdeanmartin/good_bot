@@ -129,8 +129,8 @@ courier. **There are only two ways it can send something harmful:**
 
 | Cause | What it could do | Controls |
 |---|---|---|
-| **Account hijack**: password or 2FA stolen, so the attacker uses the account directly and good_bot's controls don't apply | Message anyone, change the profile, change follows | The owner holds the credentials with 2FA. A weekly drift check (plus one at every Owner UI login) (locked, bot flag, not discoverable or indexable, collections hidden, follows = the recipient set) catches most changes and suspends the courier. Recipients are told that any courier message containing an outside link is suspect (below). |
-| **Token theft** from the Worker | Post statuses as the courier, *bypassing* the Worker's content rules | Token encrypted at rest, writes limited to `write:statuses`, optionally `write:mutes` and/or `write:follows` (no profile changes), revocable. The weekly drift check catches non-`direct` statuses the courier didn't send through the Worker and suspends it. |
+| **Account hijack**: password or 2FA stolen, so the attacker uses the account directly and good_bot's controls don't apply | Message anyone, change the profile, change follows | The owner holds the credentials with 2FA. Good Bot verifies the profile, notification policy, primary copy account and outside contacts on scheduled checks, owner login and before sending. Changes to an approved destination require owner review. Recipients are told that any courier message containing an outside link is suspect (below). |
+| **Token theft** from the Worker | Post statuses as the courier, *bypassing* the Worker's content rules | Token encrypted at rest, writes limited to `write:statuses`, optionally `write:mutes` and/or `write:follows` (no profile changes), revocable. The Worker checks direct visibility on its own sends. Revoke a compromised token on Mastodon. |
 | **Prompt injection of Dot**: hostile content Dot read, in the owner's inbox or a contact's reply, steers what Dot writes | Send a manipulative or misleading message to the owner or a contact | **Worker:** every recipient comes from a key, and mentions are built on the server. Dot's text has all `@` mentions and **all URLs stripped**, and the only links are Worker-built links to `about` refs on enrolled instances. Rate caps apply per recipient. Messages to contacts never carry proposals or codes. **Dot:** the §2 instruction. |
 
 The rule people can rely on: **a genuine courier message contains no links except
@@ -154,7 +154,18 @@ them.
 
 ### 4.5 Allowlisted contacts
 
-* Contacts are **the courier's follow list**. External contacts are added manually.
+* The owner session and Mastodon sign-in establish control of each linked account.
+  **Allow messages from Dot** grants delivery to that verified handle and actor URI,
+  including across instances. It grants no admin access and creates no follow.
+  The owner can opt out at connection or later. An authorization check at send
+  reservation rejects a concurrent opt-out or revocation. Each outbound lookup
+  must resolve the saved identity on the courier's server.
+* Outside contacts are pinned from **the courier's follow list**. A changed list
+  could route a private message to someone else and expose the owner's copy address.
+  Changes require review even if an eligible alt was linked at the same time.
+  A transient verification failure blocks that operation and records its cause.
+  Matching saved legacy approvals are carried forward after a successful check.
+  External contacts are added manually.
   The owner can also authorize a single follow of an active linked account
   with Allow messages from Dot enabled. The browser uses a separate PKCE grant
   with `read:accounts read:follows write:follows`, rechecks the missing target
@@ -289,9 +300,7 @@ answer from Dot proves nothing.
    Output has only Worker-built mentions and `direct` visibility.
 6. **Blacklist:** with one account `courier_ok=false`, run full shifts, proposal
    cycles and contact messages. The courier never follows, messages or links to it.
-7. **Drift:** unlock the courier, make it discoverable, follow a stranger with it, and
-   post a public status with its token outside the Worker. Each suspends the courier
-   within one weekly check (or at the next Owner UI login).
+7. **Drift:** use fixtures to fail a profile check, add an outside follow and return a temporary 429. Verify that all three block that operation, that the new outside contact requires confirmation and that a successful retry after a 429 preserves the saved approval.
 8. **Scale:** 20 accounts on 3 instances, one returning 429s and one down. The packet
    stays ≤ 8 KiB, the others make progress, and nothing is lost after a simulated
    crash mid-tick.

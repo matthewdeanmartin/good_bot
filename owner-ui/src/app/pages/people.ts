@@ -35,13 +35,6 @@ import { Notice } from '../ui/notice';
       td {
         overflow-wrap: anywhere;
       }
-      details {
-        margin: 1rem 0;
-      }
-      summary {
-        cursor: pointer;
-        font-weight: bold;
-      }
     `,
   ],
   template: `
@@ -114,14 +107,14 @@ import { Notice } from '../ui/notice';
         {{ d.reset * 1000 | date: 'short' }} local time.
       </p>
       @if (d.stats.excluded) {
-        <details open>
-          <summary>Why people were filtered out</summary>
+        <section>
+          <h3>Why people were filtered out</h3>
           <ul>
             @for (r of d.stats.reasons | keyvalue; track r.key) {
               <li>{{ describe(r.key) }} ({{ r.value }})</li>
             }
           </ul>
-        </details>
+        </section>
       }
       @if (!account) {
         <p class="usa-hint">

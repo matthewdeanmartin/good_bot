@@ -74,6 +74,7 @@ export interface NewAccount {
   accountId: string;
   handle: string;
   actorUri: string | null;
+  courierOk?: boolean;
   label: string;
   purpose: string;
   capabilities: Capability[];
@@ -98,8 +99,8 @@ export async function insertAccount(
     .prepare(
       `INSERT INTO owned_accounts (id, owner, instance, account_id, handle, actor_uri, label, purpose,
          capabilities, scopes_granted, status, health, token_sealed, client_id, client_secret_sealed,
-         created_at, updated_at, last_verified_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'active', ?11, ?12, ?13, ?14, ?15, ?15, ?15)`,
+         created_at, updated_at, last_verified_at, courier_ok)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'active', ?11, ?12, ?13, ?14, ?15, ?15, ?15, ?16)`,
     )
     .bind(
       id,
@@ -117,6 +118,7 @@ export async function insertAccount(
       a.client?.clientId ?? null,
       secretSealed,
       now,
+      Number(a.courierOk === true),
     )
     .run();
   const created = await getRow(db, a.owner, id);

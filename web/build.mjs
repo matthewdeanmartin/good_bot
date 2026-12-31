@@ -51,7 +51,7 @@ function conversation(p, showLink = false) {
  <div class="reply"><div class="by">${mark}${site.sample}</div>
  <h3>${p.answer}</h3><p>${p.body}</p>
  <figure><figcaption>${p.quote[0]}</figcaption><blockquote>${p.quote[1]}</blockquote></figure>
- <details><summary>${site.tools}</summary><ol>${p.calls.map((line) => '<li>' + line + '</li>').join('')}</ol></details>${showLink ? '<a class="more" href="' + href(p) + '">' + site.details + ' →</a>' : ''}</div></article>`;
+ <section class="tools"><h4>${site.tools}</h4><ol>${p.calls.map((line) => '<li>' + line + '</li>').join('')}</ol></section>${showLink ? '<a class="more" href="' + href(p) + '">' + site.details + ' →</a>' : ''}</div></article>`;
 }
 const demos = pages.filter((p) => p.demo);
 const icons = [
@@ -62,7 +62,7 @@ const icons = [
   'M3 5h18v14H3zM3 6l9 7 9-7',
 ];
 const label = (p, i) =>
-  `<button type="button" class="choose" aria-controls="example-${p.slug}" aria-pressed="${i === 0}"><svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true"><path d="${icons[i] || icons[0]}"/></svg>${p.label}<span aria-hidden="true">→</span></button>`;
+  `<a class="choose" href="#example-${p.slug}"><svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true"><path d="${icons[i] || icons[0]}"/></svg>${p.label}<span aria-hidden="true">→</span></a>`;
 const target = (link) =>
   link.startsWith('@') ? repo + '/blob/main/' + link.slice(1) : root + link;
 function documentation() {
@@ -95,9 +95,9 @@ function home() {
  <h1>${site.intro} <em>${site.accent}</em></h1>
  <p>${site.lede}</p><div class="actions"><a class="btn" href="#demo">${site.primary} <span>↓</span></a><a class="btn light" href="${root}self-hosting/">${site.secondary} <span>→</span></a></div></div>
  <img src="${root}bird.svg" width="540" height="410" fetchpriority="high" alt="${site.heroAlt}"></section>
- <section class="tint" id="demo"><div class="wrap demo"><div><span class="kicker">${site.demoTag}</span><h2>${site.demoTitle}</h2><p>${site.demoIntro}</p><div class="choices">${demos.map(label).join('')}</div></div><div class="examples" aria-live="polite">${demos.map((item) => conversation(item, true)).join('')}</div></div></section>
+ <section class="tint" id="demo"><div class="wrap demo"><div><span class="kicker">${site.demoTag}</span><h2>${site.demoTitle}</h2><p>${site.demoIntro}</p><div class="choices">${demos.map(label).join('')}</div></div><div class="examples">${demos.map((item) => conversation(item, true)).join('')}</div></div></section>
  <section class="wrap block" id="setup"><h2>${site.setupTitle}</h2><p>${site.setupIntro}</p><div class="steps">${site.steps.map(([num, title, copy]) => `<div><b>${num}</b><h3>${title}</h3><p>${copy}</p></div>`).join('')}</div><a class="btn" href="${docs}">${site.docs} ↗</a></section>
- <section class="faq wrap"><h2>${site.faqTitle}</h2><div>${site.faq.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></section>`;
+ <section class="faq wrap"><h2>${site.faqTitle}</h2><div>${site.faq.map(([q, a]) => `<section><h3>${q}</h3><p>${a}</p></section>`).join('')}</div></section>`;
 }
 function article(p) {
   return `<div class="wrap article"><div><a href="${root}">← ${site.home}</a><h1>${p.heading}</h1><p class="lead">${p.description}</p>
@@ -129,7 +129,7 @@ export function render(i = -1) {
  <meta property="og:type" content="${p ? 'article' : 'website'}"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}"><meta property="og:url" content="${url(p)}"><meta property="og:image" content="${base.href}bird.svg">
  <link rel="alternate" type="text/plain" href="${root}llms.txt"><link rel="icon" href="${root}mark.svg"><link rel="stylesheet" href="${root}site.css">
  <script type="application/ld+json">${JSON.stringify(structured).replaceAll('<', '\\u003c')}</script>
- ${p ? '' : '<script defer src="' + root + 'demo.js"></script><noscript><style>.choices{display:none}</style></noscript>'}</head>
+ </head>
  <body><header class="wrap">${brand}<nav><a href="${root}#demo">${site.nav[0]}</a><a href="${root}mastodon-mcp-server/">${site.nav[1]}</a><a href="${root}self-hosting/">${site.nav[2]}</a><a href="${root}#docs">${site.nav[4]}</a><a class="github" href="${repo}">${site.nav[3]} ↗</a></nav></header>
  <main>${p ? article(p) : home()}
  ${documentation()}<section class="guides"><div class="wrap block"><h2>${p ? site.more : site.topicsTitle}</h2><p>${site.topicsIntro}</p><div class="grid">${pages
@@ -140,7 +140,7 @@ export function render(i = -1) {
 }
 export function build(dir) {
   mkdirSync(dir, { recursive: true });
-  for (const asset of ['site.css', 'mark.svg', 'bird.svg', 'demo.js'])
+  for (const asset of ['site.css', 'mark.svg', 'bird.svg'])
     copyFileSync('web/' + asset, dir + '/' + asset);
   const urls = [url()];
   writeFileSync(dir + '/index.html', render());

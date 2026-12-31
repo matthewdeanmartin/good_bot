@@ -17,10 +17,7 @@ import { OwnerApi } from '../core/owner-api.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h2>Accounts</h2>
-    <p>
-      Manage the Mastodon accounts Dot can read. Use ⓘ to review each permission. Changes save
-      immediately.
-    </p>
+    <p>Manage the Mastodon accounts Dot can read. Changes save immediately.</p>
     @if (error(); as message) {
       <app-notice kind="error" heading="Account request failed"
         >{{ message }}
@@ -77,7 +74,7 @@ import { OwnerApi } from '../core/owner-api.service';
                     [key]="a.id + '-' + p.id"
                     [label]="p.label"
                     [account]="a.label"
-                    [help]="p.help"
+                    [helpId]="'permission-' + p.id"
                     [checked]="a[p.id]"
                     [disabled]="!!busy() || (p.id !== 'courier_ok' && a.status !== 'active')"
                     (permissionChange)="change(a, p.id)"
@@ -126,6 +123,17 @@ import { OwnerApi } from '../core/owner-api.service';
           }
         </tbody>
       </table>
+      <section>
+        <h3>Account permissions</h3>
+        <dl>
+          @for (p of permissions; track p.id) {
+            <dt>
+              <strong>{{ p.label }}</strong>
+            </dt>
+            <dd [id]="'permission-' + p.id">{{ p.help }}</dd>
+          }
+        </dl>
+      </section>
     } @else if (!busy() && !error()) {
       <app-notice>No accounts connected yet.</app-notice>
     }
@@ -171,6 +179,20 @@ import { OwnerApi } from '../core/owner-api.service';
               placeholder="Family and hobbies"
             />
           </div>
+        </div>
+        <div class="usa-checkbox">
+          <input
+            id="connect-dm"
+            class="usa-checkbox__input"
+            type="checkbox"
+            aria-describedby="connect-dm-help"
+            formControlName="courierOk"
+          />
+          <label for="connect-dm" class="usa-checkbox__label">Allow messages from Dot</label>
+          <p class="usa-hint" id="connect-dm-help">
+            Once Courier is set up, Dot can DM this verified account. Turn this off to keep it
+            separate.
+          </p>
         </div>
         <fieldset class="usa-fieldset">
           <legend class="usa-legend">Optional capabilities</legend>
@@ -233,7 +255,7 @@ export class AccountsPage implements OnInit {
     {
       id: 'courier_ok',
       label: 'Allow messages from Dot',
-      help: 'Allows Dot to send direct messages to this account. Dot’s Courier account must also follow it. To keep this account separate, leave this off and make sure Dot does not follow it.',
+      help: 'Allows Dot to send direct messages to this account. Dot verifies its Mastodon identity before sending. Turn this off to keep this account separate.',
     },
     {
       id: 'discovery',
@@ -251,6 +273,7 @@ export class AccountsPage implements OnInit {
   protected readonly error = signal<string | null>(null);
   protected readonly chosen = signal(new Set<Capability>());
   protected readonly form = new FormGroup({
+    courierOk: new FormControl(true, { nonNullable: true }),
     instance: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
     label: new FormControl('', {
       nonNullable: true,
@@ -282,6 +305,7 @@ export class AccountsPage implements OnInit {
     await this.run(() =>
       this.oauth.beginConnect(v.instance, {
         label: v.label,
+        courier_ok: v.courierOk,
         purpose: v.purpose,
         capabilities: CAPABILITIES.map((c) => c.id).filter((id) => this.chosen().has(id)),
       }),

@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5074`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5084`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -933,7 +933,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "additionalProperties": false,
         "properties": {
           "offset": {
-            "maximum": 30,
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer",
           },
@@ -1613,7 +1613,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "additionalProperties": false,
         "properties": {
           "offset": {
-            "maximum": 30,
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer",
           },

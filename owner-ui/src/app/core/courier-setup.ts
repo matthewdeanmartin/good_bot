@@ -88,7 +88,7 @@ export function courierProblem(code: string): string {
     case 'invalid_courier_identity':
       return 'Use a local, active Mastodon account that has not moved.';
     case 'missing_follow':
-      return 'At least one account you enabled under Allow messages from Dot is missing from Dot’s follow list. Follow it as Dot, or turn off that permission on Accounts. You don’t need to follow Dot back.';
+      return 'For initial setup, Dot needs to follow your approved copy account. Other linked accounts can receive DMs without a follow. You don’t need to follow Dot back.';
     case 'blocked_account':
       return 'Dot follows one of your accounts without permission to message it. Unfollow that account as Dot, or turn on Allow messages from Dot for it on Accounts.';
     case 'courier_scopes':

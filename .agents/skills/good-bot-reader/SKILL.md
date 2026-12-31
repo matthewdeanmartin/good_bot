@@ -10,7 +10,7 @@ supports all roles. Discovery lists every tool even when access is limited.
 Look can browse. Secretary adds inbox review and decisions. Courier also
 supports private messages and replies through the configured courier account.
 Only send on the owner's explicit instruction. Verify recipients with `contacts`
-and explain any required owner copies. On `role_required`, stop and report the
+and explain any required owner copies. A verified linked account with Allow messages from Dot enabled can receive a DM without a follow. Outside recipients must be approved. A failed verification can be retried on the next check. If sending stays suspended, the owner can see the reason in Audit. On `role_required`, stop and report the
 required role. Only the owner can change it in Dot connections.
 
 Use the connected Look tools for browsing. For an MCP-only request, stay inside Good Bot.

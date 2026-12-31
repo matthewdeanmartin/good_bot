@@ -11,14 +11,28 @@ export interface AuditEntry {
   readonly detail?: string;
 }
 
-export async function audit(db: D1Database, now: number, e: AuditEntry): Promise<void> {
-  await db
+function auditRow(db: D1Database, now: number, e: AuditEntry, afterChange = false) {
+  return db
     .prepare(
       `INSERT INTO audit_log (at, owner, actor, action, target, outcome, detail)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 ${afterChange ? 'WHERE changes() > 0' : ''}`,
     )
-    .bind(now, e.owner, e.actor, e.action, e.target ?? null, e.outcome, e.detail ?? null)
-    .run();
+    .bind(now, e.owner, e.actor, e.action, e.target ?? null, e.outcome, e.detail ?? null);
+}
+
+export async function audit(db: D1Database, now: number, e: AuditEntry): Promise<void> {
+  await auditRow(db, now, e).run();
+}
+
+// Persist the event in the same transaction as the conditional approval change.
+export async function auditChange(
+  db: D1Database,
+  update: D1PreparedStatement,
+  now: number,
+  e: AuditEntry,
+) {
+  const [changed] = await db.batch([update, auditRow(db, now, e, true)]);
+  return changed?.meta.changes;
 }
 
 export const auditSources = ['all', 'agent', 'owner', 'background', 'other'] as const;
@@ -52,7 +66,7 @@ export async function recentAudit(
               OR (actor GLOB 'courier:*' AND action='courier.pause') THEN 'owner'
             WHEN actor IN ('cron','system') THEN 'background'
             WHEN actor GLOB 'mcp:*' AND (
-              action IN ('mcp.tools.call','shift.served','item.read','courier.message','courier.reply','courier.mute','courier.unmute','courier.approve_follow','watch.add','watch.remove')
+              action IN ('mcp.tools.call','shift.served','item.read','courier.message','courier.reply','courier.mute','courier.unmute','courier.approve_follow','courier.check','courier.suspend','courier.approval','watch.add','watch.remove')
               OR (action='mcp.refusal' AND target IS NOT NULL AND
                 detail NOT IN ('authentication_required','invalid_token','bad_origin'))
             ) THEN 'agent'

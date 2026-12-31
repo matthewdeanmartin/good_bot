@@ -15,6 +15,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   missing_scopes: 'The instance granted less than these capabilities need. Nothing was saved.',
   scopes_unverifiable:
     'That instance cannot say what good_bot would be allowed to do (it needs Mastodon 4.3 or newer). Nothing was saved.',
+  'unknown_field:courier_ok':
+    'This Worker needs an update to enable DMs at connection. You can also clear Allow messages from Dot and connect this account for reading.',
   already_connected: 'That account is already connected.',
   different_account:
     'You signed in as a different Mastodon account. Nothing was changed. Sign out on that instance, then reconnect again.',
@@ -147,6 +149,7 @@ export class CallbackPage implements OnInit {
           capabilities: done.connect.capabilities,
           client_id: done.client.client_id,
           client_secret: done.client.client_secret,
+          ...(done.connect.courier_ok ? { courier_ok: true } : {}),
           ...(done.connect.reconnect ? { reconnect: done.connect.reconnect } : {}),
         });
       }

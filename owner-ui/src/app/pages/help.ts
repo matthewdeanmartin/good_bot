@@ -1,36 +1,10 @@
 import { Notice } from '../ui/notice';
-import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { API_BASE } from '../core/config';
 
 @Component({
-  selector: 'app-help-topic',
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'usa-accordion usa-accordion--bordered' },
-  styles: ':host { display:block; }',
-  template: `
-    <h4 class="usa-accordion__heading">
-      <button
-        type="button"
-        class="usa-accordion__button"
-        [attr.aria-expanded]="open()"
-        [attr.aria-controls]="panel()"
-        (click)="open.set(!open())"
-      >
-        {{ question() }}
-      </button>
-    </h4>
-    <div class="usa-accordion__content" [id]="panel()" [hidden]="!open()"><ng-content /></div>
-  `,
-})
-class HelpTopic {
-  readonly question = input.required<string>();
-  readonly panel = input.required<string>();
-  readonly open = signal(false);
-}
-
-@Component({
   selector: 'app-help',
-  imports: [Notice, HelpTopic],
+  imports: [Notice],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h2>Deploy Good Bot to Cloudflare</h2>
@@ -148,31 +122,35 @@ make secrets-list{{ flag }}</pre>
     </p>
 
     <h3>Troubleshooting</h3>
-    <app-help-topic panel="missing-tools" question="ChatGPT reports “No tools available”">
+    <section id="missing-tools">
+      <h4>ChatGPT reports “No tools available”</h4>
       <p>
         Refresh the plugin. Use the full Worker URL ending in /mcp/look for both server and
         resource. Choose User-Defined OAuth Client with your registered ID, S256 PKCE, token
         authentication none and empty secret and scopes. Verify accounts succeeds in Audit.
       </p>
-    </app-help-topic>
-    <app-help-topic panel="redeploy" question="When should I redeploy?">
+    </section>
+    <section id="redeploy">
+      <h4>When should I redeploy?</h4>
       <p>
         Redeploy Worker code, migrations or configuration together. For console edits repeat the
         site build and reload. Account and role changes apply immediately.
       </p>
-    </app-help-topic>
-    <app-help-topic panel="owner-login" question="Mastodon returned the wrong owner">
+    </section>
+    <section id="owner-login">
+      <h4>Mastodon returned the wrong owner</h4>
       <p>
         Check the current Worker and sign in with your owner account instead of the courier. Verify
         OWNER_ACTORS in Cloudflare or in worker/.dev.vars for local development.
       </p>
-    </app-help-topic>
-    <app-help-topic panel="local-development" question="How do I return to local development?">
+    </section>
+    <section id="local-development">
+      <h4>How do I return to local development?</h4>
       <p>
         Sign out, run <code>make site-build</code> without a remote origin and start
         <code>make site-api</code>. Reload and verify http://127.0.0.1:8787.
       </p>
-    </app-help-topic>
+    </section>
     <h3>Cloudflare documentation</h3>
     <p>
       <a class="usa-link" href="https://developers.cloudflare.com/workers/wrangler/environments/"

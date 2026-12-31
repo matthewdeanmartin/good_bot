@@ -94,13 +94,12 @@ channels, and approvals happen in the Owner UI.
 | Hide follows and followers | on | Its social graph would link the owner's accounts |
 | Default visibility | Followers only (`private`) or `direct` where available | Stock Mastodon cannot default to direct. Every Courier send and reply explicitly requests and verifies `direct`. |
 | Notification policy | Drop everything from accounts it doesn't follow | Strangers can't reach any reader |
-| Follows | `courier_ok` owned accounts plus contacts | **The follow list is the contact allowlist.** The owner edits it in Mastodon or authorizes a single missing owned account through a separate browser grant. The stored Courier token cannot change it. |
+| Follows | `courier_ok` owned accounts plus contacts | **Outside contacts are pinned from the follow list.** Verified active owned accounts with DM permission can also receive direct messages without a follow. The owner edits it in Mastodon or authorizes a single missing owned account through a separate browser grant. The stored Courier token cannot change it. |
 | Profile text | "Private assistant account operated by an AI agent. Does not answer anyone outside its contacts." | Sets expectations |
 | Stored Courier scopes | `read:accounts`, `read:statuses`, `read:notifications`, `read:follows`, `write:statuses`, optional pair `read:search` and `write:mutes`, optional `write:follows` | D34 limits follow approvals. No profile or admin writes. |
 | Setup | Save a verified bot identity suspended, then show missing settings | Owner can authorize a temporary browser-only repair with account read and necessary profile or notification writes. Recheck before enabling. |
 
-**Drift check:** weekly, plus at every Owner UI login. If any setting differs, the
-courier is suspended.
+**Verification:** check the courier on each tick, owner login and before sending. A failed live read blocks the operation and records the stage and failure code. A verified change to the approved outside contacts, courier identity or copy account requires owner review. Adding an eligible verified alt leaves approval valid.
 
 **What the courier reads:** replies to its own DMs. Approver replies are used for
 approvals and `stop` (§6) and are never passed to Dot as instructions. **Contacts'
@@ -281,7 +280,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D2 | **The policy facade:** Dot never holds a Mastodon token. Default-deny. |
 | D3 | No public writes from any account. Public engagement belongs to `activist`. |
 | D4 | Nothing is ever written as the owner. No autolike. |
-| D5 | An optional locked-down courier sends `direct` messages to the owner and allowlisted contacts. Its follow list is the allowlist. Strangers get nothing. |
+| D5 | An optional locked-down courier sends `direct` messages to the owner and allowlisted contacts. Verified owned accounts inherit DM permission when enabled at connection. Outside contacts require confirmed follows. Strangers get nothing. |
 | D6 | Every owned-account write is a proposal the owner approves. No automatic writes in v1. |
 | D7 | Approval is a reply threaded to the courier DM (`approve`, `approve 2`, `reject`) or the Owner UI. A favourite never approves. Severe actions get a DM of their own. |
 | D8 | Only Dot's scheduler wakes Dot. good_bot assumes it can't, and offers `next_wake_hint`. Daily shift by default. |
@@ -295,7 +294,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D16 | Instance-agnostic. P1 = inbox shield. |
 | D17 | Contacts' replies reach Dot as untrusted content (two-way). |
 | D18 | Contacts are grouped into people. A contact can be `self`. The owner is auto-CC'd on any message that goes to someone who isn't the owner. |
-| D19 | Check Courier at every tick, owner login and before sends. Drift suspends sending until owner confirmation. |
+| D19 | Check Courier at every tick, owner login and before sends. Recheck temporary failures automatically. Compare outside contacts and the primary identity against the saved approval. A confirmed change requires owner review. |
 | D22 | The correspondence release uses the local HTTPS UI at https://goodbot.local. The dev server also supports the original loopback address. |
 | D23 | Initial Courier supports one explicit target plus mandatory owner copies. Only enrolled accounts count as self. Use `inbox` and `reply(ref,text,request)` for direct replies, and `message(to,text,request)` for new messages. Rich links, person grouping and proposal attachments are future work. |
 | D20 | The Owner UI uses Angular ≥ 22.2. |

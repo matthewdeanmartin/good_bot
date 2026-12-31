@@ -317,24 +317,21 @@ export class ControlPage extends CourierStatus {}
               <li>Return here and select <strong>Check again</strong>.</li>
             </ol>
             <p>
-              Dot must follow every account you’ve allowed it to message. Keep other people off
-              Dot’s follow list unless you want them included.
+              Dot follows the copy account so your replies reach its inbox. Your other verified
+              accounts can receive DMs without a follow.
             </p>
           }
           @if (s.pins && s.contacts.length) {
             <h3>Who Dot can message</h3>
             <p>
-              This list comes from the accounts Dot follows on Mastodon. To remove someone, unfollow
-              them as Dot, then select Check again.
+              Your verified accounts can receive DMs when Allow messages from Dot is enabled.
+              Outside contacts come from Dot’s Mastodon follow list and need your approval.
             </p>
             <ul>
               @for (c of s.contacts; track c.key) {
                 <li>
                   <strong>{{ c.handle }}</strong> · {{ c.self ? 'Your account' : 'Contact' }}
-                  <details>
-                    <summary>Verify account address</summary>
-                    {{ c.uri }}
-                  </details>
+                  <div class="usa-hint">{{ c.uri }}</div>
                 </li>
               }
             </ul>
@@ -388,8 +385,8 @@ export class ControlPage extends CourierStatus {}
             }
           }
           <hr />
-          <details>
-            <summary>Disconnect Courier account</summary>
+          <section>
+            <h3>Disconnect Courier account</h3>
             <p>
               This removes Dot’s saved access from Good Bot. Also revoke the app in Mastodon’s
               authorized applications.
@@ -401,7 +398,7 @@ export class ControlPage extends CourierStatus {}
             >
               Disconnect Courier account
             </button>
-          </details>
+          </section>
         }
       </fieldset>
     }`,
@@ -409,7 +406,7 @@ export class ControlPage extends CourierStatus {}
 export class CourierPage extends CourierStatus {
   protected readonly session = inject(SessionStore).session;
   protected readonly owners = computed(
-    () => this.state()?.contacts.filter((c) => c.self && c.approver) ?? [],
+    () => this.state()?.contacts.filter((c) => c.self && c.approver && /^\d+$/.test(c.key)) ?? [],
   );
   protected readonly choice = linkedSignal(() => this.state()?.primary ?? '');
   protected readonly selected = computed(() => {

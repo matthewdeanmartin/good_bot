@@ -146,6 +146,7 @@ export async function appScopes(
   fetchFn: Fetch,
   baseUrl: string,
   token: string,
+  propagateFailure = false,
 ): Promise<string[] | null> {
   try {
     const body = await call(fetchFn, `${baseUrl}/api/v1/apps/verify_credentials`, bearer(token));
@@ -154,7 +155,8 @@ export async function appScopes(
     if (Array.isArray(scopes) && scopes.every((s) => typeof s === 'string')) return scopes;
     if (typeof scopes === 'string') return scopes.split(/\s+/).filter((s) => s !== '');
     return null;
-  } catch {
+  } catch (err) {
+    if (propagateFailure) throw err;
     return null;
   }
 }

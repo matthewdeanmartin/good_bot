@@ -54,6 +54,7 @@ export interface ConnectRequest {
   client_id: string;
   client_secret: string;
   reconnect?: string;
+  courier_ok?: boolean;
 }
 
 export type AccountPatch = Partial<

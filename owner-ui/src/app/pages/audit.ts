@@ -92,6 +92,15 @@ import type { AuditEntry, AuditSource } from '../core/owner-api.service';
 export class AuditPage {
   describeOutcome(entry: AuditEntry) {
     const { detail, action, outcome } = entry;
+    if (action === 'courier.suspend') {
+      if (detail === 'outside_contacts_changed')
+        return 'Sending suspended. The outside recipient list changed.';
+      if (detail === 'copy_account_or_courier_changed')
+        return 'Sending suspended. The courier or copy account changed.';
+      if (detail === 'legacy_contacts_changed')
+        return 'Sending suspended. The contacts differ from the previous approval.';
+    }
+    if (action === 'courier.check' && detail) return 'Verification failed · ' + detail;
     if (action === 'poll.notifications' || action === 'poll.conversations') {
       const resized = /^resized:(\d+):(\d+):(\d+)$/.exec(detail ?? '');
       if (outcome === 'ok' && resized) {

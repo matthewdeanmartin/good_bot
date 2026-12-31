@@ -15,6 +15,7 @@ import { codeChallenge, randomString } from './pkce';
 export interface ConnectForm {
   /** Replace the token of this enrolled account instead of adding one. */
   reconnect?: string;
+  courier_ok?: boolean;
   label: string;
   purpose: string;
   capabilities: Capability[];

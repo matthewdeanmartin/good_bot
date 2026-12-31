@@ -608,12 +608,14 @@ describe('AccountsPage', () => {
     page.toggle('favourites');
     page.toggle('favourites');
     (page as unknown as { form: { setValue: (v: object) => void } }).form.setValue({
+      courierOk: false,
       instance: 'x.io',
       label: 'proj',
       purpose: 'project',
     });
     await page.connect();
     expect(oauth['beginConnect']).toHaveBeenCalledWith('x.io', {
+      courier_ok: false,
       label: 'proj',
       purpose: 'project',
       capabilities: ['lists'],
@@ -642,40 +644,12 @@ describe('AccountsPage', () => {
   it('explains each account permission without changing it', async () => {
     const f = await render();
     const el = f.nativeElement as HTMLElement;
-    const buttons = el.querySelectorAll<HTMLButtonElement>(
-      'tbody tr:first-child app-permission button',
-    );
-    const checks = el.querySelectorAll('tbody tr:first-child input');
-    expect(buttons).toHaveLength(4);
-    for (const [i, text] of [
-      'admin sign-in',
-      'direct messages',
-      'suggest people',
-      'unread direct',
-    ].entries()) {
-      const button = buttons[i]!;
-      const tip = el.querySelector<HTMLElement>('#' + button.getAttribute('aria-describedby')!)!;
-      expect(checks[i]?.getAttribute('aria-describedby')).toBe(tip.id);
-      expect(tip.hidden).toBe(true);
-      button.parentElement!.dispatchEvent(new MouseEvent('mouseenter'));
-      await f.whenStable();
-      expect(tip.hidden).toBe(false);
-      button.parentElement!.dispatchEvent(new MouseEvent('mouseleave'));
-      await f.whenStable();
-      expect(tip.hidden).toBe(true);
-      button.focus();
-      await f.whenStable();
-      expect(tip.hidden).toBe(false);
-      expect(tip.textContent).toContain(text);
-      button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await f.whenStable();
-      expect(tip.hidden).toBe(true);
-      button.click();
-      await f.whenStable();
-      expect(tip.hidden).toBe(false);
-      button.blur();
-      await f.whenStable();
-      expect(tip.hidden).toBe(true);
+    const checks = el.querySelectorAll('tbody tr:first-child app-permission input');
+    expect(checks).toHaveLength(4);
+    for (const box of checks) {
+      const hint = el.querySelector('#' + (box.getAttribute('aria-describedby') ?? 'missing'));
+      expect(hint?.textContent.trim()).toBeTruthy();
+      expect(hint?.closest('[hidden], details')).toBeNull();
     }
     expect(api['updateAccount']).not.toHaveBeenCalled();
   });
@@ -708,6 +682,7 @@ describe('AccountsPage', () => {
     expect(submit.disabled).toBe(false);
     submit.click();
     expect(oauth['beginConnect']).toHaveBeenCalledWith('mstdn.social', {
+      courier_ok: true,
       label: 'mstdn',
       purpose: '',
       capabilities: [],
@@ -786,7 +761,7 @@ describe('AccountsPage', () => {
     const f = await render();
     const el = f.nativeElement as HTMLElement;
     const box = el.querySelector<HTMLInputElement>(
-      'input[aria-describedby$="secondary_attention-help"]',
+      'input[aria-describedby="permission-secondary_attention"]',
     )!;
     api['updateAccount']
       ?.mockRejectedValueOnce(new ApiError('primary_account', 409))

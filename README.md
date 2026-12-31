@@ -85,9 +85,9 @@ The **Courier account** is Dot’s own Mastodon account. To start with just your
    and accept Dot’s request. You do not need to follow Dot back.
    Return to **Courier account** and select **Check again**.
 4. Review everyone listed before allowing Dot to send messages. Dot can only
-   message accounts it follows and you approve. When Dot messages someone outside
+   message your verified accounts with **Allow messages from Dot** enabled, plus approved outside contacts it follows. New accounts have a checkbox at connection time. You can turn it off then or later. Your other alts need no follow or repeat approval. When Dot messages someone outside
    your accounts, your chosen inbox is included in the same conversation and
-   the recipient can see that address. Follow changes require another review.
+   the recipient can see that address. Outside contact or copy account changes require another review. A failed Mastodon check blocks that attempt and appears in Audit with its cause.
 
 Under **Dot connections**, save **Courier** on your existing `/mcp/look` connection. Use `contacts`
 for recipient keys and `inbox` for recent reply refs. Call

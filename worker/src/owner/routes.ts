@@ -223,6 +223,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
         access_token: { field: text(1, 2048), required: true },
         label: { field: text(1, 32, LABEL), required: true },
         purpose: { field: text(0, 500), required: false },
+        courier_ok: { field: bool, required: false },
         capabilities: { field: listOf(isCapability, 4), required: true },
         client_id: { field: text(1, 256), required: false },
         client_secret: { field: text(1, 256), required: false },
@@ -302,6 +303,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
         ...identity,
         label,
         purpose: v.purpose ?? '',
+        courierOk: v.courier_ok === true,
       },
       now,
     );
@@ -311,7 +313,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
       action: 'account.connect',
       target: created.id,
       outcome: 'ok',
-      detail: created.health,
+      detail: created.courier_ok ? 'owner_dm_allowed' : created.health,
     });
     return c.json({ account: created }, 201);
   });
@@ -357,7 +359,16 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
       action: 'account.update',
       target: id,
       outcome: 'ok',
-      detail: Object.keys(body.value).sort().join(','),
+      detail: Object.keys(body.value)
+        .sort()
+        .map((key) =>
+          key === 'courier_ok'
+            ? updated?.courier_ok
+              ? 'owner_dm_allowed'
+              : 'owner_dm_disabled'
+            : key,
+        )
+        .join(','),
     });
     return c.json({ account: updated });
   });

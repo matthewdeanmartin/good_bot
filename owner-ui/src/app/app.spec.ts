@@ -17,13 +17,8 @@ it('opens deployment help without a session or a Worker', async () => {
   expect(page.querySelector('h2')?.textContent).toContain('Cloudflare');
   expect(page.textContent).toContain('make deploy ENV=staging');
   expect(page.textContent).toContain('OWNER_ACTORS');
-  const topic = page.querySelector<HTMLButtonElement>('.usa-accordion__button')!;
-  const answer = page.querySelector<HTMLElement>('#' + topic.getAttribute('aria-controls')!)!;
-  expect(answer.hidden).toBe(true);
-  topic.click();
-  harness.detectChanges();
-  expect(topic.getAttribute('aria-expanded')).toBe('true');
-  expect(answer.hidden).toBe(false);
+  expect(page.querySelector('#missing-tools p')?.closest('[hidden], details')).toBeNull();
+  expect(page.querySelector('#missing-tools p')).toBeTruthy();
   const [staging, production] = page.querySelectorAll('input');
   production!.click();
   harness.detectChanges();

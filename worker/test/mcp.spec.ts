@@ -900,7 +900,8 @@ it('accepts only a pending request from the verified owned subset of pinned cour
     ).first('target'),
   ).toBe(alt.acct);
   await env.DB.prepare("UPDATE owned_accounts SET courier_ok=0 WHERE label='b1'").run();
-  expect((await tool(approve, cmd)).error).toBe('blocked_account');
+  expect((await tool(approve, cmd)).error).toBe('ineligible_request');
+  expect((await tool('courier_status')).rows[0]).toMatchObject({ ready: true });
   expect(posts()).toHaveLength(2);
   for (const c of posts()) {
     expect(c.url.href).toBe('https://social.example/api/v1/follow_requests/42/authorize');
@@ -1151,8 +1152,80 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
   expect((await run('message', send)).error).toBe('paused');
   await update({ paused: false });
   expect((await run('inbox')).rows).toHaveLength(1);
+  // A failed live read stops this check; the next good read uses the saved approval.
+  const healthy = reply;
+  reply = (u) =>
+    u.pathname === '/api/v1/apps/verify_credentials'
+      ? new Response(null, { status: 429 })
+      : healthy(u);
+  expect((await state()).ready).toBe(false);
+  expect(
+    await env.DB.prepare(
+      "SELECT detail FROM audit_log WHERE action='courier.check' ORDER BY id DESC LIMIT 1",
+    ).first('detail'),
+  ).toBe('scopes.rate_limited');
+  reply = healthy;
+  expect((await state()).ready).toBe(true);
+
+  // Upgrade a previously suspended legacy approval only when its original list matches.
+  await env.DB.prepare('UPDATE couriers SET trust_pins=NULL,suspended=1').run();
+  expect((await state()).ready).toBe(true);
+  expect(await env.DB.prepare('SELECT suspended FROM couriers').first('suspended')).toBe(0);
+
+  // Connecting a verified remote alt opts it in without a follow, an admin role or a new review.
+  const alt = { id: '57', acct: 'newalt@alt.example', uri: 'https://alt.example/users/newalt' };
+  reply = (u) => {
+    if (u.host === 'alt.example')
+      return u.pathname.includes('/apps/')
+        ? { scopes: scopesFor([]) }
+        : { ...alt, id: '2', acct: 'newalt', username: 'newalt' };
+    if (u.pathname.endsWith('/lookup') && u.searchParams.get('acct') === alt.acct) return alt;
+    return healthy(u);
+  };
+  const linked = await owner('/accounts', 'POST', {
+    instance: 'alt.example',
+    access_token: 'alt_mock',
+    label: 'newalt',
+    capabilities: [],
+    courier_ok: true,
+  });
+  expect(linked.status).toBe(201);
+  const { account: added } = await linked.json<{ account: { id: string; approver: boolean } }>();
+  expect(added.approver).toBe(false);
+  const contact = (await run('contacts')).rows.find((row) => row['handle'] === alt.acct);
+  expect(contact).toMatchObject({ self: true });
+  recipients = [alt.id];
+  await env.DB.prepare('UPDATE deliveries SET at=at-3601').run();
+  const toAlt = { to: contact?.['key'], text: 'Hello alt', request: 'message-to-alt-01' };
+  expect((await run('message', toAlt)).rows).toHaveLength(1);
+  expect(JSON.parse(outgoing.at(-1)!)).toMatchObject({
+    status: '@newalt@alt.example Hello alt',
+    visibility: 'direct',
+  });
+  await owner('/accounts/' + added.id, 'PATCH', { courier_ok: false });
+  expect((await run('message', { ...toAlt, request: 'message-to-alt-02' })).error).toBe(
+    'forbidden_by_policy',
+  );
+  expect((await state()).ready).toBe(true);
+  reply = healthy;
+  // An already-approved outside recipient can become an owned account without
+  // interrupting the courier. Their former outside approval is retired.
+  await env.DB.prepare(
+    "UPDATE owned_accounts SET handle=?,actor_uri=?,courier_ok=1 WHERE label='b1'",
+  )
+    .bind(friend.acct, friend.uri)
+    .run();
+  expect((await state()).ready).toBe(true);
+  expect((await run('contacts')).rows.find((row) => row['handle'] === friend.acct)).toMatchObject({
+    self: true,
+  });
   follows.push({ id: '9', acct: 'unexpected', uri: 'https://social.example/users/unexpected' });
   expect((await run('message', send)).error).toBe('suspended');
+  expect(
+    await env.DB.prepare(
+      "SELECT detail FROM audit_log WHERE action='courier.suspend' ORDER BY id DESC LIMIT 1",
+    ).first('detail'),
+  ).toBe('outside_contacts_changed');
   follows.pop();
   expect((await state()).ready).toBe(false);
   await env.DB.prepare("UPDATE owned_accounts SET courier_ok=0 WHERE label='a1'").run();
