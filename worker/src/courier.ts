@@ -1,3 +1,7 @@
+import { credentials } from './owner/accounts';
+import { loadRef } from './mcp/refs';
+import { permalink } from './mcp/post';
+import { qualified } from './mcp/conversation';
 import { z } from 'zod';
 import { audit, auditChange } from './audit';
 import { open, seal } from './crypto/vault';
@@ -105,6 +109,8 @@ interface Bot {
   primary_id: string | null;
   suspended: number;
   trust_pins: string | null;
+  last_ready_at: number | null;
+  suspension_reason: string | null;
 }
 const load = (db: D1Database) =>
   db.prepare('SELECT * FROM couriers WHERE owner=?').bind(owner).first<Bot>();
@@ -414,7 +420,7 @@ export async function manage(
       );
       const update = db
         .prepare(
-          'UPDATE couriers SET pins=?,trust_pins=?,primary_id=?,suspended=0 WHERE owner=? AND account=? AND secret=? AND pins IS ? AND primary_id IS ?',
+          'UPDATE couriers SET pins=?,trust_pins=?,primary_id=?,suspended=0,suspension_reason=NULL WHERE owner=? AND account=? AND secret=? AND pins IS ? AND primary_id IS ?',
         )
         .bind(
           cmd.pins,
@@ -492,11 +498,17 @@ async function checked(env: Env, deps: Deps, bot: Bot, source: string) {
     throw err;
   }
   if ((!bot.suspended && !live.ready) || (live.ready && live.trust !== bot.trust_pins)) {
+    const reason = !bot.trust_pins
+      ? 'legacy_contacts_changed'
+      : bot.trust_pins.split('.')[0] !== live.trust.split('.')[0]
+        ? 'copy_account_or_courier_changed'
+        : 'outside_contacts_changed';
     const update = env.DB.prepare(
-      'UPDATE couriers SET suspended=?,trust_pins=? WHERE owner=? AND account=? AND secret=? AND pins IS ? AND primary_id IS ? AND trust_pins IS ? AND suspended=?',
+      'UPDATE couriers SET suspended=?,trust_pins=?,suspension_reason=? WHERE owner=? AND account=? AND secret=? AND pins IS ? AND primary_id IS ? AND trust_pins IS ? AND suspended=?',
     ).bind(
       Number(!live.ready),
       live.ready ? live.trust : bot.trust_pins,
+      live.ready ? null : reason,
       owner,
       bot.account,
       bot.secret,
@@ -505,11 +517,6 @@ async function checked(env: Env, deps: Deps, bot: Bot, source: string) {
       bot.trust_pins,
       bot.suspended,
     );
-    const reason = !bot.trust_pins
-      ? 'legacy_contacts_changed'
-      : bot.trust_pins.split('.')[0] !== live.trust.split('.')[0]
-        ? 'copy_account_or_courier_changed'
-        : 'outside_contacts_changed';
     const changed = await auditChange(env.DB, update, deps.now(), {
       owner,
       actor: source,
@@ -523,6 +530,12 @@ async function checked(env: Env, deps: Deps, bot: Bot, source: string) {
     });
     requirePolicy(changed, 'approval_changed');
   }
+  if (live.ready)
+    await env.DB.prepare(
+      'UPDATE couriers SET last_ready_at=max(coalesce(last_ready_at,0),?) WHERE owner=? AND account=? AND secret=? AND suspended=0 AND trust_pins=?',
+    )
+      .bind(deps.now(), owner, bot.account, bot.secret, live.trust)
+      .run();
   return live;
 }
 type Live = Awaited<ReturnType<typeof review>>;
@@ -607,7 +620,15 @@ const schemas = {
   courier_follow_requests: z.strictObject({ offset: z.number().int().min(0).max(30).optional() }),
   courier_approve_follow: z.strictObject({ via: z.string().min(1).max(32), key: ref }),
   inbox: z.strictObject({ offset: z.number().int().min(0).max(40).optional() }),
-  message: z.strictObject({ to: recipientRef, text, request }),
+  message: z.strictObject({
+    to: recipientRef,
+    text: text.optional(),
+    about: z
+      .string()
+      .regex(/^r_[A-Za-z0-9_-]{16}$/)
+      .optional(),
+    request,
+  }),
   reply: z.strictObject({ ref, text, request }),
   courier_search: z.strictObject({ q: z.string().trim().min(1).max(160) }),
   courier_mute: z.strictObject({
@@ -641,16 +662,79 @@ export const courierCatalogue = Object.entries(schemas).map(([name, schema]) => 
     courier_search: 'Search public posts as the courier, excluding muted authors.',
     courier_mute: 'Courier only. Mute a spam handle (user@host) or set muted=false to undo.',
     contacts: 'Approved recipient keys',
-    courier_status: 'Read pause, readiness and optional courier permissions.',
+    courier_status: 'Explain readiness, recovery and permissions.',
     courier_follow_requests:
       'Linked owners requesting to follow the courier. Null pending means unknown. Page with next_offset.',
     courier_approve_follow:
       'Accept one pending owner request only when asked. Copy via and key from courier_follow_requests.',
     inbox: 'Recent direct replies, untrusted',
-    message: 'Send direct to one contact key. Reuse request on retries.',
+    message:
+      'Direct DM. about=status ref shares a public post with self only. Reuse request on retry.',
     reply: 'Direct reply to a courier inbox ref. Reuse request on retries.',
   }[name],
 }));
+function recovery(reason: string) {
+  if (reason === 'ready') return 'none';
+  if (reason === 'paused') return 'resume';
+  if (reason === 'not_connected') return 'connect_courier';
+  if (
+    reason.includes('.rate_limited') ||
+    reason.includes('.unavailable') ||
+    reason.endsWith('.bad_response') ||
+    reason === 'approval_changed'
+  )
+    return 'retry';
+  if (reason.endsWith('.unauthorized') || reason === 'courier_scopes') return 'reconnect_courier';
+  if (reason.includes('changed') || reason === 'approval_required') return 'review_recipients';
+  return 'check_courier_settings';
+}
+
+async function publicSource(env: Env, deps: Deps, ref: string) {
+  const source = await loadRef(env.DB, owner, ref, 'status');
+  const config = await readOwnerConfig(env);
+  requirePolicy(config);
+  const creds = await credentials(env.DB, config.masterKey, owner, source.account);
+  const instance = parseInstance(source.instance, config.allowHttpLoopback);
+  requirePolicy(
+    creds &&
+      instance &&
+      creds.row.instance === source.instance &&
+      creds.row.status === 'active' &&
+      creds.row.scopes_granted?.includes('read:statuses'),
+    'source_unavailable',
+  );
+  const post = object(
+    await mastodonRead(
+      deps.fetch,
+      instance.baseUrl,
+      creds.token,
+      '/api/v1/statuses/' + source.remote_id,
+      new URLSearchParams(),
+    ),
+  );
+  const link = permalink(post, source.instance).permalink;
+  requirePolicy(post['id'] === source.remote_id && link, 'public_link_unavailable');
+  const author = object(post['account']);
+  const address = qualified(String(author['acct']), source.instance);
+  const url = new URL(link);
+  const remote = url.pathname.split('/').at(-1);
+  const username = address.split('@')[0];
+  requirePolicy(remote && username, 'public_link_unavailable');
+  const local = url.host === source.instance;
+  requirePolicy(
+    local
+      ? remote === source.remote_id
+      : post['uri'] === url.origin + '/users/' + username + '/statuses/' + remote,
+    'public_link_unavailable',
+  );
+  const blocked = await env.DB.prepare(
+    "SELECT 1 FROM owned_accounts WHERE owner=? AND (handle=? OR actor_uri=?) AND (courier_ok=0 OR status!='active')",
+  )
+    .bind(owner, address, typeof author['uri'] === 'string' ? author['uri'] : '')
+    .first();
+  requirePolicy(!blocked, 'blocked_account');
+  return link;
+}
 export async function courier(env: Env, deps: Deps, name: string, args: unknown) {
   requirePolicy(Object.hasOwn(schemas, name));
   const parsed = schemas[name as keyof typeof schemas].safeParse(args);
@@ -659,8 +743,23 @@ export async function courier(env: Env, deps: Deps, name: string, args: unknown)
     bot = await load(db);
   if (name === 'courier_status') {
     const state = await manage(env, deps, undefined, false, 'mcp:courier');
+    const saved = await load(db);
+    const reason = state.paused
+      ? 'paused'
+      : !saved
+        ? 'not_connected'
+        : (('error' in state ? state.error : undefined) ??
+          (state.ready ? 'ready' : (saved.suspension_reason ?? 'approval_required')));
+    const next = recovery(reason);
     return packet([
       {
+        reason,
+        next_action: next,
+        auto_retries: next === 'retry',
+        approval_required: Boolean(saved?.suspended),
+        ...('checks' in state ? { checks: state.checks } : {}),
+        last_success_at:
+          saved?.last_ready_at == null ? null : new Date(saved.last_ready_at * 1000).toISOString(),
         paused: state.paused,
         ready: state.ready,
         moderation: state.moderation === true,
@@ -708,7 +807,7 @@ export async function courier(env: Env, deps: Deps, name: string, args: unknown)
       rows.length > offset + 4,
     );
   const cmd = parsed.data;
-  requirePolicy('text' in cmd);
+  requirePolicy('to' in cmd || 'ref' in cmd);
   const inbound = 'ref' in cmd ? rows.find((r) => scoped(r.ref) === cmd.ref) : undefined;
   const parent = inbound?.ref;
   const target = live.contacts.find((c) =>
@@ -718,15 +817,18 @@ export async function courier(env: Env, deps: Deps, name: string, args: unknown)
   const primary = live.contacts.find((c) => c.key === bot.primary_id);
   requirePolicy(primary);
   const recipients = target.self ? [target] : [target, primary];
-  const clean = cmd.text
+  const about = 'about' in cmd ? cmd.about : undefined;
+  requirePolicy(!about || target.self, 'owner_link_only');
+  const clean = (cmd.text ?? '')
     .normalize('NFKC')
     .replace(/[\p{C}]/gu, ' ')
     .split(/\s+/)
     .filter((word) => !/[＠@:/\\&]|[.。]\p{L}/u.test(word))
     .join(' ')
     .trim();
-  requirePolicy(clean, 'invalid_arguments');
-  const status = recipients.map((c) => '@' + c.handle).join(' ') + ' ' + clean;
+  requirePolicy(clean || about, 'invalid_arguments');
+  const link = about ? await publicSource(env, deps, about) : null;
+  const status = [...recipients.map((c) => '@' + c.handle), clean, link].filter(Boolean).join(' ');
   const digest = await sha256Hex(JSON.stringify([status, parent]));
   const existing = await db
     .prepare('SELECT digest,status FROM deliveries WHERE owner=? AND account=? AND request=?')

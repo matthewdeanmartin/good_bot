@@ -15,6 +15,7 @@ function fixture(mode: 'ready' | 'empty' | 'failed' | 'denied') {
     status: i === 2 ? 'revoked' : 'active',
     approver: !i,
     courier_ok: false,
+    reading_history: false,
     secondary_attention: false,
     discovery: i === 1,
   }));

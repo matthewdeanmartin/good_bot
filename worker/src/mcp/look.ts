@@ -1,3 +1,5 @@
+import { searchHistory, remember } from './history';
+import { watchedThreads, threadUpdates } from './thread-updates';
 import { body, permalink } from './post';
 import { z } from 'zod';
 import { buildInfo } from '../version';
@@ -71,7 +73,9 @@ const schemas = {
     ...dates,
     via,
     cursor: continuation,
-    mode: z.enum(['conversation', 'self']).optional(),
+    mode: z.enum(['conversation', 'self', 'watch', 'updates', 'unwatch']).optional(),
+    label: z.string().trim().min(1).max(80).optional(),
+    ack: continuation,
     verbose: z.boolean().optional(),
     compact: z.boolean().optional(),
   }),
@@ -81,7 +85,7 @@ const schemas = {
     cursor: continuation,
     author: ref.optional(),
     q: z.string().trim().min(1).max(160),
-    kind: z.enum(['accounts', 'statuses', 'hashtags']).optional(),
+    kind: z.enum(['accounts', 'statuses', 'hashtags', 'history']).optional(),
     via,
     compact: z.boolean().optional(),
   }),
@@ -127,10 +131,10 @@ const descriptions: Record<Name, string> = {
   research: 'Status refs with parent context, by thread.',
   sweep: 'Rank up to five feeds with reasons. Angry posts last.',
   accounts: 'Page through owned account labels.',
-  read: 'my_posts and catch_up span accounts (cursor acknowledges and continues, ack=coverage.ack finishes). Also home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name or refs after list:, members:, link:, quotes:, watch:, account:, post:, rest:, full:. Repeat filters with cursor.',
-  thread: 'Discussion or author thread (mode=self). Repeat ref and mode with cursor.',
+  read: 'Read feeds or refs. my_posts/catch_up span accounts; cursor continues, ack finishes. watched_threads lists tracked threads.',
+  thread: 'Read or watch a thread. Updates: cursor continues, ack finishes.',
   who: 'Profile and relationships including pending requests.',
-  search: 'Search one instance for accounts, hashtags and indexed posts.',
+  search: 'Search an instance or opted-in reading history.',
   version: 'Version, build, features.',
 };
 export const catalogue = Object.entries(schemas).map(([name, schema]) => ({
@@ -156,10 +160,10 @@ export const catalogue = Object.entries(schemas).map(([name, schema]) => ({
       .filter(([, v]) => !v.safeParse(undefined).success)
       .map(([k]) => k),
   },
-  annotations: { readOnlyHint: true },
+  annotations: { readOnlyHint: name !== 'thread' },
 }));
 
-export async function look(
+async function runLook(
   env: Env,
   deps: Deps,
   owner: string,
@@ -218,6 +222,8 @@ export async function look(
           'verbose',
           'watches',
           'compact',
+          'thread_updates',
+          'surfaced_history',
         ],
       },
     ]);
@@ -306,8 +312,20 @@ export async function look(
   const accounts = await listAccounts(env.DB, owner);
   const source = args['source'] ?? args['seed'] ?? '';
   const incremental = name === 'read' && (source === 'my_posts' || source === 'catch_up');
+  if (args['label'] && args['mode'] !== 'watch') throw new Refusal('invalid_arguments');
+  const tracking =
+    name === 'thread' && ['watch', 'unwatch', 'updates'].includes(args['mode'] ?? '');
   if (
-    (args['ack'] && (!incremental || args['cursor'])) ||
+    tracking &&
+    (brief ||
+      verbose ||
+      opts.since ||
+      opts.until ||
+      ((args['cursor'] || args['ack']) && args['mode'] !== 'updates'))
+  )
+    throw new Refusal('invalid_arguments');
+  if (
+    (args['ack'] && ((!incremental && !tracking) || args['cursor'])) ||
     (incremental && (args['boosts'] || args['replies'] || opts.since || opts.until || verbose))
   )
     throw new Refusal('invalid_arguments');
@@ -361,7 +379,7 @@ export async function look(
           ? ['read:lists']
           : name === 'who'
             ? ['read:accounts', 'read:follows']
-            : name === 'search'
+            : name === 'search' && args['kind'] !== 'history'
               ? ['read:search']
               : source === 'bookmarks'
                 ? ['read:bookmarks']
@@ -392,6 +410,26 @@ export async function look(
         new URLSearchParams(params),
         onHeaders,
       );
+  }
+  if (name === 'read' && source === 'watched_threads') {
+    if (opts.since || opts.until || args['boosts'] || args['replies'] || brief || verbose)
+      throw new Refusal('invalid_arguments');
+    return watchedThreads(env, owner, grant, viaLabel, args['cursor']);
+  }
+  if (name === 'search' && args['kind'] === 'history') {
+    if (args['author'] || brief) throw new Refusal('invalid_arguments');
+    return searchHistory(
+      env,
+      owner,
+      grant,
+      deps.now(),
+      accounts,
+      reader,
+      args['q'] ?? '',
+      viaLabel,
+      opts,
+      args['cursor'],
+    );
   }
   if (incremental) {
     const chosen = accounts.filter((a) => a.status === 'active' && (!viaLabel || a === account));
@@ -915,6 +953,34 @@ export async function look(
   } else if (name === 'thread' && bound) {
     const path = '/api/v1/statuses/' + bound.remote_id;
     const mode = args['mode'] ?? 'conversation';
+    if (tracking)
+      return threadUpdates(
+        r,
+        refKey,
+        bound.remote_id,
+        mode,
+        async (post) => {
+          const author = object(post['account']);
+          const held = withheld(post, 'thread');
+          return {
+            via: r.via,
+            ref: await reference('status', post['id']),
+            parent_ref: post['in_reply_to_id']
+              ? await reference('status', post['in_reply_to_id'])
+              : null,
+            at: createdAt(post['created_at']),
+            author: fenced(author['acct'], 72),
+            visibility: post['visibility'],
+            ...permalink(post, r.instance),
+            ...(held
+              ? { ...held, cw: fenced(post['spoiler_text'], 80) }
+              : { text: fenced(post['content'], 320) }),
+          };
+        },
+        args['ack'] ?? args['cursor'],
+        !!args['ack'],
+        args['label'],
+      );
     const scope = windowScope(
       [owner, account.id, account.instance, grant, 'thread', refKey, mode],
       opts,
@@ -945,6 +1011,15 @@ export async function look(
       }
       delivered = remoteId(post['id']);
     }
+    if (rows.length)
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO thread_seen(watch,status)
+      SELECT w.id,r.remote_id FROM watched_threads w JOIN mcp_refs r ON r.account=w.account
+      WHERE w.account=? AND w.grant_id=? AND w.ref=? AND r.kind='status'
+      AND r.ref IN (SELECT value FROM json_each(?))`,
+      )
+        .bind(account.id, grant, refKey, JSON.stringify(rows.map((row) => row['ref'])))
+        .run();
   } else if (name === 'who') {
     if (!bound && !handle.test(who)) throw new Refusal('invalid_arguments');
     const raw = object(
@@ -1034,4 +1109,16 @@ export async function look(
       next = await cursor(key, scope, String(offset - (offset % 30) + 30));
   }
   return pack(rows, truncated, next, undefined, coverage);
+}
+
+export async function look(...args: Parameters<typeof runLook>) {
+  const result = await runLook(...args);
+  const [env, deps, owner, grant, name, input] = args;
+  if (!['accounts', 'version', 'who'].includes(name) && object(input)['kind'] !== 'history') {
+    const projected = Object.hasOwn(result, 'structuredContent')
+      ? result.structuredContent
+      : (JSON.parse(result.content[0]?.text ?? '{}') as unknown);
+    await remember(env.DB, owner, grant, deps.now(), object(projected)['rows']);
+  }
+  return result;
 }

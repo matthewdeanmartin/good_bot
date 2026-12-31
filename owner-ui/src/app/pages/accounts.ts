@@ -263,6 +263,11 @@ export class AccountsPage implements OnInit {
       help: 'Lets Dot suggest people from feeds and threads. Saves who interacts with this account for private follow reviews. Good Bot checks public profiles and posts. Set filters and a shared daily review limit in People. Dot can save private verdicts and notes. Only you decide whom to follow.',
     },
     {
+      id: 'reading_history',
+      label: 'Remember surfaced posts',
+      help: 'Search posts Dot showed you on this account. Each connection keeps up to 200 references for 30 days. Turning this off clears the history.',
+    },
+    {
       id: 'secondary_attention',
       label: 'Secondary account alerts',
       help: 'Lets Secretary check for unread direct conversations and unanswered mentions when asked. It leaves read markers alone. No automatic alerts are sent. Unavailable for configured owner accounts.',

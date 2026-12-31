@@ -16,6 +16,7 @@ export interface AccountView {
   courier_ok: boolean;
   secondary_attention: boolean;
   discovery: boolean;
+  reading_history: boolean;
   status: 'active' | 'revoked';
   health: string;
   created_at: number;
@@ -35,6 +36,7 @@ interface Row {
   courier_ok: number;
   secondary_attention: number;
   discovery: number;
+  reading_history: number;
   status: 'active' | 'revoked';
   health: string;
   created_at: number;
@@ -58,6 +60,7 @@ function view(r: Row): AccountView {
     courier_ok: r.courier_ok === 1,
     secondary_attention: r.secondary_attention === 1,
     discovery: r.discovery === 1,
+    reading_history: r.reading_history === 1,
     status: r.status,
     health: r.health,
     created_at: r.created_at,
@@ -198,7 +201,7 @@ export async function listAccounts(
   const { results } = await db
     .prepare(
       `SELECT id,label,handle,instance,purpose,capabilities,scopes_granted,
-      approver,courier_ok,secondary_attention,discovery,status,health,created_at,last_verified_at
+      approver,courier_ok,secondary_attention,discovery,reading_history,status,health,created_at,last_verified_at
       FROM owned_accounts WHERE owner = ?1 AND label > ?2 ORDER BY label LIMIT ?3`,
     )
     .bind(owner, after ?? '', after === undefined ? -1 : 11)
@@ -248,6 +251,7 @@ export interface AccountPatch {
   courier_ok?: boolean;
   secondary_attention?: boolean;
   discovery?: boolean;
+  reading_history?: boolean;
 }
 
 export async function patchAccount(
@@ -261,7 +265,7 @@ export async function patchAccount(
   if (current === null) return null;
   await db
     .prepare(
-      `UPDATE owned_accounts SET label = ?3, purpose = ?4, approver = ?5, courier_ok = ?6, updated_at = ?7, secondary_attention=?8, discovery=?9
+      `UPDATE owned_accounts SET label = ?3, purpose = ?4, approver = ?5, courier_ok = ?6, updated_at = ?7, secondary_attention=?8, discovery=?9, reading_history=COALESCE(?10,reading_history)
        WHERE owner = ?1 AND id = ?2`,
     )
     .bind(
@@ -274,6 +278,7 @@ export async function patchAccount(
       now,
       Number(p.secondary_attention ?? current.secondary_attention),
       Number(p.discovery ?? current.discovery),
+      p.reading_history === undefined ? null : Number(p.reading_history),
     )
     .run();
   return getAccount(db, owner, id);

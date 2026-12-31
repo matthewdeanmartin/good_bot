@@ -22,7 +22,7 @@ in the owner's voice.
 | 4 | Give me three bookmarks worth reopening this weekend. | Yes | Look · read bookmarks until the agreed page limit or no more cursor. Expand only promising posts with rest:ref. |
 | 5 | Compare what two instances say about the same topic. | Yes | Look · search and research separately under each label. Deduplicate public permalinks. Index coverage can differ. |
 | 6 | Surface interesting posts from people I already trust. | Yes | Look · sweep with mode=social favours people the owner replies to, people who write to the owner, mutuals and posts several friends shared. |
-| 7 | Which saved posts have I already read in previous chats? | Gap | Bookmark cursors support paging. There is no durable per-post reading ledger or reviewed-bookmark filter. |
+| 7 | Which saved posts have I already read in previous chats? | Partial | Search opted-in reading history for keywords. Results carry the account and the time the post was surfaced. There is no reviewed-bookmark filter. |
 
 ## People and trust
 
@@ -44,7 +44,7 @@ in the owner's voice.
 | 16 | Triage my accounts and tell me where I need to look first. | Yes | Secretary · shift summarizes collected items and counts by account. Use item for details and acknowledge only delivered packets. |
 | 17 | On my secondary account, surface unanswered questions and skip routine thanks and fundraisers. | Partial | Secretary · attention uses content heuristics, notification markers and a limited sample of unread conversations. A marker cannot prove a particular mention went unread. Check coverage.scanned. |
 | 18 | Remember that I dealt with this alert without marking anything read in Mastodon. | Yes | Secretary · review_decision seen or restore changes Good Bot's own attention state. |
-| 19 | Watch one discussion for a new answer and tell me only what changed. | Partial | Look · thread can check now. No saved thread subscription, durable last-seen branch or built-in trigger. |
+| 19 | Watch one discussion for a new answer and tell me only what changed. | Yes | Look · watch the thread once, then request updates. Good Bot remembers the replies already shown on this connection, across branches visible to the instance. Checks run on demand. |
 | 20 | Remind me Friday if I still owe somebody an answer. | Gap | No due-date queue or scheduler in Good Bot. A host agent can schedule a separate check if it supports that feature. |
 | 21 | Tell me if a normally busy linked account has quietly stopped syncing. | Partial | Look · accounts gives current health. No historical baseline, per-source freshness report or independent stall alert through MCP. |
 
@@ -55,7 +55,14 @@ in the owner's voice.
 | 22 | Send me a short private heads-up from the courier about an urgent item. | Yes | Courier · check courier_status and contacts, then message the approved owner with a stable request ID when explicitly asked. Only the courier sends. Server admins can read DMs. |
 | 23 | Did I reply to the courier's last note? | Partial | Courier · inbox shows recent qualifying threaded replies to tracked deliveries. It is a bounded window, with no complete delivery history or read receipts. |
 | 24 | Search as the courier, mute a confirmed spammer, then rerun the search. | Yes | Courier · courier_search, courier_mute, then the same query. Optional moderation permission is required. Undo with muted=false. Personal accounts stay untouched. |
-| 25 | DM me a clickable link to the best public post in today's paper. | Gap | Look returns safe public permalinks in chat. Courier strips links from message text. Pasting a URL into message will not deliver the requested link. |
+| 25 | DM me a clickable link to the best public post in today's paper. | Yes | Courier · pass the public post ref in the message's `about` field. The Worker checks the post and its canonical link before sending to a verified owned recipient. |
+
+## Implemented since this review
+
+Thread baselines and updates, per-account opt-in surfaced-post search, courier
+recovery diagnostics and public status-ref links in DMs to the owner are now
+available. A thread check is on demand. Searchable history covers only posts
+returned after opt-in. See the [reader guide](../.agents/skills/good-bot-reader/SKILL.md).
 
 ## Next investments
 
@@ -63,14 +70,9 @@ in the owner's voice.
    author and booster separately, and include existing alt relationships in review
    packets. Preserve unknown states and per-account privacy. Rank locally before
    spending the model's budget. A mutual is context, never authority to act.
-2. **Private source delivery.** Let the owner request a courier delivery of a
-   Worker-issued status ref. Revalidate the account, public visibility and canonical
-   URL at send time. Permit a single verified link to an approved owned recipient.
-   Preserve the ban on arbitrary links, mentions and redirects.
-3. **Private reading memory.** Add account-scoped seen, snooze and watch state,
-   with retention controls and an explicit new-since-last-check operation. Keep
-   scheduling separate as described in [jobs and DAGs](IDEA_jobs_and_DAGs.md).
-4. **Coverage and freshness.** Distinguish no activity from incomplete polling.
+2. **Snoozed posts and reminders.** Let the owner set a due date and find posts
+   whose snooze has expired. See [jobs and DAGs](IDEA_jobs_and_DAGs.md).
+3. **Coverage and freshness.** Distinguish no activity from incomplete polling.
    Show the last successful scan by source and the next retry time before adding
    escalation rules.
 

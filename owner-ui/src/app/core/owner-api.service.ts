@@ -39,6 +39,7 @@ export interface Account {
   courier_ok: boolean;
   secondary_attention: boolean;
   discovery: boolean;
+  reading_history: boolean;
   status: 'active' | 'revoked';
   health: string;
   created_at: number;
@@ -60,7 +61,13 @@ export interface ConnectRequest {
 export type AccountPatch = Partial<
   Pick<
     Account,
-    'label' | 'purpose' | 'approver' | 'courier_ok' | 'secondary_attention' | 'discovery'
+    | 'label'
+    | 'purpose'
+    | 'approver'
+    | 'courier_ok'
+    | 'secondary_attention'
+    | 'discovery'
+    | 'reading_history'
   >
 >;
 

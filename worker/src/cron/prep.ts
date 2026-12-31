@@ -36,6 +36,8 @@ export async function enqueueTick(
     db.prepare('DELETE FROM reply_events WHERE at<?').bind(tick - 90 * day),
     db.prepare('DELETE FROM reading_peers WHERE checked<?').bind(tick - 90 * day),
     db.prepare('DELETE FROM reading_posts WHERE at<?').bind(tick - 30 * day),
+    db.prepare('DELETE FROM surfaced_posts WHERE at<=?').bind(tick - 30 * day),
+    db.prepare('DELETE FROM thread_pages WHERE issued<=?').bind(tick - 7 * day),
     db.prepare('DELETE FROM reading_seen WHERE at<?').bind(tick - 30 * day),
     db.prepare('DELETE FROM reading_pages WHERE issued<?').bind(tick - 7 * day),
     db.prepare('DELETE FROM watch_hits WHERE found_at<=?').bind(tick - HIT_TTL),

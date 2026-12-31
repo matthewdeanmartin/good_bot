@@ -206,6 +206,131 @@ beforeEach(async () => {
 const filtered = (filter_action: string, context: string) => [
   { filter: { title: 'Politics', context: [context], filter_action } },
 ];
+it('tracks new thread branches per connection and only acknowledges returned replies', async () => {
+  const root = { ...post, in_reply_to_id: null };
+  const children: Record<string, unknown>[] = [];
+  reply = (u) =>
+    u.pathname.endsWith('/context')
+      ? { ancestors: [], descendants: children }
+      : u.pathname.includes('/statuses/')
+        ? root
+        : [root];
+  const ref = (await tool('read', { source: 'home', via: 'b1' })).rows[0]?.['ref'];
+  const watch = { ref, mode: 'watch' };
+  expect((await tool('thread', watch)).rows[0]).toMatchObject({ watching: true, via: 'b1' });
+  expect((await tool('thread', { ...watch, via: 'a1' })).error).toBe('forbidden_by_policy');
+  expect((await tool('read', { source: 'watched_threads' })).rows).toMatchObject([
+    { ref, via: 'b1' },
+  ]);
+  children.push(
+    ...Array.from({ length: 12 }, (_, i) => ({
+      ...post,
+      id: String(80 + i),
+      content: 'reply ' + String(i),
+      in_reply_to_id: '27',
+    })),
+  );
+  children.unshift({
+    ...post,
+    id: '70',
+    in_reply_to_id: '27',
+    filtered: filtered('hide', 'thread'),
+  });
+  await tool('thread', watch);
+  const updates = { ref, mode: 'updates' };
+  const first = await tool('thread', updates);
+  expect(first.rows.length).toBeGreaterThan(0);
+  expect(first.cursor).toBeTruthy();
+  expect((await tool('thread', updates)).rows).toEqual(first.rows);
+  const received = [...first.rows];
+  let page = first;
+  while (page.cursor) {
+    page = await tool('thread', { ...updates, cursor: page.cursor });
+    received.push(...page.rows);
+  }
+  expect(new Set(received.map((r) => r['ref'])).size).toBe(12);
+  const ack = (page as unknown as { coverage: { ack: string } }).coverage.ack;
+  await tool('thread', { ...updates, ack });
+  await tool('thread', { ...updates, ack });
+  const other = (await authenticate()).access_token;
+  expect(
+    (await rpc('tools/call', { name: 'thread', arguments: updates }, 'look', other))
+      .structuredContent.error,
+  ).toBe('thread_not_watched');
+  children.unshift({ ...post, id: '29', content: 'late federated reply', in_reply_to_id: '27' });
+  expect((await tool('thread', updates)).rows).toMatchObject([
+    { text: { untrusted: 'late federated reply' } },
+  ]);
+  await tool('thread', { ref, mode: 'unwatch' });
+  expect((await tool('read', { source: 'watched_threads' })).rows).toEqual([]);
+});
+it('watches the root from a reply and remembers branches opened through the watched ref', async () => {
+  const root = { ...post, id: '21', in_reply_to_id: null };
+  const child = { ...post, id: '27', in_reply_to_id: '21' };
+  const branch = { ...post, id: '31', in_reply_to_id: '27', content: 'opened branch' };
+  const sibling = { ...post, id: '32', in_reply_to_id: '21', content: 'sibling' };
+  const descendants = [child];
+  reply = (u) => {
+    if (u.pathname.endsWith('/21/context')) return { ancestors: [], descendants };
+    if (u.pathname.endsWith('/27/context'))
+      return {
+        ancestors: [root],
+        descendants: descendants.filter((p) => p.in_reply_to_id === '27'),
+      };
+    if (u.pathname.endsWith('/21')) return root;
+    if (u.pathname.endsWith('/27')) return child;
+    return [child];
+  };
+  const ref = (await tool('read', { source: 'home', via: 'b1' })).rows[0]?.['ref'];
+  await tool('thread', { ref, mode: 'watch', label: 'Release planning' });
+  expect((await tool('read', { source: 'watched_threads' })).rows).toMatchObject([
+    { ref, via: 'b1', label: { untrusted: 'Release planning' } },
+  ]);
+  descendants.push(branch, sibling);
+  const opened = await tool('thread', { ref });
+  expect(opened.rows.some((row) => JSON.stringify(row).includes('opened branch'))).toBe(true);
+  expect((await tool('thread', { ref, mode: 'updates' })).rows).toMatchObject([
+    { text: { untrusted: 'sibling' } },
+  ]);
+});
+it('searches only opted-in surfaced posts, rechecks them live, and forgets disabled history', async () => {
+  const statuses: Record<string, unknown>[] = [{ ...post, content: 'SQLite migration notes' }];
+  reply = (u) =>
+    u.pathname === '/api/v1/statuses'
+      ? statuses.filter((p) => u.searchParams.getAll('id[]').includes(String(p['id'])))
+      : statuses;
+  const search = { q: 'sqlite migration', kind: 'history' };
+  await tool('read', { source: 'home', via: 'a1' });
+  expect((await tool('search', search)).rows).toEqual([]);
+  const account = await env.DB.prepare(
+    "SELECT id FROM owned_accounts WHERE label='b1'",
+  ).first<string>('id');
+  if (!account) throw new Error('missing account fixture');
+  expect((await owner('/accounts/' + account, 'PATCH', { reading_history: true })).status).toBe(
+    200,
+  );
+  await tool('read', { source: 'home', via: 'a1' });
+  const shown = await tool('read', { source: 'home', via: 'b1' });
+  expect((await tool('search', search)).rows).toMatchObject([
+    { via: 'b1', ref: shown.rows[0]?.['ref'], surfaced_at: new Date(now * 1000).toISOString() },
+  ]);
+  expect((await tool('search', { ...search, via: 'a1' })).rows).toEqual([]);
+  const other = (await authenticate()).access_token;
+  expect(
+    (await rpc('tools/call', { name: 'search', arguments: search }, 'look', other))
+      .structuredContent.rows,
+  ).toEqual([]);
+  statuses[0] = { ...statuses[0], filtered: filtered('hide', 'home') };
+  expect((await tool('search', search)).rows).toEqual([]);
+  statuses.length = 0;
+  expect((await tool('search', search)).rows).toEqual([]);
+  await owner('/accounts/' + account, 'PATCH', { reading_history: false });
+  expect(
+    await env.DB.prepare('SELECT COUNT(*) n FROM surfaced_posts WHERE account=?')
+      .bind(account)
+      .first('n'),
+  ).toBe(0);
+});
 describe('incremental reading', () => {
   const recent = (id: string, author: string, extra: Record<string, unknown> = {}) => ({
     ...post,
@@ -1061,7 +1186,17 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
   expect((await update({ pins, primary: '7' })).status).toBe(400);
   expect((await update({ pins, primary: '1' })).status).toBe(200);
   expect((await run('courier_status')).rows).toEqual([
-    { paused: false, ready: true, moderation: false, approvals: false },
+    {
+      paused: false,
+      ready: true,
+      moderation: false,
+      approvals: false,
+      reason: 'ready',
+      next_action: 'none',
+      auto_retries: false,
+      approval_required: false,
+      last_success_at: new Date(now * 1000).toISOString(),
+    },
   ]);
   const mute = { handle: spam.acct, muted: true };
   expect((await tool('courier_mute', mute)).error).toBe('role_required');
@@ -1159,6 +1294,12 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
       ? new Response(null, { status: 429 })
       : healthy(u);
   expect((await state()).ready).toBe(false);
+  expect((await run('courier_status')).rows[0]).toMatchObject({
+    reason: 'scopes.rate_limited',
+    auto_retries: true,
+    next_action: 'retry',
+    last_success_at: new Date(now * 1000).toISOString(),
+  });
   expect(
     await env.DB.prepare(
       "SELECT detail FROM audit_log WHERE action='courier.check' ORDER BY id DESC LIMIT 1",
@@ -1208,6 +1349,39 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
   );
   expect((await state()).ready).toBe(true);
   reply = healthy;
+  const article = {
+    ...post,
+    id: '723',
+    account: { id: '70', acct: 'writer' },
+    url: 'https://social.example/@writer/723',
+  };
+  reply = (u) =>
+    u.pathname === '/api/v1/timelines/home'
+      ? [article]
+      : u.pathname === '/api/v1/statuses/723'
+        ? article
+        : healthy(u);
+  const sourceRef = (await tool('read', { via: 'a1', source: 'home' })).rows[0]?.['ref'];
+  const share = { to: scoped('1'), about: sourceRef, request: 'share-post-00001' };
+  expect((await run('message', { ...share, to: scoped('7') })).error).toBe('owner_link_only');
+  const beforeShare = outgoing.length;
+  article.visibility = 'private';
+  expect((await run('message', share)).error).toBe('public_link_unavailable');
+  article.visibility = 'public';
+  article.url = 'https://elsewhere.example/@writer/723';
+  expect((await run('message', share)).error).toBe('public_link_unavailable');
+  expect(outgoing.length).toBe(beforeShare);
+  article.url = 'https://social.example/@writer/723';
+  recipients = ['1'];
+  const sentLink = await run('message', share);
+  expect(sentLink.rows).toHaveLength(1);
+  expect(JSON.parse(outgoing.at(-1)!)).toMatchObject({
+    status: '@a1@social.example ' + article.url,
+    visibility: 'direct',
+  });
+  expect((await run('message', share)).rows).toEqual(sentLink.rows);
+  expect(outgoing.length).toBe(beforeShare + 1);
+  reply = healthy;
   // An already-approved outside recipient can become an owned account without
   // interrupting the courier. Their former outside approval is retired.
   await env.DB.prepare(
@@ -1228,6 +1402,12 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
   ).toBe('outside_contacts_changed');
   follows.pop();
   expect((await state()).ready).toBe(false);
+  expect((await run('courier_status')).rows[0]).toMatchObject({
+    reason: 'outside_contacts_changed',
+    approval_required: true,
+    auto_retries: false,
+    next_action: 'review_recipients',
+  });
   await env.DB.prepare("UPDATE owned_accounts SET courier_ok=0 WHERE label='a1'").run();
   expect((await state()).error).toBe('blocked_account');
   bot.source.privacy = 'direct';

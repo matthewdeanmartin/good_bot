@@ -25,6 +25,7 @@ const account = (over: Partial<Account> = {}): Account => ({
   scopes_granted: null,
   approver: false,
   courier_ok: false,
+  reading_history: false,
   secondary_attention: false,
   discovery: false,
   status: 'active',
@@ -645,7 +646,7 @@ describe('AccountsPage', () => {
     const f = await render();
     const el = f.nativeElement as HTMLElement;
     const checks = el.querySelectorAll('tbody tr:first-child app-permission input');
-    expect(checks).toHaveLength(4);
+    expect(checks).toHaveLength(5);
     for (const box of checks) {
       const hint = el.querySelector('#' + (box.getAttribute('aria-describedby') ?? 'missing'));
       expect(hint?.textContent.trim()).toBeTruthy();
@@ -700,17 +701,19 @@ describe('AccountsPage', () => {
     const reconnect = vi.spyOn(page, 'reconnect').mockResolvedValue();
     const connect = vi.spyOn(page, 'connect').mockResolvedValue();
     const firstRow = el.querySelector<HTMLElement>('tbody tr')!;
-    const [approver, courier, discovery, secondary] = Array.from(
+    const [approver, courier, discovery, history, secondary] = Array.from(
       firstRow.querySelectorAll('input'),
     );
     approver?.dispatchEvent(new Event('change'));
     courier?.dispatchEvent(new Event('change'));
     discovery?.dispatchEvent(new Event('change'));
+    history?.dispatchEvent(new Event('change'));
     secondary?.dispatchEvent(new Event('change'));
     expect(update.mock.calls.map((c) => c[1])).toEqual([
       { approver: true },
       { courier_ok: true },
       { discovery: true },
+      { reading_history: true },
       { secondary_attention: true },
     ]);
     const buttons = Array.from(firstRow.querySelectorAll<HTMLButtonElement>('.actions button'));

@@ -326,6 +326,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
         approver: { field: bool, required: false },
         courier_ok: { field: bool, required: false },
         secondary_attention: { field: bool, required: false },
+        reading_history: { field: bool, required: false },
         discovery: { field: bool, required: false },
       },
       await jsonBody(c.req.raw),

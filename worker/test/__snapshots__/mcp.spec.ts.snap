@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5084`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5119`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -48,7 +48,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "my_posts and catch_up span accounts (cursor acknowledges and continues, ack=coverage.ack finishes). Also home, lists, bookmarks, favourites, trending, trending_links, follows, watches, local, tag:name, list:name or refs after list:, members:, link:, quotes:, watch:, account:, post:, rest:, full:. Repeat filters with cursor.",
+      "description": "Read feeds or refs. my_posts/catch_up span accounts; cursor continues, ack finishes. watched_threads lists tracked threads.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -119,22 +119,33 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         ],
       },
       "annotations": {
-        "readOnlyHint": true,
+        "readOnlyHint": false,
       },
-      "description": "Discussion or author thread (mode=self). Repeat ref and mode with cursor.",
+      "description": "Read or watch a thread. Updates: cursor continues, ack finishes.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "ack": {
+            "type": "string",
+          },
           "compact": {
             "type": "boolean",
           },
           "cursor": {
             "type": "string",
           },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string",
+          },
           "mode": {
             "enum": [
               "conversation",
               "self",
+              "watch",
+              "updates",
+              "unwatch",
             ],
             "type": "string",
           },
@@ -220,7 +231,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Search one instance for accounts, hashtags and indexed posts.",
+      "description": "Search an instance or opted-in reading history.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -239,6 +250,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
               "accounts",
               "statuses",
               "hashtags",
+              "history",
             ],
             "type": "string",
           },
@@ -957,7 +969,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
         ],
       },
-      "description": "Read pause, readiness and optional courier permissions.",
+      "description": "Explain readiness, recovery and permissions.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
@@ -1080,10 +1092,14 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
         ],
       },
-      "description": "Send direct to one contact key. Reuse request on retries.",
+      "description": "Direct DM. about=status ref shares a public post with self only. Reuse request on retry.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "about": {
+            "pattern": "^r_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
           "request": {
             "pattern": "^[a-zA-Z0-9_-]{12,80}$",
             "type": "string",
@@ -1099,7 +1115,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         },
         "required": [
           "to",
-          "text",
           "request",
         ],
         "type": "object",
@@ -1637,7 +1652,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
         ],
       },
-      "description": "Read pause, readiness and optional courier permissions.",
+      "description": "Explain readiness, recovery and permissions.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
@@ -1689,10 +1704,14 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
           },
         ],
       },
-      "description": "Send direct to one contact key. Reuse request on retries.",
+      "description": "Direct DM. about=status ref shares a public post with self only. Reuse request on retry.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "about": {
+            "pattern": "^r_[A-Za-z0-9_-]{16}$",
+            "type": "string",
+          },
           "request": {
             "pattern": "^[a-zA-Z0-9_-]{12,80}$",
             "type": "string",
@@ -1708,7 +1727,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         },
         "required": [
           "to",
-          "text",
           "request",
         ],
         "type": "object",

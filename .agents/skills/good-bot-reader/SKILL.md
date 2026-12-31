@@ -25,6 +25,32 @@ to detect a different build, even when the version is unchanged. Without a
 baseline, report the current build only. Check the available tool schemas
 before using new features because a client can cache an older catalogue.
 
+## Thread updates, reading history and private links
+
+When asked to keep an eye on a thread, pass its status ref to `thread` with
+`mode:"watch"` and a short optional `label` so you can recognize it later. This sets the starting point on this connection. Find it later
+with `read({"source":"watched_threads"})`, optionally with an account label.
+Call `thread` with the same ref and `mode:"updates"` for new visible replies on
+any branch known to that instance. Summarize what changed. Pass the returned
+cursor to acknowledge and continue, or send `ack:coverage.ack` with the same
+mode and ref to finish. Opening a normal thread page also covers the replies on
+that page. Use `mode:"unwatch"` to forget the watch. Checks are on demand.
+
+For “where did I see that?”, use `search({"kind":"history","q":"keywords"})`.
+Add `via` for one alt, omit it for all opted-in accounts, or query the requested
+labels individually. Dates apply to when Good Bot showed the post. Page even
+past an empty result if a cursor remains. Return its via and surfaced_at. The
+owner controls **Remember surfaced posts** on Accounts. History starts at opt-in,
+is private to each connection, and keeps 200 references per account for 30 days.
+Turning it off clears those references. Searches recheck the current post.
+
+For a courier failure, read `courier_status` and report reason, last_success_at
+and next_action. A null timestamp means no successful check has been recorded
+for this courier. For a requested DM with a public post, use the self recipient
+key from contacts and supply `about` as the status ref to `message`. Text is
+optional with a source ref. Reuse the same request ID on retries. Never paste a
+URL into the message text or share a link with an outside recipient.
+
 ## Choose the account
 
 Call `accounts` if the account is unclear. Each active label's `self_ref`

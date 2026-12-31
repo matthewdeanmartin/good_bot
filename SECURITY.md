@@ -129,12 +129,12 @@ courier. **There are only two ways it can send something harmful:**
 
 | Cause | What it could do | Controls |
 |---|---|---|
-| **Account hijack**: password or 2FA stolen, so the attacker uses the account directly and good_bot's controls don't apply | Message anyone, change the profile, change follows | The owner holds the credentials with 2FA. Good Bot verifies the profile, notification policy, primary copy account and outside contacts on scheduled checks, owner login and before sending. Changes to an approved destination require owner review. Recipients are told that any courier message containing an outside link is suspect (below). |
+| **Account hijack**: password or 2FA stolen, so the attacker uses the account directly and good_bot's controls don't apply | Message anyone, change the profile, change follows | The owner holds the credentials with 2FA. Good Bot verifies the profile, notification policy, primary copy account and outside contacts on scheduled checks, owner login and before sending. Changes to an approved destination require owner review. A verified owned recipient may receive a checked public Mastodon post link. Outside contacts receive link-free messages. |
 | **Token theft** from the Worker | Post statuses as the courier, *bypassing* the Worker's content rules | Token encrypted at rest, writes limited to `write:statuses`, optionally `write:mutes` and/or `write:follows` (no profile changes), revocable. The Worker checks direct visibility on its own sends. Revoke a compromised token on Mastodon. |
-| **Prompt injection of Dot**: hostile content Dot read, in the owner's inbox or a contact's reply, steers what Dot writes | Send a manipulative or misleading message to the owner or a contact | **Worker:** every recipient comes from a key, and mentions are built on the server. Dot's text has all `@` mentions and **all URLs stripped**, and the only links are Worker-built links to `about` refs on enrolled instances. Rate caps apply per recipient. Messages to contacts never carry proposals or codes. **Dot:** the §2 instruction. |
+| **Prompt injection of Dot**: hostile content Dot read, in the owner's inbox or a contact's reply, steers what Dot writes | Send a manipulative or misleading message to the owner or a contact | **Worker:** every recipient comes from a key, and mentions are built on the server. Dot's text has all `@` mentions and **all URLs stripped**, and a Worker-issued `about` ref may add one public post link only to an owned recipient. The Worker re-reads the post using its active source account, verifies the canonical author and status URL, and refuses links to opted-out owned authors. Rate caps apply per recipient. Messages to contacts never carry proposals or codes. **Dot:** the §2 instruction. |
 
 The rule people can rely on: **a genuine courier message contains no links except
-links to Mastodon posts on the owner's own servers.**
+verified links to public Mastodon posts shared directly with the owner.**
 
 Malicious messages *to the courier* from strangers don't get in: the notification
 policy drops non-followed senders and the Worker ignores them. Malicious messages

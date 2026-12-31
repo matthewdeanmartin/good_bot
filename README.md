@@ -96,6 +96,16 @@ for recipient keys and `inbox` for recent reply refs. Call
 Reuse the ID on retries. An uncertain result stays reserved. Check the
 courier's sent posts before considering a new request.
 
+To send a public post to your own phone, ask Dot to DM the post to one of
+your accounts. Dot passes its status ref as `about` with the recipient and request
+ID. Good Bot verifies the link at send time. For delivery problems, ask Dot why
+the courier cannot send and when its last successful check happened.
+
+Ask Dot to watch a thread, then ask what changed. It remembers which replies
+you have seen on that connection. To find posts Dot showed you across chats,
+enable **Remember surfaced posts** for the accounts you want under Accounts.
+Ask for a few keywords and an optional account or date range.
+
 Each direct message targets one approved account. Messages to contacts also
 copy the primary owner. Mentions and links in supplied text are filtered.
 A threaded `stop` from an approver pauses activity. Resume in Control.
