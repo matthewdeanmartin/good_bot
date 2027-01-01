@@ -16,6 +16,7 @@ import { runWatches } from './watches';
 import { HIT_TTL } from '../mcp/watch';
 
 const day = 86400;
+const AUDIT_DAYS = 90;
 export async function enqueueTick(
   db: D1Database,
   send: (jobs: Job[]) => Promise<unknown>,
@@ -24,6 +25,14 @@ export async function enqueueTick(
 ) {
   await db.batch([
     db.prepare('DELETE FROM event_subscriptions WHERE expires_at<=?').bind(tick - 7 * day),
+    db.prepare('DELETE FROM audit_log WHERE at<?').bind(tick - AUDIT_DAYS * day),
+    // Nobody handled these. Mastodon still has the originals.
+    db.prepare('DELETE FROM items WHERE acked_at IS NULL AND received_at<?').bind(tick - 90 * day),
+    db
+      .prepare(
+        'UPDATE items SET body=NULL,snippet=NULL,cw=NULL WHERE acked_at IS NULL AND received_at<? AND body IS NOT NULL',
+      )
+      .bind(tick - 30 * day),
     db.prepare('DELETE FROM courier_mail WHERE at<?').bind(tick - 30 * day),
     db
       .prepare(
@@ -312,7 +321,7 @@ export async function poll(
           j.owner,
           account,
           deps.now(),
-          budgetWindow(deps.now()).today,
+          (await budgetWindow(db, j.owner, deps.now())).today,
           get,
           new Set([...config.ownerHandles, ...accounts.map((a) => a.handle)]),
           true,

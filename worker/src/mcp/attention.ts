@@ -192,7 +192,7 @@ export async function inboxTool(
     rows.push(row);
   }
   const next = resume ? await cursor(env.TOKEN_MASTER_KEY, scope, String(resume)) : undefined;
-  return packet(rows, !!next, next, undefined, {
+  return packet(rows, !!next, next, {
     ...(stale ? { not_refreshed: true } : {}),
     scanned: Math.min(100, items.length),
     window_start: since,

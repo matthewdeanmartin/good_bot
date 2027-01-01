@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { FakeBrowser } from '../testing/fake-browser';
 import { Browser, LOCATION } from './browser';
-import { READ_SCOPES, scopesFor } from './capabilities';
+import { READ_SCOPES } from './capabilities';
 import { ALLOW_HTTP_LOOPBACK, API_BASE } from './config';
 import { parseInstance } from './instance';
 import { MastodonOAuth, OAuthError } from './mastodon-oauth.service';
@@ -64,16 +64,8 @@ describe('parseInstance', () => {
   );
 });
 
-describe('scopesFor', () => {
-  it('adds only the write scopes the capabilities need', () => {
-    expect(scopesFor([])).toEqual([...READ_SCOPES]);
-    expect(scopesFor(['lists', 'mutes_blocks'])).toEqual([
-      ...READ_SCOPES,
-      'write:blocks',
-      'write:lists',
-      'write:mutes',
-    ]);
-  });
+it('only asks to read', () => {
+  expect(READ_SCOPES.filter((s) => !s.startsWith('read:'))).toEqual(['push']);
 });
 
 describe('SessionStore', () => {
@@ -233,7 +225,6 @@ describe('OwnerApi', () => {
       access_token: 't',
       label: 'me',
       purpose: '',
-      capabilities: [],
       client_id: 'c',
       client_secret: 's',
     });
@@ -535,13 +526,10 @@ describe('MastodonOAuth', () => {
     const begun = oauth.beginConnect('127.0.0.1:3101', {
       label: 'proj',
       purpose: 'p',
-      capabilities: ['lists'],
     });
     await tick();
     const reg = http.expectOne('http://127.0.0.1:3101/api/v1/apps');
-    expect(new URLSearchParams(String(reg.request.body)).get('scopes')).toBe(
-      scopesFor(['lists']).join(' '),
-    );
+    expect(new URLSearchParams(String(reg.request.body)).get('scopes')).toBe(READ_SCOPES.join(' '));
     reg.flush({ client_id: 'cid2', client_secret: 'csec2' });
     await begun;
     const url = new URL(browser.navigations[0] ?? '');
@@ -555,7 +543,7 @@ describe('MastodonOAuth', () => {
       purpose: 'connect',
       accessToken: 'at2',
       client: { client_id: 'cid2', client_secret: 'csec2' },
-      connect: { label: 'proj', capabilities: ['lists'] },
+      connect: { label: 'proj' },
     });
   });
 

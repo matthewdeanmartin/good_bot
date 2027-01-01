@@ -110,7 +110,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     const seeded = await owner(
       'POST',
       '/accounts',
-      { instance: host('a'), access_token: acct('a1').token, label: 'me', capabilities: [] },
+      { instance: host('a'), access_token: acct('a1').token, label: 'me' },
       session,
     );
     expect(seeded).toMatchObject({ status: 400, json: { error: 'scopes_unverifiable' } });
@@ -126,7 +126,6 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
           instance: host(a.origin),
           access_token: token,
           label: a.username,
-          capabilities: [],
           client_id: app.client_id,
           client_secret: app.client_secret,
         },
@@ -134,8 +133,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
       );
       expect(res).toMatchObject({ status: 201, json: { account: { health: 'ok' } } });
     }
-    // A real PKCE token whose app holds exactly the scopes the capabilities need.
-    const scopes = `${READ} write:lists`;
+    const scopes = READ;
     const { token, app } = await pkceToken('a', acct('a2').username, scopes);
     secrets.push(token, app.client_secret);
     const proj = await owner(
@@ -145,7 +143,6 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
         instance: host('a'),
         access_token: token,
         label: 'proj',
-        capabilities: ['lists'],
         client_id: app.client_id,
         client_secret: app.client_secret,
       },
@@ -226,7 +223,6 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
         'thread',
         'who',
         'search',
-        'version',
         'discussions',
         'digest',
         'discover',
@@ -266,7 +262,6 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
       'thread',
       'who',
       'search',
-      'version',
       'discussions',
       'digest',
       'discover',
@@ -292,11 +287,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     ]);
     const serverInfo = await client.callTool({ name: 'server_info', arguments: {} });
     expect(serverInfo.structuredContent).toMatchObject({
-      rows: [{ connection: 'look', version: '0.20.0', endpoint: '/mcp/look' }],
-    });
-    const release = await client.callTool({ name: 'version', arguments: {} });
-    expect(release.structuredContent).toMatchObject({
-      rows: [{ version: client.getServerVersion()?.version }],
+      rows: [{ connection: 'look', version: '0.21.0', endpoint: '/mcp/look' }],
     });
     async function read(name: string, args: Record<string, string | string[]>) {
       const result = await client.callTool({ name, arguments: args });
@@ -492,12 +483,12 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
       await resumed.close();
     }
   });
-  it('refuses a token whose app holds more than the capabilities need', async () => {
+  it('refuses a token whose app can do more than read', async () => {
     const { token } = await pkceToken('b', acct('contact_b').username, `${READ} write:statuses`);
     const res = await owner(
       'POST',
       '/accounts',
-      { instance: host('b'), access_token: token, label: 'greedy', capabilities: [] },
+      { instance: host('b'), access_token: token, label: 'greedy' },
       session,
     );
     expect(res).toMatchObject({

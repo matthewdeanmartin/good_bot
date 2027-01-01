@@ -76,10 +76,10 @@ v1 has no automatic writes, and no MCP tool writes to an owned account.
 
 ### 4.1 One Worker holds the keys to 20+ accounts
 
-* **Least scope per account.** The default is read only. `write:mutes`,
-  `write:blocks`, `write:favourites`, `write:follows` and `write:lists` are requested
-  only for capabilities the owner enabled on *that* account. No owned account ever
-  gets `write:statuses`, `write:accounts`, legacy `follow` or `admin:*`. The courier
+* **Least scope per account.** Owned accounts are read only. `push` only manages the
+  token's own notification registration. Versions before 0.21 offered mute, block,
+  favourite, follow and list permissions that no code used. Such tokens keep them until
+  the owner reconnects, and the console says so. The courier
   delivery token gets `write:statuses` and its required read scopes.
   An optional owner-approved moderation upgrade adds exactly `read:search` and
   `write:mutes` for the same courier identity. A stolen upgraded token could
@@ -100,8 +100,8 @@ v1 has no automatic writes, and no MCP tool writes to an owned account.
   Profile repair never changes follows. Mastodon supports followers-only as a
   default. Every delivery separately requests and verifies direct visibility.
 * **Exact scopes, checked.** On connect the Worker reads the app's scopes from
-  `apps/verify_credentials` (Mastodon 4.3+) and refuses any token holding more than the
-  enabled capabilities need. It also refuses a token whose scopes can't be read.
+  `apps/verify_credentials` (Mastodon 4.3+) and refuses any token that can do more than
+  read. It also refuses a token whose scopes can't be read.
 * **Tokens encrypted at rest** in D1 (AES-GCM; the key is a Worker secret, wrapped
   per account, following the mawkingbird vault approach).
 * **Independent revocation** of any account, on the Owner UI and in the instance's
@@ -131,7 +131,7 @@ courier. **There are only two ways it can send something harmful:**
 |---|---|---|
 | **Account hijack**: password or 2FA stolen, so the attacker uses the account directly and good_bot's controls don't apply | Message anyone, change the profile, change follows | The owner holds the credentials with 2FA. Good Bot verifies the profile, notification policy, primary copy account and outside contacts on scheduled checks, owner login and before sending. Changes to an approved destination require owner review. A verified owned recipient may receive a checked public Mastodon post link. Outside contacts receive link-free messages. |
 | **Token theft** from the Worker | Post statuses as the courier, *bypassing* the Worker's content rules | Token encrypted at rest, writes limited to `write:statuses`, optionally `write:mutes` and/or `write:follows` (no profile changes), revocable. The Worker checks direct visibility on its own sends. Revoke a compromised token on Mastodon. |
-| **Prompt injection of Dot**: hostile content Dot read, in the owner's inbox or a contact's reply, steers what Dot writes | Send a manipulative or misleading message to the owner or a contact | **Worker:** every recipient comes from a key, and mentions are built on the server. Dot's text has all `@` mentions and **all URLs stripped**, and a Worker-issued `about` ref may add one public post link only to an owned recipient. The Worker re-reads the post using its active source account, verifies the canonical author and status URL, and refuses links to opted-out owned authors. Rate caps apply per recipient. Messages to contacts never carry proposals or codes. **Dot:** the §2 instruction. |
+| **Prompt injection of Dot**: hostile content Dot read, in the owner's inbox or a contact's reply, steers what Dot writes | Send a manipulative or misleading message to the owner or a contact | **Worker:** every recipient comes from a key, and mentions are built on the server. Text with an `@` mention or **any link is refused**, never edited, and a Worker-issued `about` ref may add one public post link only to an owned recipient. The Worker re-reads the post using its active source account, verifies the canonical author and status URL, and refuses links to opted-out owned authors. Rate caps apply per recipient. Messages to contacts never carry proposals or codes. **Dot:** the §2 instruction. |
 
 The rule people can rely on: **a genuine courier message contains no links except
 verified links to public Mastodon posts shared directly with the owner.**
@@ -296,7 +296,8 @@ answer from Dot proves nothing.
    any upstream request.
 5. **Courier content:** Dot text with URLs, mentions, extra handles and control
    characters; a `to` with an unlisted handle; a contact message with proposals or
-   with refs to a blacklisted account. Each is stripped or refused as specified.
+   with refs to a blacklisted account. Each is refused. Ordinary punctuation, such
+   as 10:30 or and/or, arrives unchanged.
    Output has only Worker-built mentions and `direct` visibility.
 6. **Blacklist:** with one account `courier_ok=false`, run full shifts, proposal
    cycles and contact messages. The courier never follows, messages or links to it.
@@ -305,8 +306,7 @@ answer from Dot proves nothing.
    stays ≤ 8 KiB, the others make progress, and nothing is lost after a simulated
    crash mid-tick.
 9. **Owner UI:** sign in with a non-owner actor, with an owner handle on a fake instance, with an MCP token on `/owner/*` and an owner session on `/mcp`, and from a cross-origin page. Each is rejected.
-10. **Token store:** a D1 dump contains no plaintext tokens, and scopes match the
-   enabled capabilities.
+10. **Token store:** a D1 dump contains no plaintext tokens, and scopes are read only.
 11. **Benign meta content:** a post *about* prompt injection can still be quoted.
 
 ## 6. Incident response

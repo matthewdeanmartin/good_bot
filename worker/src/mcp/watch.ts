@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { audit } from '../audit';
 import { mastodonRead } from '../mastodon/client';
 import { parseInstance } from '../mastodon/instance';
-import { credentials, listAccounts } from '../owner/accounts';
+import { credentials, defaultAccount, listAccounts } from '../owner/accounts';
 import { readOwnerConfig } from '../owner/config';
 import type { Deps } from '../owner/routes';
 import { position, resolve } from './browse';
@@ -12,6 +12,7 @@ import type { Row } from './format';
 import { qualified, remoteId } from './conversation';
 import { cursor, loadRef, saveRef } from './refs';
 import { fetchStatuses } from './snapshot';
+import { TYPED_HANDLE } from '../util/handle';
 
 export const HIT_TTL = 30 * 86400;
 export const MAX_WATCHES = 50;
@@ -120,12 +121,16 @@ export async function watchTool(
   let term = value ?? '';
   const target =
     kind === 'account' && refPattern.test(term) ? await loadRef(db, owner, term, 'account') : null;
-  const account = accounts.find(
-    (a) =>
-      a.status === 'active' &&
-      (via === undefined || a.label === via) &&
-      (!target || a.id === target.account),
-  );
+  const settings = await readOwnerConfig(env);
+  const account =
+    via === undefined && !target
+      ? defaultAccount(accounts, settings?.ownerHandles)
+      : accounts.find(
+          (a) =>
+            a.status === 'active' &&
+            (via === undefined || a.label === via) &&
+            (!target || a.id === target.account),
+        );
   if (!account) throw new Refusal('forbidden_by_policy');
   if (
     !['read:statuses', ...(kind === 'query' ? ['read:search'] : [])].every((scope) =>
@@ -138,11 +143,9 @@ export async function watchTool(
     term = term.replace(/^#/, '').toLowerCase();
     if (!/^[\p{L}\p{N}_]{1,100}$/u.test(term)) throw new Refusal('invalid_arguments');
   } else if (kind === 'account') {
-    if (!target && !/^@?[a-z0-9_]+(?:@[a-z0-9.-]+(?::\d{1,5})?)?$/i.test(term))
-      throw new Refusal('invalid_arguments');
-    const config = await readOwnerConfig(env);
-    const creds = config && (await credentials(db, config.masterKey, owner, account.id));
-    const instance = config && parseInstance(account.instance, config.allowHttpLoopback);
+    if (!target && !TYPED_HANDLE.test(term)) throw new Refusal('invalid_arguments');
+    const creds = settings && (await credentials(db, settings.masterKey, owner, account.id));
+    const instance = settings && parseInstance(account.instance, settings.allowHttpLoopback);
     if (!creds || !instance) throw new Refusal('instance_unavailable');
     const found = object(
       await mastodonRead(

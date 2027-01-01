@@ -4,21 +4,22 @@ import { Refusal } from '../mcp/format';
 import { Hono } from 'hono';
 import { consent, connections, resource } from '../mcp/oauth';
 import { audit, auditSources, recentAudit } from '../audit';
-import type { Capability } from '../capabilities';
-import { checkScopes, isCapability } from '../capabilities';
+import { checkScopes } from '../capabilities';
 import type { Fetch } from '../mastodon/client';
 import { UpstreamError, appScopes, revokeToken, verifyCredentials } from '../mastodon/client';
 import { parseInstance } from '../mastodon/instance';
-import { bool, listOf, parseBody, text } from '../util/validate';
+import { bool, parseBody, text } from '../util/validate';
 import type { Field } from '../util/validate';
 import {
   approverHandles,
   credentials,
+  defaultAccount,
   findDuplicate,
   replaceCredentials,
   getAccount,
   insertAccount,
   listAccounts,
+  makeDefault,
   markRevoked,
   patchAccount,
   purgeAccount,
@@ -218,7 +219,27 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
 
   // --- accounts ------------------------------------------------------------
 
-  r.get('/accounts', async (c) => c.json({ accounts: await listAccounts(c.env.DB, OWNER_ID) }));
+  r.get('/accounts', async (c) => {
+    const accounts = await listAccounts(c.env.DB, OWNER_ID);
+    // Show the account that is really used, chosen or not.
+    const main = defaultAccount(accounts, c.var.config.ownerHandles)?.id;
+    return c.json({ accounts: accounts.map((a) => ({ ...a, is_default: a.id === main })) });
+  });
+  r.post('/accounts/:id/default', async (c) => {
+    const id = c.req.param('id');
+    if ((await getAccount(c.env.DB, OWNER_ID, id))?.status !== 'active')
+      return fail(404, 'not_found');
+    await makeDefault(c.env.DB, OWNER_ID, id);
+    await audit(c.env.DB, deps.now(), {
+      owner: OWNER_ID,
+      actor: `owner:${c.var.session.handle}`,
+      action: 'account.update',
+      target: id,
+      outcome: 'ok',
+      detail: 'is_default',
+    });
+    return c.body(null, 204);
+  });
 
   r.post('/accounts', async (c) => {
     const body = parseBody(
@@ -228,7 +249,6 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
         label: { field: text(1, 32, LABEL), required: true },
         purpose: { field: text(0, 500), required: false },
         courier_ok: { field: bool, required: false },
-        capabilities: { field: listOf(isCapability, 4), required: true },
         client_id: { field: text(1, 256), required: false },
         client_secret: { field: text(1, 256), required: false },
         reconnect: { field: text(1, 64), required: false },
@@ -243,7 +263,6 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
       return fail(400, 'client_id_and_secret_go_together');
     }
     const token = v.access_token ?? '';
-    const capabilities: Capability[] = v.capabilities ?? [];
 
     let account;
     try {
@@ -259,7 +278,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
     // A token whose reach can't be checked is refused (fail closed).
     const scopes = await appScopes(deps.fetch, instance.baseUrl, token);
     if (scopes === null) return fail(400, 'scopes_unverifiable');
-    const check = checkScopes(scopes, capabilities);
+    const check = checkScopes(scopes);
     if (!check.ok) return c.json({ error: check.reason, scopes: check.scopes }, 400);
 
     const identity = {
@@ -268,7 +287,6 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
       accountId: account.id,
       handle: `${account.username}@${instance.host}`.toLowerCase(),
       actorUri: account.uri,
-      capabilities,
       scopesGranted: [...scopes].sort(),
       token,
       client:
@@ -336,15 +354,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
       },
       await jsonBody(c.req.raw),
     );
-    if (!body.ok) {
-      // Capabilities change the token's scopes, so they need a reconnect.
-      return fail(
-        400,
-        body.error === 'unknown_field:capabilities'
-          ? 'reconnect_to_change_capabilities'
-          : body.error,
-      );
-    }
+    if (!body.ok) return fail(400, body.error);
     const id = c.req.param('id');
     const existing = await getAccount(c.env.DB, OWNER_ID, id);
     if (existing === null) return fail(404, 'not_found');

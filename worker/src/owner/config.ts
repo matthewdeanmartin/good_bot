@@ -1,4 +1,5 @@
 import { importMasterKey } from '../crypto/vault';
+import { USERNAME } from '../util/handle';
 
 /** Single tenant (README D1). Every row is still keyed by owner. */
 export const OWNER_ID = 'owner';
@@ -11,7 +12,7 @@ export interface OwnerConfig {
   readonly allowHttpLoopback: boolean;
 }
 
-const HANDLE_RE = /^[a-z0-9_]+@[a-z0-9.-]+(?::\d{1,5})?$/;
+const HANDLE_RE = new RegExp(`^${USERNAME}@[a-z0-9.-]+(?::\\d{1,5})?$`);
 
 /**
  * Parses OWNER_ACTORS: handles separated by commas or whitespace, an optional

@@ -3,6 +3,7 @@ import { UpstreamError } from '../mastodon/client';
 import { object, Refusal } from './format';
 import type { Row } from './format';
 import { remoteId } from './conversation';
+import { FULL_HANDLE } from '../util/handle';
 import { evaluate, profileFilter, pool, priority, settings } from './discovery';
 import type { AccountView } from '../owner/accounts';
 export interface Candidate {
@@ -154,7 +155,7 @@ export async function screen(
       const acct = a['acct'].toLowerCase();
       const handle = acct.includes('@') ? acct : acct + '@' + account.instance;
       const skip =
-        !/^[a-z0-9_]+@[a-z0-9.-]+$/.test(handle) || handle.length > 260 || own.has(handle)
+        !FULL_HANDLE.test(handle) || handle.length > 260 || own.has(handle)
           ? 'own_or_invalid'
           : profileFilter(a, handle, rules, now, include);
       if (skip) {

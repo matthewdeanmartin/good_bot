@@ -10,7 +10,7 @@ function fixture(mode: 'ready' | 'empty' | 'failed' | 'denied') {
     id: String(i),
     label,
     handle: label + '@' + (i === 1 ? 'example.net' : 'example.org'),
-    capabilities: i === 1 ? ['lists'] : [],
+    is_default: i === 0,
     health: i === 1 ? 'unauthorized' : 'ok',
     status: i === 2 ? 'revoked' : 'active',
     approver: !i,

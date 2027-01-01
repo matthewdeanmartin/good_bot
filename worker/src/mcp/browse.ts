@@ -130,12 +130,12 @@ export async function batchPage<T>(
     }
     const row = await render(entry);
     if (!row) continue;
-    if (size(packet([...rows, row], true, '0'.repeat(84), undefined, coverage)) > 4096) {
+    if (size(packet([...rows, row], true, '0'.repeat(84), coverage)) > 4096) {
       if (!rows.length) throw new Refusal('row_too_large');
       next = await cursor(r.key, scope, String(i));
       break;
     }
     rows.push(row);
   }
-  return packet(rows, !!next, next, undefined, coverage);
+  return packet(rows, !!next, next, coverage);
 }

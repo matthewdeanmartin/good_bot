@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { audit } from '../src/audit';
 import { createApp } from '../src/app';
-import { scopesFor } from '../src/capabilities';
+import { READ_SCOPES } from '../src/capabilities';
 import { MAX_SECONDS } from '../src/owner/sessions';
 import { FakeMastodon } from './fake-mastodon';
 
@@ -11,14 +11,13 @@ const UI = 'http://127.0.0.1:4280';
 const T0 = 1_900_000_000;
 
 // OWNER_ACTORS in vitest.config.ts: me@social.example, alt@other.example
-const READ_ONLY = scopesFor([]);
-const ALL = scopesFor(['mutes_blocks', 'favourites', 'follows', 'lists']);
+const READ_ONLY = [...READ_SCOPES];
 
 function fake(): FakeMastodon {
   return new FakeMastodon(
     new Map([
       ['tok_me', { instance: 'social.example', id: '101', username: 'me', scopes: READ_ONLY }],
-      ['tok_proj', { instance: 'social.example', id: '102', username: 'proj', scopes: ALL }],
+      ['tok_proj', { instance: 'social.example', id: '102', username: 'proj', scopes: READ_ONLY }],
       ['tok_alt', { instance: 'other.example', id: '9001', username: 'alt', scopes: READ_ONLY }],
       ['tok_side', { instance: 'third.example', id: '7', username: 'side', scopes: READ_ONLY }],
       // An instance that can't report app scopes (pre-4.3): refused, fail closed.
@@ -99,18 +98,11 @@ class Client {
     this.session = res.json['session'] as string;
   }
 
-  async connect(
-    token: string,
-    instance: string,
-    label: string,
-    capabilities: string[] = [],
-    extra: object = {},
-  ) {
+  async connect(token: string, instance: string, label: string, extra: object = {}) {
     return this.call('POST', '/owner/accounts', {
       instance,
       access_token: token,
       label,
-      capabilities,
       ...extra,
     });
   }
@@ -307,23 +299,17 @@ describe('accounts', () => {
     await c.signIn();
   });
 
-  it('connects 3 accounts across 2 instances with exactly the scopes their capabilities need', async () => {
-    const me = await c.connect('tok_me', 'social.example', 'me', [], { purpose: 'personal' });
-    const proj = await c.connect(
-      'tok_proj',
-      'social.example',
-      'proj',
-      ['lists', 'follows', 'favourites', 'mutes_blocks'],
-      {
-        client_id: 'cid',
-        client_secret: 'csecret_proj',
-      },
-    );
+  it('connects 3 accounts across 2 instances and only ever with read access', async () => {
+    const me = await c.connect('tok_me', 'social.example', 'me', { purpose: 'personal' });
+    const proj = await c.connect('tok_proj', 'social.example', 'proj', {
+      client_id: 'cid',
+      client_secret: 'csecret_proj',
+    });
     const alt = await c.connect('tok_alt', 'other.example', 'alt');
     expect([me.status, proj.status, alt.status]).toEqual([201, 201, 201]);
     expect(proj.json['account']).toMatchObject({
       handle: 'proj@social.example',
-      scopes_granted: [...ALL].sort(),
+      scopes_granted: [...READ_ONLY].sort(),
       health: 'ok',
       approver: false,
       courier_ok: false,
@@ -340,16 +326,10 @@ describe('accounts', () => {
 
   it('stores no plaintext token or client secret anywhere in D1', async () => {
     await c.connect('tok_me', 'social.example', 'me');
-    await c.connect(
-      'tok_proj',
-      'social.example',
-      'proj',
-      ['lists', 'follows', 'favourites', 'mutes_blocks'],
-      {
-        client_id: 'cid',
-        client_secret: 'csecret_proj',
-      },
-    );
+    await c.connect('tok_proj', 'social.example', 'proj', {
+      client_id: 'cid',
+      client_secret: 'csecret_proj',
+    });
     await c.connect('tok_alt', 'other.example', 'alt');
     const tables = await env.DB.prepare(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'`,
@@ -393,17 +373,12 @@ describe('accounts', () => {
     expect((await c.connect('tok_alt', 'other.example', 'Bad Label')).json).toEqual({
       error: 'invalid_field:label',
     });
-    expect((await c.connect('tok_alt', 'other.example', 'a', ['post_statuses'])).json).toEqual({
-      error: 'invalid_field:capabilities',
+    expect(
+      (await c.connect('tok_alt', 'other.example', 'a', { capabilities: ['lists'] })).json,
+    ).toEqual({ error: 'unknown_field:capabilities' });
+    expect((await c.connect('tok_alt', 'other.example', 'a', { client_id: 'x' })).json).toEqual({
+      error: 'client_id_and_secret_go_together',
     });
-    expect((await c.connect('tok_alt', 'other.example', 'a', ['lists', 'lists'])).json).toEqual({
-      error: 'invalid_field:capabilities',
-    });
-    expect((await c.connect('tok_alt', 'other.example', 'a', [], { client_id: 'x' })).json).toEqual(
-      {
-        error: 'client_id_and_secret_go_together',
-      },
-    );
     expect((await c.connect('tok_remote', 'social.example', 'r')).json).toEqual({
       error: 'not_a_local_account',
     });
@@ -422,7 +397,7 @@ describe('accounts', () => {
     const older = READ_ONLY.filter((s) => s !== 'read:favourites');
     set('tok_before', '101', 'me', older);
     const client = { client_id: 'cid', client_secret: 'csecret' };
-    const first = await c.connect('tok_before', 'social.example', 'me', [], client);
+    const first = await c.connect('tok_before', 'social.example', 'me', client);
     // Accounts from before the favourites scope still connect and work.
     expect(first).toMatchObject({ status: 201, json: { account: { health: 'ok' } } });
     const id = (first.json['account'] as { id: string }).id;
@@ -432,9 +407,8 @@ describe('accounts', () => {
     )
       .bind(id)
       .run();
-    set('tok_after', '101', 'me', ALL);
-    const all = ['lists', 'follows', 'favourites', 'mutes_blocks'];
-    const again = await c.connect('tok_after', 'social.example', 'ignored', all, {
+    set('tok_after', '101', 'me', READ_ONLY);
+    const again = await c.connect('tok_after', 'social.example', 'ignored', {
       ...client,
       reconnect: id,
     });
@@ -446,33 +420,33 @@ describe('accounts', () => {
           label: 'me',
           purpose: 'kept',
           discovery: true,
-          scopes_granted: [...ALL].sort(),
+          scopes_granted: [...READ_ONLY].sort(),
         },
       },
     });
     expect([...c.mastodon.revoked]).toEqual(['tok_before']);
     expect(await env.DB.prepare('SELECT count(*) AS n FROM account_health').first('n')).toBe(0);
     // The same token coming back must stay usable.
-    await c.connect('tok_after', 'social.example', 'me', all, { ...client, reconnect: id });
+    await c.connect('tok_after', 'social.example', 'me', { ...client, reconnect: id });
     expect(c.mastodon.revoked.has('tok_after')).toBe(false);
     for (const [token, target] of [
       ['tok_stranger', id],
       ['tok_me', 'acct_missing'],
     ] as const)
-      expect(
-        (await c.connect(token, 'social.example', 'me', [], { reconnect: target })).json,
-      ).toEqual({ error: 'different_account' });
+      expect((await c.connect(token, 'social.example', 'me', { reconnect: target })).json).toEqual({
+        error: 'different_account',
+      });
     expect((await c.call('POST', `/owner/accounts/${id}/verify`)).json['account']).toMatchObject({
       health: 'ok',
     });
     // It also restores an account whose access was revoked.
     await c.call('POST', `/owner/accounts/${id}/revoke`);
     expect(
-      (await c.connect('tok_me', 'social.example', 'me', [], { reconnect: id })).json['account'],
+      (await c.connect('tok_me', 'social.example', 'me', { reconnect: id })).json['account'],
     ).toMatchObject({ id, status: 'active' });
   });
 
-  it('updates settings, but capabilities need a reconnect', async () => {
+  it('updates settings without a reconnect', async () => {
     const id = (
       (await c.connect('tok_me', 'social.example', 'me')).json['account'] as { id: string }
     ).id;
@@ -488,11 +462,6 @@ describe('accounts', () => {
       purpose: 'family and hobbies',
       approver: true,
       courier_ok: true,
-    });
-    expect(
-      (await c.call('PATCH', `/owner/accounts/${id}`, { capabilities: ['lists'] })).json,
-    ).toEqual({
-      error: 'reconnect_to_change_capabilities',
     });
     expect((await c.call('PATCH', `/owner/accounts/${id}`, { label: 'alt' })).json).toEqual({
       error: 'label_taken',
@@ -533,7 +502,7 @@ describe('accounts', () => {
 
   it('revokes upstream when client credentials are known, and forgets the token', async () => {
     const withClient = (
-      await c.connect('tok_alt', 'other.example', 'alt', [], {
+      await c.connect('tok_alt', 'other.example', 'alt', {
         client_id: 'cid',
         client_secret: 'csec',
       })
@@ -623,16 +592,10 @@ describe('accounts', () => {
   });
 
   it('keeps an audit trail without secrets', async () => {
-    await c.connect(
-      'tok_proj',
-      'social.example',
-      'proj',
-      ['lists', 'follows', 'favourites', 'mutes_blocks'],
-      {
-        client_id: 'cid',
-        client_secret: 'csecret_proj',
-      },
-    );
+    await c.connect('tok_proj', 'social.example', 'proj', {
+      client_id: 'cid',
+      client_secret: 'csecret_proj',
+    });
     await c.call(
       'POST',
       '/owner/session',

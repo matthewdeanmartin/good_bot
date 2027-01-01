@@ -13,6 +13,7 @@ import { cursor, saveRef } from './refs';
 import { screen } from './screen';
 import { samples } from './signals';
 import { refreshInbox } from '../cron/prep';
+import { pollingSettings } from '../cron/window';
 import type { Candidate } from './screen';
 import { counts, pool, priority, rulesFor } from './discovery';
 import { createdAt, remoteId } from './conversation';
@@ -28,16 +29,17 @@ export const followSchema = z.strictObject({
 export const initial =
   'Would you want this person in your feed next week? Look for thoughtful exchanges, shared interests and recurring original writing. A like alone is insufficient.';
 
-const calendar = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/New_York',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-export function budgetWindow(now: number) {
+/** The owner's calendar day. Steps by 15 minutes, since some zones are not on the hour. */
+export async function budgetWindow(db: D1Database, owner: string, now: number) {
+  const calendar = new Intl.DateTimeFormat('en-CA', {
+    timeZone: (await pollingSettings(db, owner)).timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
   const today = calendar.format(now * 1000);
-  let reset = Math.floor(now / 3600) * 3600 + 3600;
-  while (calendar.format(reset * 1000) === today) reset += 3600;
+  let reset = Math.floor(now / 900) * 900 + 900;
+  while (calendar.format(reset * 1000) === today) reset += 900;
   return { today, reset };
 }
 export async function followReview(
@@ -60,7 +62,7 @@ export async function followReview(
     throw new Refusal('invalid_arguments');
   const db = env.DB,
     now = deps.now(),
-    { today, reset } = budgetWindow(now);
+    { today, reset } = await budgetWindow(db, owner, now);
   const { daily: limit } = await rulesFor(db, owner);
   const budget = async () => {
     const used = await db
@@ -76,7 +78,7 @@ export async function followReview(
   const allowance = await budget();
   if (!label && action !== 'next' && action !== 'status') throw new Refusal('invalid_arguments');
   if (!label && action === 'next' && allowance.remaining <= 0)
-    return packet([], false, undefined, undefined, { ...allowance, stop: 'daily_limit' });
+    return packet([], false, undefined, { ...allowance, stop: 'daily_limit' });
   // Nothing collects interactions in the background unless a callback is set.
   if (action === 'status' || (action === 'next' && allowance.remaining > 0)) {
     const account = label && (await listAccounts(db, owner)).find((a) => a.label === label)?.id;
@@ -100,7 +102,7 @@ export async function followReview(
       )
       .bind(owner, now, today, '')
       .first<string>('label'));
-  if (!via) return packet([], false, undefined, undefined, { ...allowance, stop: 'empty' });
+  if (!via) return packet([], false, undefined, { ...allowance, stop: 'empty' });
   const accounts = await listAccounts(db, owner);
   const account = accounts.find((a) => a.label === via && a.status === 'active');
   if (!account) throw new Refusal('forbidden_by_policy');
@@ -187,7 +189,7 @@ export async function followReview(
     ]);
   }
   if (allowance.remaining <= 0)
-    return packet([], false, undefined, undefined, { ...allowance, stop: 'daily_limit' });
+    return packet([], false, undefined, { ...allowance, stop: 'daily_limit' });
   const config = await readOwnerConfig(env);
   if (!config) throw new Refusal('instance_unavailable');
   const creds = await credentials(db, config.masterKey, owner, account.id);
@@ -254,7 +256,7 @@ export async function followReview(
         : null,
     };
     const coverage = { ...(await budget()), rubric: fenced(rubric, 400) };
-    if (size(packet([row], false, undefined, undefined, coverage)) > 4096) {
+    if (size(packet([row], false, undefined, coverage)) > 4096) {
       coverage.rubric = fenced(rubric, 140);
       row.bio = fenced(a['note'], 60);
     }
@@ -274,15 +276,15 @@ export async function followReview(
           text: fenced(post['content'], examples.length ? 120 : 280),
         }),
       });
-      if (size(packet([row], false, undefined, undefined, coverage)) > 4096) {
+      if (size(packet([row], false, undefined, coverage)) > 4096) {
         examples.pop();
         break;
       }
     }
-    return packet([row], false, undefined, undefined, coverage);
+    return packet([row], false, undefined, coverage);
   }
 
-  return packet([], false, undefined, undefined, {
+  return packet([], false, undefined, {
     ...(await budget()),
     stop: 'no_match_in_sample',
   });

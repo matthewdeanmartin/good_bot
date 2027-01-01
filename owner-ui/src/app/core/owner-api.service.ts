@@ -2,7 +2,6 @@ import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http
 import { Injectable, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import type { Capability } from './capabilities';
 import { API_BASE } from './config';
 import { Problems } from './problems';
 import { SessionStore } from './session.store';
@@ -60,7 +59,7 @@ export interface Account {
   handle: string;
   instance: string;
   purpose: string;
-  capabilities: Capability[];
+  is_default: boolean;
   scopes_granted: string[] | null;
   approver: boolean;
   courier_ok: boolean;
@@ -78,7 +77,6 @@ export interface ConnectRequest {
   access_token: string;
   label: string;
   purpose: string;
-  capabilities: Capability[];
   client_id: string;
   client_secret: string;
   reconnect?: string;
@@ -268,6 +266,10 @@ export class OwnerApi {
         patch,
       )
     ).account;
+  }
+
+  async makeDefault(id: string): Promise<void> {
+    await this.send('POST', `/owner/accounts/${encodeURIComponent(id)}/default`);
   }
 
   async verifyAccount(id: string): Promise<Account> {

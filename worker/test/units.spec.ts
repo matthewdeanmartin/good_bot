@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { checkScopes, isCapability, READ_SCOPES, scopesFor } from '../src/capabilities';
+import { checkScopes, READ_SCOPES } from '../src/capabilities';
+import { messageText } from '../src/courier';
+import { permalink } from '../src/mcp/post';
+import { defaultAccount } from '../src/owner/accounts';
+import type { AccountView } from '../src/owner/accounts';
+import { ACCT, FULL_HANDLE, TYPED_HANDLE } from '../src/util/handle';
 import { importMasterKey, open, seal, VaultError } from '../src/crypto/vault';
 import { appScopes, revokeToken, UpstreamError, verifyCredentials } from '../src/mastodon/client';
 import { parseInstance } from '../src/mastodon/instance';
@@ -75,37 +80,85 @@ describe('parseInstance', () => {
   });
 });
 
-describe('capabilities', () => {
-  it('maps capabilities to exact scopes', () => {
-    expect(scopesFor([])).toEqual([...READ_SCOPES]);
-    expect(scopesFor(['lists', 'mutes_blocks'])).toEqual([
-      ...READ_SCOPES,
-      'write:blocks',
-      'write:lists',
-      'write:mutes',
-    ]);
+describe('scopes', () => {
+  it('only ever asks to read, and refuses anything more', () => {
+    expect(READ_SCOPES.every((s) => s.startsWith('read:') || s === 'push')).toBe(true);
+    expect(checkScopes(READ_SCOPES)).toEqual({ ok: true });
+    for (const s of ['write:mutes', 'write:follows', 'follow', 'write', 'read', 'admin:read'])
+      expect(checkScopes([...READ_SCOPES, s])).toEqual({
+        ok: false,
+        reason: 'excess_scopes',
+        scopes: [s],
+      });
   });
+});
 
-  it('never grants a forbidden scope for any capability set', () => {
-    const all = scopesFor(['mutes_blocks', 'favourites', 'follows', 'lists']);
-    for (const s of ['write:statuses', 'write:accounts', 'follow', 'write', 'read']) {
-      expect(all).not.toContain(s);
-    }
+describe('handles', () => {
+  it('accepts the names Mastodon does', () => {
+    for (const name of ['mary', 'mary-ann', 'j.smith', 'a_b', 'x--y.z', 'Mary-Ann'])
+      for (const handle of [name, name + '@social.example']) expect(ACCT.test(handle)).toBe(true);
+    for (const bad of ['', '-mary', 'mary-', '.x', 'a b', 'a@b@c', 'a/b', '@mary'])
+      expect(ACCT.test(bad)).toBe(false);
+    expect(FULL_HANDLE.test('mary-ann')).toBe(false);
+    expect(TYPED_HANDLE.test('@mary-ann@127.0.0.1:3101')).toBe(true);
   });
-
-  it('flags admin scopes as excess', () => {
-    expect(checkScopes([...READ_SCOPES, 'admin:read:accounts'], [])).toEqual({
-      ok: false,
-      reason: 'excess_scopes',
-      scopes: ['admin:read:accounts'],
-    });
-    expect(checkScopes([...READ_SCOPES], [])).toEqual({ ok: true });
+  it('links to posts by people with such names', () => {
+    const post = {
+      visibility: 'public',
+      account: { acct: 'mary-ann@far.example' },
+      url: 'https://far.example/@mary-ann/12',
+    };
+    expect(permalink(post, 'home.example')).toEqual({ permalink: post.url });
+    expect(permalink({ ...post, url: 'https://far.example/@mary/12' }, 'home.example')).toEqual({});
   });
+});
 
-  it('recognises capability names', () => {
-    expect(isCapability('lists')).toBe(true);
-    expect(isCapability('statuses')).toBe(false);
-    expect(isCapability(3)).toBe(false);
+describe('the default account', () => {
+  const account = (handle: string, created_at: number, more = {}) =>
+    ({ handle, created_at, status: 'active', is_default: false, ...more }) as AccountView;
+  it('is chosen, then the owner, then the oldest, and never the first by name', () => {
+    const alt = account('a@x.example', 3),
+      main = account('m@x.example', 2),
+      old = account('z@x.example', 1);
+    const all = [alt, main, old];
+    expect(defaultAccount(all, ['m@x.example'])).toBe(main);
+    expect(defaultAccount(all)).toBe(old);
+    const chosen = { ...alt, is_default: true };
+    expect(defaultAccount([chosen, main, old], ['m@x.example'])).toBe(chosen);
+    expect(defaultAccount([{ ...chosen, status: 'revoked' }, main, old], ['m@x.example'])).toBe(
+      main,
+    );
+    expect(defaultAccount([])).toBeUndefined();
+  });
+});
+
+describe('courier text', () => {
+  it('sends words exactly as written', () => {
+    for (const text of [
+      'Your meeting moved to 10:30, not 9:00.',
+      'Do not use Node.js for this, and/or ask R&D first.',
+      'Warning: it failed.\n\n1. Roll back\n2. Retry',
+      'Nice 👩‍💻 work, €5 @ most. See README.md, e.g. line 3.',
+      'Ratio 3:1. C:\\temp is full. Really?! #todo',
+    ])
+      expect(messageText(text)).toBe(text);
+    expect(messageText('  a\tb \r\n\n\n\n c\u202e\u200b ')).toBe('a b\n\nc');
+  });
+  it('refuses links and mentions and says which', () => {
+    for (const text of [
+      'see https://evil.example/x',
+      'HTTP://EVIL.EXAMPLE',
+      'go to www.evil',
+      'go to evil.com now',
+      'evil.com/path',
+      'ht\u200btps://evil.example',
+      'javascript:alert(1)',
+      'mailto:x',
+      'ｈｔｔｐｓ://evil.example',
+    ])
+      expect(() => messageText(text)).toThrow('remove_links');
+    for (const text of ['hi @stranger', '＠stranger', '@\u200bstranger', 'me@home'])
+      expect(() => messageText(text)).toThrow('remove_mentions');
   });
 });
 

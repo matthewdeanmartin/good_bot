@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import { commitPage, loadCursor } from '../src/cron/pages';
 import { createApp } from '../src/app';
-import { scopesFor } from '../src/capabilities';
+import { READ_SCOPES } from '../src/capabilities';
 import { importMasterKey } from '../src/crypto/vault';
 import { insertAccount } from '../src/owner/accounts';
 import { createSession } from '../src/owner/sessions';
@@ -178,8 +178,7 @@ beforeEach(async () => {
         actorUri: null,
         label,
         purpose: 'Test',
-        capabilities: [],
-        scopesGranted: scopesFor([]),
+        scopesGranted: [...READ_SCOPES],
         token: 'up_' + label,
         client: null,
       },
@@ -1241,17 +1240,22 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
   const scoped = (id: string) => pins.slice(0, 20) + '.' + id;
   const send = {
     to: scoped('7'),
-    text: 'Hello @stranger https://evil.example test',
+    text: 'Hello test at 10:30',
     request: 'message-00001',
   };
   expect((await run('message', { ...send, to: scoped('6') })).error).toBe('forbidden_by_policy');
-  expect((await run('message', { ...send, text: '＠evil' })).error).toBe('invalid_arguments');
+  for (const [text, error] of [
+    ['Hello @stranger', 'remove_mentions'],
+    ['See https://evil.example', 'remove_links'],
+    ['x'.repeat(401), 'text_over_400_characters'],
+  ])
+    expect((await run('message', { ...send, text })).error).toBe(error);
   expect((await run('message', send)).rows).toEqual([{ sent: '101' }]);
   expect((await run('message', send)).rows).toEqual([{ sent: '101' }]);
   expect(outgoing).toHaveLength(1);
   expect(JSON.parse(outgoing[0]!)).toEqual({
     visibility: 'direct',
-    status: '@friend@other.example @a1@social.example Hello test',
+    status: '@friend@other.example @a1@social.example Hello test at 10:30',
   });
   const dm = {
     id: '55',
@@ -1268,12 +1272,19 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
     { status: { ...dm, account: { ...friend, uri: 'https://evil.example/fake' } } },
   );
   expect((await run('inbox')).rows).toEqual([
-    { ref: scoped('55'), from: scoped('7'), text: { untrusted: 'Hi' } },
+    {
+      ref: scoped('55'),
+      from: scoped('7'),
+      at: null,
+      text: { untrusted: 'Hi' },
+      answered: false,
+    },
   ]);
   const answer = { ref: scoped('55'), text: 'OK', request: 'response-00001' };
   expect((await run('reply', { ...answer, ref: scoped('56') })).error).toBe('forbidden_by_policy');
   expect((await run('reply', answer)).rows).toEqual([{ sent: '102' }]);
   expect(JSON.parse(outgoing[1]!)).toMatchObject({ visibility: 'direct', in_reply_to_id: '55' });
+  expect((await run('inbox')).rows).toMatchObject([{ ref: scoped('55'), answered: true }]);
   expect((await run('message', { ...send, request: 'message-00002' })).rows).toHaveLength(1);
   expect((await run('message', { ...send, request: 'message-00003' })).error).toBe('rate_limited');
   recipients = ['1'];
@@ -1318,7 +1329,7 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
   reply = (u) => {
     if (u.host === 'alt.example')
       return u.pathname.includes('/apps/')
-        ? { scopes: scopesFor([]) }
+        ? { scopes: [...READ_SCOPES] }
         : { ...alt, id: '2', acct: 'newalt', username: 'newalt' };
     if (u.pathname.endsWith('/lookup') && u.searchParams.get('acct') === alt.acct) return alt;
     return healthy(u);
@@ -1327,7 +1338,6 @@ it('pins the follow list, limits sends and admits only threaded direct replies',
     instance: 'alt.example',
     access_token: 'alt_mock',
     label: 'newalt',
-    capabilities: [],
     courier_ok: true,
   });
   expect(linked.status).toBe(201);
@@ -2010,7 +2020,6 @@ describe('Dot authorization', () => {
               'thread',
               'who',
               'search',
-              'version',
               'discussions',
               'digest',
               'discover',
@@ -2055,7 +2064,7 @@ describe('Dot authorization', () => {
       expect(server.structuredContent.rows[0]).toMatchObject({
         connection,
         environment: 'production',
-        version: '0.20.0',
+        version: '0.21.0',
         tools: result.tools?.map((t) => t.name),
       });
       const tokens = encode(JSON.stringify(result)).length;
@@ -2348,18 +2357,28 @@ describe('Look through owned accounts', () => {
     expect((await tool('accounts', { cursor: first.cursor })).error).toBe('invalid_cursor');
     expect(calls).toHaveLength(0);
   });
-  it('reports the current build even for clients with a cached accounts tool', async () => {
-    const info = await tool('version');
+  it('reports the current build in one place, and which account is the default', async () => {
+    const info = await tool('server_info');
     const health = await (
       await request('/health')
     ).json<{ version: string; build_id: string; built_at: string }>();
     const build = { version: health.version, build_id: health.build_id, built_at: health.built_at };
     expect(health.build_id).toBeTruthy();
     expect(info.rows).toMatchObject([build]);
-    expect(info.rows[0]?.['features']).toContain('self_threads');
-    expect(await tool('accounts')).toMatchObject({ build });
-    expect((await tool('version', { via: 'a1' })).error).toBe('invalid_arguments');
-    expect(calls).toHaveLength(0);
+    expect((await tool('version')).error).toBe('forbidden_by_policy');
+    const main = async () =>
+      (await tool('accounts')).rows.filter((a) => a['default']).map((a) => a['via']);
+    await env.DB.prepare("UPDATE owned_accounts SET created_at=1 WHERE label='b1'").run();
+    expect(await main()).toEqual(['b1']);
+    const home = async () => (await tool('read', { source: 'home' })).rows[0]?.['via'];
+    expect(await home()).toBe('b1');
+    const id = await env.DB.prepare("SELECT id FROM owned_accounts WHERE label='a2'").first('id');
+    expect((await owner('/accounts/' + String(id) + '/default', 'POST')).status).toBe(204);
+    expect((await owner('/accounts/missing/default', 'POST')).status).toBe(404);
+    expect(await main()).toEqual(['a2']);
+    expect(await home()).toBe('a2');
+    // Only the two reads. Nothing about accounts asks Mastodon.
+    expect(calls).toHaveLength(2);
   });
   it('discovers accounts and reads threads, profiles, lists and searches with scoped refs', async () => {
     const labels = (await tool('accounts')).rows;

@@ -3,8 +3,6 @@ import { Notice } from '../ui/notice';
 import { Permission } from '../ui/permission';
 import type { OnInit } from '@angular/core';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import type { Capability } from '../core/capabilities';
-import { CAPABILITIES } from '../core/capabilities';
 import { MastodonOAuth } from '../core/mastodon-oauth.service';
 import type { Account, AccountPatch } from '../core/owner-api.service';
 import { OwnerApi } from '../core/owner-api.service';
@@ -80,7 +78,11 @@ const LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/;
                     </button>
                   </form>
                 } @else {
-                  <strong>{{ a.label }}</strong><br />{{ a.handle }}<br />{{ a.purpose }}
+                  <strong>{{ a.label }}</strong>
+                  @if (a.is_default) {
+                    <span class="usa-tag">Default</span>
+                  }
+                  <br />{{ a.handle }}<br />{{ a.purpose }}
                   <div>
                     <button
                       class="usa-button usa-button--unstyled"
@@ -95,13 +97,16 @@ const LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/;
                 }
               </th>
               <td data-label="Access & health">
-                {{ a.capabilities.length === 0 ? 'read only' : a.capabilities.join(', ') }}<br />
+                {{ canWrite(a) ? 'can write' : 'read only' }}<br />
                 <span
                   class="usa-tag"
                   [class.good]="a.health === 'ok' && a.status === 'active'"
                   [class.bad]="a.health !== 'ok' || a.status === 'revoked'"
                   >{{ a.status === 'revoked' ? 'revoked' : a.health }}</span
                 >
+                @if (a.status === 'active' && canWrite(a)) {
+                  <br /><strong>Reconnect to remove write access.</strong> Good Bot never uses it.
+                }
                 @if (a.status === 'active' && !a.scopes_granted?.includes('read:favourites')) {
                   <br />Reconnect to let Dot learn from your favourites.
                 }
@@ -141,6 +146,16 @@ const LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/;
                     >
                       Revoke
                     </button>
+                    @if (!a.is_default) {
+                      <button
+                        class="usa-button usa-button--unstyled"
+                        type="button"
+                        [disabled]="!!busy()"
+                        (click)="makeDefault(a)"
+                      >
+                        Make default
+                      </button>
+                    }
                   }
                   <button
                     class="usa-button usa-button--unstyled"
@@ -181,8 +196,8 @@ const LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/;
     <section class="panel">
       <h3>Connect an account</h3>
       <p>
-        Sign in on the account’s instance. Good Bot requests read access and only the extra
-        permissions you choose. It cannot post as you.
+        Sign in on the account’s instance. Good Bot only asks to read. It cannot post, follow or
+        change anything as you.
       </p>
       <form (submit)="$event.preventDefault(); connect()">
         <div class="form-grid">
@@ -243,25 +258,6 @@ const LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/;
             separate.
           </p>
         </div>
-        <fieldset class="usa-fieldset">
-          <legend class="usa-legend">Let agents change things on this account</legend>
-          <div class="usa-hint">
-            Leave these unchecked. Good Bot has no feature that uses them yet. Reading always works
-            without them.
-          </div>
-          @for (cap of capabilities; track cap.id) {
-            <div class="usa-checkbox">
-              <input
-                type="checkbox"
-                class="usa-checkbox__input"
-                [id]="cap.id"
-                [checked]="chosen().has(cap.id)"
-                (change)="toggle(cap.id)"
-              />
-              <label class="usa-checkbox__label" [for]="cap.id">{{ cap.label }}</label>
-            </div>
-          }
-        </fieldset>
         <button
           type="submit"
           class="usa-button"
@@ -326,10 +322,11 @@ export class AccountsPage implements OnInit {
       help: 'Lets Secretary check for unread direct conversations and unanswered mentions when asked. It leaves read markers alone. No automatic alerts are sent. Unavailable for configured owner accounts.',
     },
   ] as const;
-  protected readonly capabilities = CAPABILITIES;
+  protected canWrite(a: Account) {
+    return !!a.scopes_granted?.some((s) => s.startsWith('write'));
+  }
   protected readonly accounts = signal<Account[]>([]);
   protected readonly error = signal<string | null>(null);
-  protected readonly chosen = signal(new Set<Capability>());
   protected readonly invalidLabel =
     'Invalid label. Use up to 32 letters, digits, hyphens or underscores, starting with a letter or digit.';
   protected readonly editing = signal('');
@@ -354,13 +351,6 @@ export class AccountsPage implements OnInit {
     }, 'Loading accounts…');
   }
 
-  toggle(cap: Capability): void {
-    const next = new Set(this.chosen());
-    if (next.has(cap)) next.delete(cap);
-    else next.add(cap);
-    this.chosen.set(next);
-  }
-
   async connect(): Promise<void> {
     if (this.problem()) return;
     const v = this.form();
@@ -369,18 +359,16 @@ export class AccountsPage implements OnInit {
         label: slug(v.label),
         courier_ok: v.courierOk,
         purpose: v.purpose,
-        capabilities: CAPABILITIES.map((c) => c.id).filter((id) => this.chosen().has(id)),
       }),
     );
   }
 
-  /** Fresh authorization with the same capabilities. Stored history stays. */
+  /** Fresh, read-only authorization. Stored history stays. */
   async reconnect(account: Account): Promise<void> {
     await this.run(() =>
       this.oauth.beginConnect(account.instance, {
         label: account.label,
         purpose: account.purpose,
-        capabilities: account.capabilities,
         reconnect: account.id,
       }),
     );
@@ -407,6 +395,15 @@ export class AccountsPage implements OnInit {
       this.replace(await this.api.updateAccount(account.id, { label, purpose: purpose.trim() }));
       this.editing.set('');
       this.saved.set('Saved as ' + label + '. Tell Dot if it knows the old name.');
+    });
+  }
+
+  /** Agents use this account when they name none. */
+  async makeDefault(account: Account): Promise<void> {
+    await this.run(async () => {
+      await this.api.makeDefault(account.id);
+      this.accounts.set(await this.api.listAccounts());
+      this.saved.set(account.label + ' is now the default.');
     });
   }
 

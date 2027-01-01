@@ -2,6 +2,8 @@
 
 **Milestone:** M2 Upkeep + memory · **Depends on:** 06
 
+> **Not built.** Kept as an idea. See D6 in [the spec](../README.md).
+
 ## Why
 
 Dot does the research and the owner decides. This sprint builds the proposal

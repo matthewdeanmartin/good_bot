@@ -12,7 +12,8 @@ import { ApiError, OwnerApi } from '../core/owner-api.service';
 const MESSAGES: Readonly<Record<string, string>> = {
   not_owner: 'That account is not one of the owner accounts.',
   excess_scopes: 'The instance granted more than good_bot may hold. Nothing was saved.',
-  missing_scopes: 'The instance granted less than these capabilities need. Nothing was saved.',
+  missing_scopes:
+    'The instance granted less than Good Bot needs to read this account. Nothing was saved.',
   scopes_unverifiable:
     'That instance cannot say what good_bot would be allowed to do (it needs Mastodon 4.3 or newer). Nothing was saved.',
   'unknown_field:courier_ok':
@@ -146,7 +147,6 @@ export class CallbackPage implements OnInit {
           access_token: done.accessToken,
           label: done.connect.label,
           purpose: done.connect.purpose,
-          capabilities: done.connect.capabilities,
           client_id: done.client.client_id,
           client_secret: done.client.client_secret,
           ...(done.connect.courier_ok ? { courier_ok: true } : {}),

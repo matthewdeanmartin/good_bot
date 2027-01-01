@@ -77,7 +77,7 @@ export async function people(
       target: account,
       outcome: 'ok',
     });
-  const { today, reset } = budgetWindow(now);
+  const { today, reset } = await budgetWindow(db, owner, now);
   const info = await rulesFor(db, owner, account);
   const stats = await counts(db, owner, now, today, account);
   const used = await db

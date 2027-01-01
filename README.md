@@ -201,9 +201,12 @@ and time zone. See [the details](spec/routines-and-budgets.md).
 
 Ask “Call server_info and report the environment, connection, server version
 and build ID.” All three connections report their live tool names and supported
-MCP protocol versions. Look also retains the `version` tool. A client
-with an older tool list can check `accounts.build`. Compare with `/health` on
+MCP protocol versions. Compare with `/health` on
 the same Worker to confirm which deployment answered.
+
+When an agent names no account, it reads through your default account. That is the one
+you choose with **Make default** on the Accounts page. Until then it is the first
+account in `OWNER_ACTORS`.
 
 ### Try the reader
 

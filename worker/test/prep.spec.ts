@@ -10,7 +10,7 @@ import { baseFixture, scaleFixture } from '../../harness/src/fixtures';
 import corpus from '../../harness/corpus/injection.json';
 import { importMasterKey } from '../src/crypto/vault';
 import { insertAccount } from '../src/owner/accounts';
-import { scopesFor } from '../src/capabilities';
+import { READ_SCOPES } from '../src/capabilities';
 import { enqueueTick, poll } from '../src/cron/prep';
 import { commitPage, loadCursor } from '../src/cron/pages';
 import type { Job } from '../src/cron/pages';
@@ -65,8 +65,7 @@ async function seed(scale = false) {
         label: a.key,
         actorUri: null,
         purpose: '',
-        capabilities: [],
-        scopesGranted: scopesFor([]),
+        scopesGranted: [...READ_SCOPES],
         token: a.token,
         client: null,
       },
@@ -728,7 +727,7 @@ describe('scheduled account prep', () => {
       cw: 'Warning',
     });
     expect(await loadCursor(db, job, 'conversations')).toMatchObject({ position: '900' });
-    now += 40 * 86400;
+    now += 20 * 86400;
     await jobsForTick();
     expect(await db.prepare('SELECT body FROM items').first('body')).toBe('private DM');
     await db.prepare("UPDATE items SET acked_shift='s',acked_at=?").bind(now).run();

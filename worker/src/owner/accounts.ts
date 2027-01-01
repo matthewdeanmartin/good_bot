@@ -1,5 +1,3 @@
-import type { Capability } from '../capabilities';
-import { isCapability } from '../capabilities';
 import { open, seal } from '../crypto/vault';
 import { randomToken } from '../util/b64';
 
@@ -10,7 +8,8 @@ export interface AccountView {
   handle: string;
   instance: string;
   purpose: string;
-  capabilities: Capability[];
+  /** Used when an agent names no account. At most one. */
+  is_default: boolean;
   scopes_granted: string[] | null;
   approver: boolean;
   courier_ok: boolean;
@@ -30,7 +29,7 @@ interface Row {
   instance: string;
   account_id: string;
   purpose: string;
-  capabilities: string;
+  is_default: number;
   scopes_granted: string | null;
   approver: number;
   courier_ok: number;
@@ -47,14 +46,13 @@ interface Row {
 }
 
 function view(r: Row): AccountView {
-  const caps: unknown = JSON.parse(r.capabilities);
   return {
     id: r.id,
     label: r.label,
     handle: r.handle,
     instance: r.instance,
     purpose: r.purpose,
-    capabilities: Array.isArray(caps) ? caps.filter(isCapability) : [],
+    is_default: r.is_default === 1,
     scopes_granted: r.scopes_granted === null ? null : r.scopes_granted.split(' '),
     approver: r.approver === 1,
     courier_ok: r.courier_ok === 1,
@@ -80,7 +78,6 @@ export interface NewAccount {
   courierOk?: boolean;
   label: string;
   purpose: string;
-  capabilities: Capability[];
   scopesGranted: string[];
   token: string;
   client: { clientId: string; clientSecret: string } | null;
@@ -103,7 +100,7 @@ export async function insertAccount(
       `INSERT INTO owned_accounts (id, owner, instance, account_id, handle, actor_uri, label, purpose,
          capabilities, scopes_granted, status, health, token_sealed, client_id, client_secret_sealed,
          created_at, updated_at, last_verified_at, courier_ok)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'active', ?11, ?12, ?13, ?14, ?15, ?15, ?15, ?16)`,
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '[]', ?9, 'active', ?10, ?11, ?12, ?13, ?14, ?14, ?14, ?15)`,
     )
     .bind(
       id,
@@ -114,7 +111,6 @@ export async function insertAccount(
       a.actorUri,
       a.label,
       a.purpose,
-      JSON.stringify(a.capabilities),
       a.scopesGranted.join(' '),
       'ok',
       tokenSealed,
@@ -148,8 +144,8 @@ export async function replaceCredentials(
   const [updated] = await db.batch([
     db
       .prepare(
-        `UPDATE owned_accounts SET token_sealed=?5,client_id=?6,client_secret_sealed=?7,capabilities=?8,
-           scopes_granted=?9,handle=?10,status='active',health='ok',updated_at=?11,last_verified_at=?11
+        `UPDATE owned_accounts SET token_sealed=?5,client_id=?6,client_secret_sealed=?7,
+           scopes_granted=?8,handle=?9,status='active',health='ok',updated_at=?10,last_verified_at=?10
          WHERE owner=?1 AND id=?2 AND instance=?3 AND account_id=?4`,
       )
       .bind(
@@ -160,7 +156,6 @@ export async function replaceCredentials(
         token,
         a.client?.clientId ?? null,
         secret,
-        JSON.stringify(a.capabilities),
         a.scopesGranted.join(' '),
         a.handle,
         now,
@@ -200,13 +195,33 @@ export async function listAccounts(
   // unique label, with one extra row to detect another page.
   const { results } = await db
     .prepare(
-      `SELECT id,label,handle,instance,purpose,capabilities,scopes_granted,
+      `SELECT id,label,handle,instance,purpose,is_default,scopes_granted,
       approver,courier_ok,secondary_attention,discovery,reading_history,status,health,created_at,last_verified_at
       FROM owned_accounts WHERE owner = ?1 AND label > ?2 ORDER BY label LIMIT ?3`,
     )
     .bind(owner, after ?? '', after === undefined ? -1 : 11)
     .all<Row>();
   return results.map(view);
+}
+
+/**
+ * Most people have one main account and some alts. The owner's choice wins, then
+ * the account they set Good Bot up with, then the one they connected first.
+ */
+export function defaultAccount(accounts: AccountView[], owners: Iterable<string> = []) {
+  const active = accounts.filter((a) => a.status === 'active');
+  return (
+    active.find((a) => a.is_default) ??
+    [...owners].map((h) => active.find((a) => a.handle === h)).find((a) => a) ??
+    [...active].sort((a, b) => a.created_at - b.created_at)[0]
+  );
+}
+
+export async function makeDefault(db: D1Database, owner: string, id: string) {
+  await db
+    .prepare('UPDATE owned_accounts SET is_default=(id=?2) WHERE owner=?1')
+    .bind(owner, id)
+    .run();
 }
 
 export async function findDuplicate(

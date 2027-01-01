@@ -1,5 +1,4 @@
 import { Parser } from 'htmlparser2';
-import type { buildInfo } from '../version';
 
 export class Refusal extends Error {}
 export function object(value: unknown): Record<string, unknown> {
@@ -58,18 +57,11 @@ export function fenced(value: unknown, cap?: number) {
   return { untrusted: visible(value, cap) };
 }
 export type Row = Record<string, unknown>;
-export function packet(
-  rows: Row[],
-  truncated = false,
-  cursor?: string,
-  build?: ReturnType<typeof buildInfo>,
-  coverage?: Row,
-) {
+export function packet(rows: Row[], truncated = false, cursor?: string, coverage?: Row) {
   const structuredContent = {
     rows,
     truncated: truncated || !!cursor,
     ...(cursor ? { cursor } : {}),
-    ...(build ? { build } : {}),
     ...(coverage ? { coverage } : {}),
   };
   return {
@@ -81,8 +73,8 @@ export function packet(
  * Text only, with no structured copy. Every client tested passes text to the
  * model, and some pass both copies. See spec/sprints/compact.md.
  */
-export const single = ((rows, truncated = false, cursor, build, coverage) => ({
-  content: packet(rows, truncated, cursor, build, coverage).content,
+export const single = ((rows, truncated = false, cursor, coverage) => ({
+  content: packet(rows, truncated, cursor, coverage).content,
 })) as (...args: Parameters<typeof packet>) => Pick<ReturnType<typeof packet>, 'content'>;
 
 /** Characters, not bytes, so every script gets the same amount of reading. */

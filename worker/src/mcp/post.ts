@@ -1,7 +1,10 @@
 import { MAX_BYTES } from '../mastodon/client';
 import { parseInstance } from '../mastodon/instance';
+import { ACCT, USERNAME } from '../util/handle';
 import { object, visible } from './format';
 import type { Row } from './format';
+
+const LINK = new RegExp(`^https://([a-z0-9.-]+)/@(${USERNAME})/(\\d{1,40})$`, 'i');
 
 // Use Mastodon's presentation URL, never HTML links, the local database ID
 // of a federated post, or the ActivityPub object URI.
@@ -16,14 +19,14 @@ export function permalink(s: Row, instance: string) {
     raw.length > 400
   )
     return {};
-  const parts = /^([a-z0-9_]+)(?:@([a-z0-9.-]+))?$/i.exec(acct);
-  const link = /^https:\/\/([a-z0-9.-]+)\/@([a-z0-9_]+)\/(\d{1,40})$/i.exec(raw);
-  if (!parts || !link) return {};
+  const link = LINK.exec(raw);
+  if (!ACCT.test(acct) || !link) return {};
+  const [username, server] = acct.toLowerCase().split('@');
   const host = link[1]?.toLowerCase();
   if (
     !host ||
-    host !== (parts[2] ?? instance).toLowerCase() ||
-    parts[1]?.toLowerCase() !== link[2]?.toLowerCase() ||
+    host !== (server ?? instance.toLowerCase()) ||
+    username !== link[2]?.toLowerCase() ||
     parseInstance(host, false)?.host !== host ||
     host.endsWith('.local') ||
     host.endsWith('.localhost') ||

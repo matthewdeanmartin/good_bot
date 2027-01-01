@@ -19,7 +19,7 @@ response and real results.
 | Hard maximum result | 8 KiB. Drop whole rows, never a content warning, source label or truncation notice. |
 | `shift` packet | ≤ 8 KiB with 20 accounts. Measured with a 20-account fixture. |
 | Calls per normal shift | `shift` + a handful of `item`s. Dot should never page through raw notifications. |
-| Courier sends | To owner accounts: ≤ 5/hour, ≤ 20/day. To contacts: ≤ 3/day per contact and ≤ 10/day in total by default (configurable per contact). ≤ 1 status per `message` call, with ≤ 5 recipients. |
+| Courier sends | To owner accounts: ≤ 60/hour, which only a loop reaches. To contacts: ≤ 3/day per contact, ≤ 5/hour and ≤ 10/day in total. ≤ 1 status per `message` call, with ≤ 5 recipients. |
 | Proposals | ≤ 50 pending. ≤ 30 new per day. ≤ 10 per courier DM. Blocks and follow-request accepts: 1 per DM. |
 | Watches | ≤ 50 active. Each runs at most hourly, ≤ 3 pages of 40. ≤ 20 requests per account per tick, finishing the page run in progress. ≤ 5 hits per watch per packet (the rest are counted). ≤ 500 stored hits per watch. |
 | Memory queries | Paged, ≤ 10 rows per page. A `shift` memory brief of ≤ 1 KiB. |
@@ -167,6 +167,7 @@ It's only a hint, for agents without a callback.
 | Data | Kept |
 |---|---|
 | Notification rows (including others' DM text) | Until the shift is acknowledged + 7 days, then only metadata (ids, bucket, sender ref) is kept, for 30 days |
+| Notification rows nobody acknowledged | Text for 30 days, the row for 90 |
 | Packets | 7 days |
 | Proposals and receipts | 90 days |
 | People and post memory | Until the owner deletes them (Owner UI). Stored excerpts are capped at 280 chars and always untrusted. |

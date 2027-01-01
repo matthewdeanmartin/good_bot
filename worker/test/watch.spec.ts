@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, expect, it } from 'vitest';
 import corpus from '../../harness/corpus/injection.json';
-import { scopesFor } from '../src/capabilities';
+import { READ_SCOPES } from '../src/capabilities';
 import { enqueueTick, poll } from '../src/cron/prep';
 import type { Job } from '../src/cron/pages';
 import { importMasterKey } from '../src/crypto/vault';
@@ -140,8 +140,7 @@ beforeEach(async () => {
         actorUri: null,
         label,
         purpose: '',
-        capabilities: [],
-        scopesGranted: scopesFor([]),
+        scopesGranted: [...READ_SCOPES],
         token: 't_' + label,
         client: null,
       },

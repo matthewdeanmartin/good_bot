@@ -146,10 +146,7 @@ export async function searchHistory(
   let more = results.length > 20;
   for (const hit of candidates) {
     const row = allowed.has(hit.seq) ? found.get(hit.ref) : undefined;
-    if (
-      row &&
-      size(packet([...rows, row], true, '0'.repeat(84), undefined, { scanned: 20 })) > 4000
-    ) {
+    if (row && size(packet([...rows, row], true, '0'.repeat(84), { scanned: 20 })) > 4000) {
       if (!rows.length) throw new Refusal('row_too_large');
       more = true;
       break;
@@ -161,7 +158,6 @@ export async function searchHistory(
     rows,
     more,
     more ? await cursor(env.TOKEN_MASTER_KEY, scope, String(last)) : undefined,
-    undefined,
     {
       scanned: candidates.filter((h) => h.seq >= last).length,
       enabled_accounts: accounts.filter(

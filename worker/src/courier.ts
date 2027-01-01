@@ -11,14 +11,12 @@ import { Refusal, packet, fenced, visible, size, object } from './mcp/format';
 import { OWNER_ID as owner, readOwnerConfig } from './owner/config';
 import type { Deps } from './owner/routes';
 import { sha256Hex } from './util/b64';
+import { ACCT, FULL_HANDLE } from './util/handle';
 
 const id = z.string().regex(/^\d{1,40}$/);
 const actor = z.object({
   id,
-  acct: z
-    .string()
-    .max(110)
-    .regex(/^[a-z0-9_]+(?:@[a-z0-9.-]+)?$/i),
+  acct: z.string().max(110).regex(ACCT),
   uri: z.string().max(512).startsWith('https://'),
   moved: z.null().optional(),
   suspended: z.literal(false).optional(),
@@ -546,11 +544,13 @@ async function checked(env: Env, deps: Deps, bot: Bot, source: string) {
       .run();
   return live;
 }
+/** Bytes of one message an agent can read. Longer than most servers allow. */
+const LONGEST = 10_000;
 type Live = Awaited<ReturnType<typeof review>>;
 const incoming = z.object({
   id,
   visibility: z.literal('direct'),
-  in_reply_to_id: id,
+  in_reply_to_id: id.nullish(),
   account: actor,
   content: z.string(),
   created_at: z.string().optional(),
@@ -578,13 +578,17 @@ async function replies(env: Env, deps: Deps, live: Live) {
               ).toLowerCase())),
     );
     if (!sender || !s.mentions.some((m) => m.id === live.botId)) continue;
-    const sent = await env.DB.prepare(
-      'SELECT recipient FROM deliveries WHERE owner=? AND account=? AND status=?',
-    )
-      .bind(owner, live.account, s.in_reply_to_id)
-      .first<string>('recipient');
-    if (!sent || (sent !== s.account.id && !sender.approver)) continue;
-    const text = visible(s.content, 500).replace(/^@\S+\s+/, '');
+    // Good Bot does not talk to strangers. The owner's accounts may start a
+    // conversation. An approved contact can only answer a message they got.
+    if (!sender.self) {
+      const sent = await env.DB.prepare(
+        'SELECT recipient FROM deliveries WHERE owner=? AND account=? AND status=?',
+      )
+        .bind(owner, live.account, s.in_reply_to_id ?? '')
+        .first<string>('recipient');
+      if (sent !== s.account.id) continue;
+    }
+    const text = visible(s.content, LONGEST, 4 * LONGEST).replace(/^@\S+\s+/, '');
     if (sender.approver && text.toLowerCase() === 'stop') {
       const event = await env.DB.prepare('INSERT OR IGNORE INTO courier_stops VALUES(?,?,?)')
         .bind(owner, live.account, s.id)
@@ -596,9 +600,14 @@ async function replies(env: Env, deps: Deps, live: Live) {
           action: 'courier.pause',
           outcome: 'ok',
         });
-    } else if (sent === s.account.id) {
-      rows.push({ ref: s.id, from: sender.key, text: fenced(text, 300) });
+    } else {
       const at = Date.parse(s.created_at ?? '') / 1000;
+      rows.push({
+        ref: s.id,
+        from: sender.key,
+        at: Number.isFinite(at) ? new Date(at * 1000).toISOString() : null,
+        text: { untrusted: text },
+      });
       seen.push(
         env.DB.prepare(
           'INSERT OR IGNORE INTO courier_mail(owner,account,status,at) VALUES(?,?,?,?)',
@@ -656,7 +665,7 @@ const schemas = {
     handle: z
       .string()
       .max(260)
-      .regex(/^@?[a-z0-9_]+@[a-z0-9.-]+$/i),
+      .regex(new RegExp('^@?' + FULL_HANDLE.source.slice(1), 'i')),
     muted: z.boolean(),
   }),
 };
@@ -756,8 +765,36 @@ async function publicSource(env: Env, deps: Deps, ref: string) {
   requirePolicy(!blocked, 'blocked_account');
   return link;
 }
+const LINK =
+  /[a-z][a-z0-9+.-]*:\/\/\S|\b(?:mailto|xmpp|magnet|tel|sms|javascript|data):\S|\bwww\.\S|[\p{L}\p{N}]\.(?:com|net|org|info|biz|io|co|app|dev|xyz|online|site|shop|store|top|link|click|social|example|ru|cn|me|ly|gg|tv|zip)(?![\p{L}\p{N}])/iu;
+/**
+ * The agent's words, unchanged, or a refusal that says what to fix. Silently
+ * deleting words once turned "moved to 10:30, not 9:00" into "moved to not".
+ */
+export function messageText(raw: string) {
+  const text = raw
+    // Invisible characters can hide a link or turn text around. Emoji need U+200D.
+    .replace(/[\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad]/g, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[^\P{Cc}\n]/gu, ' ')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const plain = text.normalize('NFKC').replaceAll('\u200d', '');
+  // A mention would add a person to the conversation.
+  requirePolicy(!/@[\p{L}\p{N}_]/u.test(plain), 'remove_mentions');
+  // People can rely on it: the only links are posts Good Bot itself verified.
+  requirePolicy(!LINK.test(plain), 'remove_links');
+  return text;
+}
 export async function courier(env: Env, deps: Deps, name: string, args: unknown) {
   requirePolicy(Object.hasOwn(schemas, name));
+  const draft = object(args)['text'];
+  requirePolicy(
+    typeof draft !== 'string' || draft.trim().length <= 400,
+    'text_over_400_characters',
+  );
   const parsed = schemas[name as keyof typeof schemas].safeParse(args);
   requirePolicy(parsed.success, 'invalid_arguments');
   const db = env.DB,
@@ -820,13 +857,31 @@ export async function courier(env: Env, deps: Deps, name: string, args: unknown)
     );
   const rows = await replies(env, deps, live);
   requirePolicy(!(await paused(db)), 'paused');
-  if (name === 'inbox')
-    return packet(
-      rows
-        .slice(offset, offset + 4)
-        .map((r) => ({ ...r, ref: scoped(r.ref), from: scoped(r.from) })),
-      rows.length > offset + 4,
+  if (name === 'inbox') {
+    const answered = new Set(
+      (
+        await db
+          .prepare(
+            'SELECT parent FROM deliveries WHERE owner=? AND account=? AND parent IN (SELECT value FROM json_each(?))',
+          )
+          .bind(owner, bot.account, JSON.stringify(rows.map((r) => r.ref)))
+          .all<{ parent: string }>()
+      ).results.map((r) => r.parent),
     );
+    const page = [];
+    for (const r of rows.slice(offset, offset + 4)) {
+      const row = {
+        ...r,
+        ref: scoped(r.ref),
+        from: scoped(r.from),
+        answered: answered.has(r.ref),
+      };
+      // One long message may fill a page by itself, but is never cut for space.
+      if (page.length && size(packet([...page, row], true)) > 8192) break;
+      page.push(row);
+    }
+    return packet(page, rows.length > offset + page.length);
+  }
   const cmd = parsed.data;
   requirePolicy('to' in cmd || 'ref' in cmd);
   const inbound = 'ref' in cmd ? rows.find((r) => scoped(r.ref) === cmd.ref) : undefined;
@@ -840,13 +895,7 @@ export async function courier(env: Env, deps: Deps, name: string, args: unknown)
   const recipients = target.self ? [target] : [target, primary];
   const about = 'about' in cmd ? cmd.about : undefined;
   requirePolicy(!about || target.self, 'owner_link_only');
-  const clean = (cmd.text ?? '')
-    .normalize('NFKC')
-    .replace(/[\p{C}]/gu, ' ')
-    .split(/\s+/)
-    .filter((word) => !/[＠@:/\\&]|[.。]\p{L}/u.test(word))
-    .join(' ')
-    .trim();
+  const clean = messageText(cmd.text ?? '');
   requirePolicy(clean || about, 'invalid_arguments');
   const link = about ? await publicSource(env, deps, about) : null;
   const status = [...recipients.map((c) => '@' + c.handle), clean, link].filter(Boolean).join(' ');
@@ -886,17 +935,17 @@ export async function courier(env: Env, deps: Deps, name: string, args: unknown)
   // Reserve once before POST. Ambiguous network failures consume the slot.
   const reservation = await db
     .prepare(
-      `INSERT OR IGNORE INTO deliveries
-       SELECT ?1,?2,?3,?4,?5,?6,?7,NULL
+      `INSERT OR IGNORE INTO deliveries(owner,account,request,digest,at,recipient,external,parent)
+       SELECT ?1,?2,?3,?4,?5,?6,?7,?16
        WHERE EXISTS(SELECT 1 FROM couriers WHERE owner=?1 AND account=?2
                     AND pins=?8 AND suspended=0 AND primary_id=?9 AND secret=?10 AND trust_pins=?15)
          AND EXISTS(SELECT 1 FROM owned_accounts WHERE owner=?1 AND handle=?11 AND actor_uri=?12 AND status='active' AND courier_ok=1 AND approver=1)
          AND (?7=1 OR EXISTS(SELECT 1 FROM owned_accounts WHERE owner=?1 AND handle=?13 AND actor_uri=?14 AND status='active' AND courier_ok=1))
          AND (?7=0 OR NOT EXISTS(SELECT 1 FROM owned_accounts WHERE owner=?1 AND (handle=?13 OR actor_uri=?14)))
          AND NOT EXISTS(SELECT 1 FROM owner_control WHERE owner=?1 AND paused=1)
-         AND (SELECT count(*) FROM deliveries WHERE owner=?1 AND account=?2 AND at>?5-3600)<5
-         AND (SELECT count(*) FROM deliveries WHERE owner=?1 AND account=?2 AND at>?5-86400)<20
+         AND (?7=1 OR (SELECT count(*) FROM deliveries WHERE owner=?1 AND account=?2 AND at>?5-3600 AND external=0)<60)
          AND (?7=0 OR (
+           (SELECT count(*) FROM deliveries WHERE owner=?1 AND account=?2 AND at>?5-3600 AND external=1)<5 AND
            (SELECT count(*) FROM deliveries WHERE owner=?1 AND account=?2 AND at>?5-86400 AND external=1)<10
            AND (SELECT count(*) FROM deliveries WHERE owner=?1 AND account=?2 AND at>?5-86400 AND recipient=?6)<3
          ))`,
@@ -917,6 +966,7 @@ export async function courier(env: Env, deps: Deps, name: string, args: unknown)
       target.handle,
       target.uri,
       live.trust,
+      parent ?? null,
     )
     .run();
   requirePolicy(reservation.meta.changes, 'rate_limited');
@@ -1018,7 +1068,7 @@ async function moderate(
       }
       rows.push(row);
     }
-    return packet(rows, truncated, undefined, undefined, { via, filtered });
+    return packet(rows, truncated, undefined, { via, filtered });
   }
   const handle = cmd.handle.replace(/^@/, '').toLowerCase();
   const target = actor.parse(await live.get('v1/accounts/lookup', { acct: handle }));
@@ -1122,7 +1172,7 @@ async function followRequests(
     }
     const end = cmd.offset + rows.length,
       more = end < eligible.length;
-    return packet(rows, more, undefined, undefined, {
+    return packet(rows, more, undefined, {
       approvals: live.approvals,
       eligible: eligible.length,
       ...(more ? { next_offset: end } : {}),

@@ -71,8 +71,8 @@ Plus a minimal **Owner UI** (§7) for the things Mastodon has no machinery for.
 * **A merged, labelled view.** Results are tagged by account (`[me]`, `[proj]`). Each
   account has an owner-written **purpose blurb** that drives the wrong-account check
   and gives Dot context.
-* **Per-account settings** (set in the Owner UI): label, purpose, the **capability set**
-  (read only, plus any of mutes/blocks, favourites, follows, lists), `approver`
+* **Per-account settings** (set in the Owner UI): label, purpose, whether it is
+  the **default** for agents that name none, `approver`
   (whether this account's replies can approve), and `courier_ok`. **`courier_ok=false`
   is a blacklist:** the courier never follows, messages or links to that account,
   which keeps it unlinkable (SECURITY.md §4.4).
@@ -185,7 +185,7 @@ later, once the security checks pass.
 
 | Area | Actions |
 |---|---|
-| Accounts | Connect an account (PKCE in the UI, with exactly the chosen capability scopes; the token and the app's client credentials go to the Worker, which verifies the app's scopes and stores both encrypted), edit label/purpose/`approver`/`courier_ok` (capabilities need a reconnect), re-verify health, revoke and purge |
+| Accounts | Connect an account (PKCE in the UI, read scopes only; the token and the app's client credentials go to the Worker, which verifies the app's scopes and stores both encrypted), edit label/purpose/`approver`/`courier_ok` (capabilities need a reconnect), re-verify health, revoke and purge |
 | Courier | Connect, drift report, contacts (read-only view of the courier's follows, with pin status), suspend and resume |
 | Approvals | The proposal queue: approve, reject, details, history |
 | Control | Pause and **resume** (resume is only possible here) |
@@ -217,7 +217,7 @@ Owner UI (localhost) ──/owner API, ──────▶│ cron + Queues: p
 
 | Role | Tools added |
 |---|---|
-| **Look** (read only, via owned accounts) | `server_info`, `accounts`, `read`, `thread`, `who`, `search`, `version`, `discussions`, `digest`, `discover`, `review_people`, `research`, `sweep` |
+| **Look** (read only, via owned accounts) | `server_info`, `accounts`, `read`, `thread`, `who`, `search`, `discussions`, `digest`, `discover`, `review_people`, `research`, `sweep` |
 | **Secretary** (no direct Mastodon writes) | `server_info`, `shift`, `item`, `attention`, `review_decision`, `follow_review`, `watch` |
 | **Courier** | `server_info`, `message`, `contacts`, `courier_status`, `inbox`, `reply`, `courier_search`, `courier_mute`, `courier_follow_requests`, `courier_approve_follow` |
 
@@ -238,12 +238,11 @@ text plus structured content, fit the budgets, and fence untrusted text. `sweep`
 |---|---|---|
 | `accounts(cursor?)` | Optional signed continuation | Owned accounts in label order. Enrollment has no fixed account count. Each response fits the tool budget. |
 | `server_info()` | All connections | Environment, endpoint, Worker release, build ID and time, supported protocols, live tool names |
-| `version()` | n/a | Current release, environment, build ID, build time and features |
 | `read(source, via?, cursor?, replies?, boosts?, since?, until?, verbose?, compact?)` | `home`, `lists`, `list:<name>`, `list:<ref>`, `members:<ref>`, `favourites`, `trending`, `trending_links`, `watches`, `watch:<ref>`, `link:<ref>`, `quotes:<ref>`, `tag:<tag>`, `local`, `account:<ref>`, `bookmarks`, `follows`, `post:<ref>`, `rest:<ref>`, `full:<ref>` | Up to 10 posts with reply and boost filters, up to four bookmarks per page or up to five follow events newest first |
 | `thread(ref, via?, mode?, cursor?, since?, until?, verbose?, compact?)` | `conversation` (default) or `self` | Paged, parent-linked posts with focus and owned-account markers |
 | `who(ref_or_handle, via?)` | n/a | Profile summary, relationship to each owned account, memory entry, `#nobot` flag |
 | `search(q, kind?, via?, author?, since?, until?, cursor?, compact?)` | n/a | Accounts, tags and posts as that instance sees them. Full-text post search covers only what the instance indexes (opted-in posts). |
-| `shift(ack?)` | n/a | **Call first.** Per-account counts, top items across accounts, watch hits, proposal results, a **memory brief** (VIPs active today, due reminders), `next_wake_hint` |
+| `shift(ack?)` | n/a | **Call first.** Per-account counts, top items across accounts, watch hits, `next_wake_hint` |
 | `item(ref)` | n/a | Full detail of one item, including full DM text |
 | `digest(sources?, via?, since?, until?, cursor?)` | Up to three feeds | Sampled stories clustered by thread, preview URL or tag |
 | `sweep(sources?, mode?, via?, since?, until?, exclude_withheld?, cursor?, compact?)` | Up to five feeds. `mix`, `social`, `discussion`, `gems`, `interests` or `top` | A ranked shortlist of up to 50 with reasons and tone. See [sweep](sprints/sweep.md). |
@@ -280,7 +279,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D3 | No public writes from any account. Public engagement belongs to `activist`. |
 | D4 | Nothing is ever written as the owner. No autolike. |
 | D5 | An optional locked-down courier sends `direct` messages to the owner and allowlisted contacts. Verified owned accounts inherit DM permission when enabled at connection. Outside contacts require confirmed follows. Strangers get nothing. |
-| D6 | Every owned-account write is a proposal the owner approves. No automatic writes in v1. |
+| D6 | **Owned accounts are read only.** Proposals were planned (sprint 07) and never built, but their write scopes were requested. Since 0.21 Good Bot asks for none and refuses tokens that have any. Building proposals needs a new decision. |
 | D7 | Approval is a reply threaded to the courier DM (`approve`, `approve 2`, `reject`) or the Owner UI. A favourite never approves. Severe actions get a DM of their own. |
 | D8 | Superseded by D45. Without a subscribed callback, only the agent's scheduler wakes it, with `next_wake_hint` as advice. |
 | D9 | Triage uses no LLM. It runs when a tool needs the inbox, or on the timer in D45. Dot makes the triage judgement. |
@@ -291,7 +290,9 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D14 | Threat-model baseline: admins are not malicious, compulsion is out of scope, there's no E2E encryption, and IP/app correlation is a known limit. |
 | D15 | `courier_ok=false` is the per-account blacklist. |
 | D16 | Instance-agnostic. P1 = inbox shield. |
-| D17 | Contacts' replies reach Dot as untrusted content (two-way). |
+| D17 | **Good Bot does not talk to strangers.** Only the owner's verified accounts can start a conversation with the agent. An approved contact's answer to a message they received reaches it as untrusted content. Everything else is ignored. |
+| D47 | The agent's text is sent as written or refused with a reason. Never edit it. Links and mentions are refused. |
+| D48 | Messages to the owner are not rationed, apart from a limit of 60 an hour that only a loop would reach. The caps of 5 an hour and 20 a day common in bot rules are about public posts, and the courier makes none. |
 | D18 | Contacts are grouped into people. A contact can be `self`. The owner is auto-CC'd on any message that goes to someone who isn't the owner. |
 | D19 | Check Courier at every tick, owner login and before sends. Recheck temporary failures automatically. Compare outside contacts and the primary identity against the saved approval. A confirmed change requires owner review. |
 | D22 | The correspondence release uses the local HTTPS UI at https://goodbot.local. The dev server also supports the original loopback address. |

@@ -3,6 +3,7 @@ import { UpstreamError } from '../mastodon/client';
 import { object } from '../mcp/format';
 import { insertReplies, replyEvent } from '../mcp/replies';
 import { randomToken } from '../util/b64';
+import { ACCT } from '../util/handle';
 import { historyRules, id, project, RULE_VERSION } from './triage';
 import type { Stream } from './triage';
 
@@ -85,7 +86,7 @@ export async function commitPage(
         item.received >= now - 90 * 86400 &&
         actor['id'] !== ownedId &&
         typeof handle === 'string' &&
-        /^[a-z0-9_]+(?:@[a-z0-9.-]+)?$/i.test(handle) &&
+        ACCT.test(handle) &&
         handle.length <= 260
       )
         touches.push({

@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import { beforeEach, expect, it } from 'vitest';
-import { scopesFor } from '../src/capabilities';
+import { READ_SCOPES } from '../src/capabilities';
 import { importMasterKey } from '../src/crypto/vault';
 import { UpstreamError } from '../src/mastodon/client';
 import type { Reader } from '../src/mcp/browse';
@@ -81,8 +81,7 @@ beforeEach(async () => {
       actorUri: null,
       label: 'me',
       purpose: '',
-      capabilities: [],
-      scopesGranted: scopesFor([]),
+      scopesGranted: [...READ_SCOPES],
       token: 't',
       client: null,
     },
@@ -123,7 +122,7 @@ beforeEach(async () => {
     via: 'me',
     key: env.TOKEN_MASTER_KEY,
     grant: 'g',
-    scopes: new Set(scopesFor([])),
+    scopes: new Set([...READ_SCOPES]),
     get now() {
       return clock;
     },

@@ -5,8 +5,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { Browser } from './browser';
-import type { Capability } from './capabilities';
-import { SIGN_IN_SCOPES, scopesFor } from './capabilities';
+import { READ_SCOPES, SIGN_IN_SCOPES } from './capabilities';
 import { ALLOW_HTTP_LOOPBACK, CLIENT_NAME } from './config';
 import type { Instance } from './instance';
 import { parseInstance } from './instance';
@@ -18,7 +17,6 @@ export interface ConnectForm {
   courier_ok?: boolean;
   label: string;
   purpose: string;
-  capabilities: Capability[];
 }
 
 interface AppCredentials {
@@ -263,7 +261,7 @@ export class MastodonOAuth {
   }
 
   async beginConnect(host: string, form: ConnectForm): Promise<void> {
-    await this.begin(host, scopesFor(form.capabilities), 'connect', form);
+    await this.begin(host, [...READ_SCOPES], 'connect', form);
   }
 
   /** Finishes the redirect: checks `state`, exchanges the code for a token. */

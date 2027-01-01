@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5131`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5070`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -277,33 +277,6 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "type": "object",
       },
       "name": "search",
-      "securitySchemes": [
-        {
-          "scopes": [],
-          "type": "oauth2",
-        },
-      ],
-    },
-    {
-      "_meta": {
-        "securitySchemes": [
-          {
-            "scopes": [],
-            "type": "oauth2",
-          },
-        ],
-      },
-      "annotations": {
-        "readOnlyHint": true,
-      },
-      "description": "Version, build, features.",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object",
-      },
-      "name": "version",
       "securitySchemes": [
         {
           "scopes": [],
@@ -1221,7 +1194,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
         "properties": {
           "handle": {
             "maxLength": 260,
-            "pattern": "^@?[a-z0-9_]+@[a-z0-9.-]+$",
+            "pattern": "^@?[a-z0-9_]+(?:[.-]+[a-z0-9_]+)*@[a-z0-9.-]+$",
             "type": "string",
           },
           "muted": {

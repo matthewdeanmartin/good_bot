@@ -132,7 +132,7 @@ export async function threadUpdates(
     const row = await render(post);
     if (
       size(
-        packet([...rows, row], true, '0'.repeat(84), undefined, {
+        packet([...rows, row], true, '0'.repeat(84), {
           ack: '0'.repeat(84),
           scope: 'instance_context',
         }),
@@ -144,7 +144,7 @@ export async function threadUpdates(
     rows.push(row);
     ids.push(remoteId(post['id']));
   }
-  if (!ids.length) return packet([], false, undefined, undefined, { scope: 'instance_context' });
+  if (!ids.length) return packet([], false, undefined, { scope: 'instance_context' });
   const issued = await r.db
     .prepare(
       `INSERT INTO thread_pages(watch,statuses,issued) VALUES(?,?,?)
@@ -154,5 +154,5 @@ export async function threadUpdates(
     .first<number>('id');
   const ack = await cursor(r.key, scope, String(issued));
   const more = ids.length < unseen.length;
-  return packet(rows, more, more ? ack : undefined, undefined, { ack, scope: 'instance_context' });
+  return packet(rows, more, more ? ack : undefined, { ack, scope: 'instance_context' });
 }

@@ -137,7 +137,7 @@ export async function snapshotPage<T>(
   for (const entry of window) {
     const row = await o.render(entry, found);
     if (row) {
-      if (size(o.pack([...rows, row], true, reserve, undefined, o.coverage(at + 1))) > o.budget) {
+      if (size(o.pack([...rows, row], true, reserve, o.coverage(at + 1))) > o.budget) {
         if (!rows.length) throw new Refusal('row_too_large');
         break;
       }
@@ -146,5 +146,5 @@ export async function snapshotPage<T>(
     at++;
   }
   const next = at < entries.length ? await snapshotCursor(r, scope, seq, at) : undefined;
-  return o.pack(rows, !!next, next, undefined, o.coverage(at));
+  return o.pack(rows, !!next, next, o.coverage(at));
 }

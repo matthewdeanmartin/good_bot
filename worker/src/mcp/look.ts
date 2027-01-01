@@ -2,10 +2,10 @@ import { searchHistory, remember } from './history';
 import { watchedThreads, threadUpdates } from './thread-updates';
 import { body, permalink } from './post';
 import { z } from 'zod';
-import { buildInfo } from '../version';
+import { TYPED_HANDLE } from '../util/handle';
 import { UpstreamError, mastodonRead } from '../mastodon/client';
 import { parseInstance } from '../mastodon/instance';
-import { credentials, listAccounts } from '../owner/accounts';
+import { credentials, defaultAccount, listAccounts } from '../owner/accounts';
 import { readOwnerConfig } from '../owner/config';
 import type { Deps } from '../owner/routes';
 import { compact } from './compact';
@@ -42,7 +42,7 @@ const via = z
   .regex(/^[a-z0-9][a-z0-9_-]{0,31}$/)
   .optional();
 const ref = z.string().regex(/^r_[A-Za-z0-9_-]{16}$/);
-const handle = /^@?[a-zA-Z0-9_]+(?:@[a-zA-Z0-9.-]+(?::[0-9]{1,5})?)?$/;
+const handle = TYPED_HANDLE;
 const dates = {
   since: z.iso.datetime({ offset: true }).optional(),
   until: z.iso.datetime({ offset: true }).optional(),
@@ -89,7 +89,6 @@ const schemas = {
     via,
     compact: z.boolean().optional(),
   }),
-  version: z.strictObject({}),
   discussions: z.strictObject({
     ...paging,
     ...dates,
@@ -135,7 +134,6 @@ const descriptions: Record<Name, string> = {
   thread: 'Read or watch a thread. Updates: cursor continues, ack finishes.',
   who: 'Profile and relationships including pending requests.',
   search: 'Search an instance or opted-in reading history.',
-  version: 'Version, build, features.',
 };
 export const catalogue = Object.entries(schemas).map(([name, schema]) => ({
   name,
@@ -189,45 +187,6 @@ async function runLook(
   const sources = Array.isArray(fields['sources'])
     ? fields['sources']
     : [args['seed'] ?? args['source'] ?? 'home'];
-  if (name === 'version')
-    return packet([
-      {
-        ...buildInfo(env),
-        features: [
-          'reader_skill',
-          'paged_accounts',
-          'my_posts',
-          'catch_up',
-          'feed_filters',
-          'follow_notifications',
-          'courier_follow_requests',
-          'bookmarks',
-          'public_permalinks',
-          'post_preview',
-          'bookmark_paging',
-          'parent_refs',
-          'paged_threads',
-          'self_threads',
-          'discussions',
-          'digest',
-          'discover',
-          'review_people',
-          'research',
-          'server_info',
-          'list_catalogue',
-          'owner_filters',
-          'sweep',
-          'trending',
-          'favourites',
-          'verbose',
-          'watches',
-          'compact',
-          'thread_updates',
-          'surfaced_history',
-        ],
-      },
-    ]);
-  const build = name === 'accounts' ? buildInfo(env) : undefined;
   const rows: Row[] = [];
   let truncated = false;
   let next: string | undefined;
@@ -236,20 +195,16 @@ async function runLook(
   const coverage: Row | undefined = ['read', 'thread', 'search'].includes(name)
     ? { scanned: 0 }
     : undefined;
-  const reserve = coverage || build ? '0'.repeat(84) : undefined;
+  const reserve = coverage || name === 'accounts' ? '0'.repeat(84) : undefined;
   const add = (row: Row) => {
     if (brief) row = compact(row);
     if (
       !rows.length &&
       (brief || 'cw' in row) &&
-      size(pack([row], false, reserve, build, coverage)) > budget
+      size(pack([row], false, reserve, coverage)) > budget
     )
       budget = 8192;
-    if (
-      !rows.length &&
-      size(pack([row], false, reserve, build, coverage)) > budget &&
-      'cw' in row
-    ) {
+    if (!rows.length && size(pack([row], false, reserve, coverage)) > budget && 'cw' in row) {
       row = {
         via: row['via'],
         instance: row['instance'],
@@ -268,7 +223,7 @@ async function runLook(
       };
       truncated = true;
     }
-    if (size(pack([...rows, row], false, reserve, build, coverage)) > budget) {
+    if (size(pack([...rows, row], false, reserve, coverage)) > budget) {
       truncated = true;
       return false;
     }
@@ -281,6 +236,10 @@ async function runLook(
     if (after) await cursor(env.TOKEN_MASTER_KEY, scope, after, signature);
     let last = '';
     const page = await listAccounts(env.DB, owner, after);
+    const main = defaultAccount(
+      await listAccounts(env.DB, owner),
+      (await readOwnerConfig(env))?.ownerHandles,
+    )?.id;
     const self = await selfRefs(
       env.DB,
       owner,
@@ -294,7 +253,7 @@ async function runLook(
           self_ref: self.get(a.id),
           instance: a.instance,
           purpose: fenced(a.purpose, 120),
-          capabilities: a.capabilities,
+          default: a.id === main,
           health: a.health,
           discovery: a.discovery,
           secondary_attention: a.secondary_attention,
@@ -307,7 +266,7 @@ async function runLook(
       }
       last = a.label;
     }
-    return pack(rows, !!next, next, build);
+    return pack(rows, !!next, next);
   }
   const accounts = await listAccounts(env.DB, owner);
   const source = args['source'] ?? args['seed'] ?? '';
@@ -354,19 +313,19 @@ async function runLook(
           : (refKinds[scoped?.[1] ?? ''] ?? 'account'),
       )
     : null;
+  const config = await readOwnerConfig(env);
+  if (!config) throw new Refusal('instance_unavailable');
   const viaLabel = args['via'];
   const account = viaLabel
     ? accounts.find((a) => a.label === viaLabel)
     : bound
       ? accounts.find((a) => a.id === bound.account)
-      : accounts.find((a) => a.status === 'active');
+      : defaultAccount(accounts, config.ownerHandles);
   if (
     account?.status !== 'active' ||
     (bound && (bound.account !== account.id || bound.instance !== account.instance))
   )
     throw new Refusal('forbidden_by_policy');
-  const config = await readOwnerConfig(env);
-  if (!config) throw new Refusal('instance_unavailable');
   const { allowHttpLoopback, masterKey } = config;
   const key = env.TOKEN_MASTER_KEY;
   async function reader(a: (typeof accounts)[number]) {
@@ -778,7 +737,7 @@ async function runLook(
       }
       const more = link || (raw.length === 5 ? last : '');
       if (!next && more && more !== params['max_id']) next = await cursor(key, scope, more);
-      return pack(rows, truncated, next, undefined, coverage);
+      return pack(rows, truncated, next, coverage);
     }
     if (source === 'trending' || source === 'trending_links') {
       const links = source === 'trending_links';
@@ -819,11 +778,11 @@ async function runLook(
         }
         if (!add(row)) {
           next = await cursor(key, scope, String(offset + i));
-          return pack(rows, true, next, undefined, coverage);
+          return pack(rows, true, next, coverage);
         }
       }
       if (page.length === 10) next = await cursor(key, scope, String(offset + 10));
-      return pack(rows, truncated, next, undefined, coverage);
+      return pack(rows, truncated, next, coverage);
     }
     if (source.startsWith('members:')) {
       if (args['replies'] || args['boosts'] || opts.since || opts.until)
@@ -861,13 +820,12 @@ async function runLook(
             rows,
             true,
             last ? await cursor(key, scope, String(last)) : undefined,
-            undefined,
             coverage,
           );
         last = seq;
       }
       if (more) next = await cursor(key, scope, String(last));
-      return pack(rows, truncated, next, undefined, coverage);
+      return pack(rows, truncated, next, coverage);
     }
     const path = await feedPath(r, source, params);
     if (source.startsWith('account:')) {
@@ -914,13 +872,7 @@ async function runLook(
         if (!after) break;
       }
       coverage['has_more'] = !!after;
-      return pack(
-        rows,
-        truncated,
-        after ? await cursor(key, scope, after) : undefined,
-        undefined,
-        coverage,
-      );
+      return pack(rows, truncated, after ? await cursor(key, scope, after) : undefined, coverage);
     }
     let linkId = '';
     const page = array(
@@ -1108,13 +1060,13 @@ async function runLook(
     if (!next && groups.some((g) => array(result[g]).length >= 10))
       next = await cursor(key, scope, String(offset - (offset % 30) + 30));
   }
-  return pack(rows, truncated, next, undefined, coverage);
+  return pack(rows, truncated, next, coverage);
 }
 
 export async function look(...args: Parameters<typeof runLook>) {
   const result = await runLook(...args);
   const [env, deps, owner, grant, name, input] = args;
-  if (!['accounts', 'version', 'who'].includes(name) && object(input)['kind'] !== 'history') {
+  if (!['accounts', 'who'].includes(name) && object(input)['kind'] !== 'history') {
     const projected = Object.hasOwn(result, 'structuredContent')
       ? result.structuredContent
       : (JSON.parse(result.content[0]?.text ?? '{}') as unknown);

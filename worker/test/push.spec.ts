@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { createMessageBatch, createScheduledController } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
-import { scopesFor } from '../src/capabilities';
+import { READ_SCOPES } from '../src/capabilities';
 import worker from '../src/index';
 import { importMasterKey } from '../src/crypto/vault';
 import { insertAccount, replaceCredentials } from '../src/owner/accounts';
@@ -71,6 +71,10 @@ function mastodon(u: URL, init: RequestInit | undefined): unknown {
       return [me];
     case '/api/v1/notifications':
       return notes[token] ?? [];
+    case '/api/v1/accounts/lookup':
+      return me;
+    case '/api/v1/statuses':
+      return { id: '900', visibility: 'direct', mentions: [{ id: '1' }] };
     default:
       return [];
   }
@@ -206,7 +210,7 @@ async function connectCourier() {
   expect((await owner('/courier', { pins, primary: '1' })).status).toBe(200);
   await db
     .prepare(
-      "INSERT INTO deliveries VALUES('owner','8@a.example','request','digest',?,'1',0,'100')",
+      "INSERT INTO deliveries(owner,account,request,digest,at,recipient,external,status) VALUES('owner','8@a.example','request','digest',?,'1',0,'100')",
     )
     .bind(now)
     .run();
@@ -267,9 +271,8 @@ beforeEach(async () => {
         actorUri: null,
         label,
         purpose: '',
-        capabilities: [],
         // Connected before push existed.
-        scopesGranted: scopesFor([]).filter((s) => s !== 'push' || label !== 'a2'),
+        scopesGranted: [...READ_SCOPES].filter((s) => s !== 'push' || label !== 'a2'),
         token: 't_' + label,
         client: null,
       },
@@ -326,6 +329,65 @@ describe('a conversation through the courier', () => {
     await drain();
     expect(events).toHaveLength(2);
     expect(await db.prepare('SELECT paused FROM owner_control').first('paused')).toBe(1);
+  });
+  it('lets only the owner start one, reads long messages and keeps going past five replies', async () => {
+    await connectCourier();
+    const call = async (name: string, args: object = {}) =>
+      (
+        await (
+          await app.request(
+            origin + '/mcp/look',
+            {
+              method: 'POST',
+              headers: {
+                Accept: 'application/json, text/event-stream',
+                'Content-Type': 'application/json',
+                Authorization: 'Bearer ' + access,
+              },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'tools/call',
+                params: { name, arguments: args },
+              }),
+            },
+            config,
+          )
+        ).json<{
+          result: { structuredContent: { rows: Json[]; truncated: boolean; error?: string } };
+        }>()
+      ).result.structuredContent;
+    const fresh = (id: string, content: string, account: object = me) => ({
+      status: { ...answer(id, content).status, in_reply_to_id: null, account },
+    });
+    const long = 'A sentence I would like you to read in full. '.repeat(60).trim();
+    const stranger = { id: '66', acct: 'who@far.example', uri: 'https://far.example/users/who' };
+    notes['bot_1'] = [
+      fresh('305', 'Short'),
+      fresh('304', long),
+      fresh('303', long),
+      fresh('302', 'Buy my coins', stranger),
+    ];
+    const first = await call('inbox');
+    expect(first.rows.map((r) => (r['text'] as Json)['untrusted'])).toEqual(['Short', long]);
+    expect(first.truncated).toBe(true);
+    const second = await call('inbox', { offset: 2 });
+    expect(second.rows).toHaveLength(1);
+    expect(second.truncated).toBe(false);
+    const ref = first.rows[0]!['ref'];
+    for (let i = 0; i < 60; i++)
+      await db
+        .prepare(
+          "INSERT INTO deliveries(owner,account,request,digest,at,recipient,external) VALUES('owner','8@a.example',?,'d',?,'1',0)",
+        )
+        .bind('earlier' + String(i), now - (i < 30 ? 60 : 4000))
+        .run();
+    const reply = (request: string) => call('reply', { ref, text: 'Yes: 10:30.', request });
+    expect((await reply('reply-number-1')).rows).toEqual([{ sent: '900' }]);
+    expect((await call('inbox')).rows[0]).toMatchObject({ ref, answered: true });
+    // Only a runaway loop meets this limit.
+    await db.prepare('UPDATE deliveries SET at=?').bind(now).run();
+    expect((await reply('reply-number-2')).error).toBe('rate_limited');
   });
   it('asks for a reconnect without the permission, and upgrades in place', async () => {
     scopes = courierScopes.replace('push ', '');
@@ -478,8 +540,7 @@ describe('doorbells', () => {
         accountId: '1',
         handle: 'a1@a.example',
         actorUri: null,
-        capabilities: [],
-        scopesGranted: scopesFor([]),
+        scopesGranted: [...READ_SCOPES],
         token: 't_new',
         client: null,
       },

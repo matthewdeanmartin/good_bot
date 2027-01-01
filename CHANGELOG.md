@@ -52,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Let agents choose between courier.reply, dm.received and inbox.updated, and let the owner allow timed polling never, on request or always.
 - Show spam signs and good signs for people in follow_review, review_people and new followers, such as a default avatar, links to one site or real conversation, in Good Bot 0.20.0.
 - Change an account's label and purpose on the Accounts page without reconnecting it.
+- Start a conversation with your agent from any of your own accounts. Strangers are still ignored.
+- Choose a default account. It was whichever label came first in the alphabet.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.
@@ -68,6 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Apply each account's Mastodon filters. Good Bot previously showed posts the owner had chosen to hide.
 - Keep a filter warning that matched only the boost when showing the original in sweeps, digests and discovery.
 - Stop rejecting people for replying to others, and stop accepting link feeds that never talk to anyone, when suggesting people to follow.
+- Send the agent's messages exactly as written. Words with a colon, slash or ampersand were silently deleted. Links and mentions are now refused with a reason.
+- Show private messages in full instead of the first 300 bytes, and mark the ones already answered.
+- Accept people with dots and hyphens in their username.
+- Delete audit entries after 90 days and unread notification text after 30, and reset the daily review limit at midnight in the owner's time zone.
 
 ### Changed
 - Remember HTTPS owner sessions across tabs and browser restarts for up to 30 days, with a seven-day idle timeout.
@@ -88,3 +94,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Explain shift packets to agents, and leave unhandled items older than 14 days out of them.
 - Show the best example of a person's own writing first, label every example, and report link-only posts as link_only instead of links.
 - Say that the optional write permissions offered when connecting an account are not used by any feature yet.
+- Stop limiting conversations with the owner to 5 messages an hour and 20 a day.
+
+### Removed
+- Write permissions on owned accounts. No feature used them. Reconnect each account to drop them from existing tokens.
+- The version tool and the build in accounts. Use server_info.

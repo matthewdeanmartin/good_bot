@@ -2,6 +2,8 @@
 
 **Milestone:** M2 Upkeep + memory · **Depends on:** 07
 
+> **Not built.** Kept as an idea. See D6 in [the spec](../README.md).
+
 ## Why
 
 The owner lives in Mastodon clients, so approving from the phone has to work:

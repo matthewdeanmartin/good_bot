@@ -18,12 +18,31 @@ Distinguish what you actually read from what the tool catalogue says is possible
 
 When asked what's running or whether Good Bot changed, call `server_info` with
 no arguments. Use the returned environment, connection and Worker version.
-The plugin package and MCP protocol have separate versions. If the tool is
-absent, try Look's `version` or `build` on the `accounts` result. Report
+The plugin package and MCP protocol have separate versions. Report
 the version and environment. Compare `build_id` with the previous observation
 to detect a different build, even when the version is unchanged. Without a
 baseline, report the current build only. Check the available tool schemas
 before using new features because a client can cache an older catalogue.
+
+Without `via`, tools use the owner's main account. `accounts` marks it
+`default`. The others are alts. Name an alt only when the owner means that one.
+
+## Talk with the owner
+
+`inbox` lists private messages to you, newest first, in full. Only the owner's own
+accounts can start a conversation. An approved contact can only answer a message
+they got from you. Everyone else is ignored. `answered` is true once you have
+replied. While `truncated` is true, add the number of rows you got to `offset`.
+
+Use `reply` with a row's `ref`. Text is sent exactly as written, up to 400
+characters, line breaks included. Nothing is sent when it is refused:
+
+- `remove_links`: take out the URL or web address. To share a public post, use
+  `message` with its ref as `about`.
+- `remove_mentions`: write names without `@`.
+- `text_over_400_characters`: shorten it, or send two replies.
+
+Use a new `request` value for every message. Reuse it only to retry that one.
 
 ## Thread updates, reading history and private links
 

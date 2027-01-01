@@ -3,7 +3,7 @@ import { createMessageBatch } from 'cloudflare:test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import { createApp } from '../src/app';
-import { scopesFor } from '../src/capabilities';
+import { READ_SCOPES } from '../src/capabilities';
 import { pollingState, withinHours } from '../src/cron/window';
 import { importMasterKey } from '../src/crypto/vault';
 import { callbackUrl, notify } from '../src/mcp/events';
@@ -160,8 +160,7 @@ beforeEach(async () => {
         actorUri: null,
         label,
         purpose: '',
-        capabilities: [],
-        scopesGranted: scopesFor([]),
+        scopesGranted: [...READ_SCOPES],
         token: 't_' + label,
         client: null,
       },

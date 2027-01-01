@@ -21,7 +21,7 @@ const account = (over: Partial<Account> = {}): Account => ({
   handle: 'me@x.io',
   instance: 'x.io',
   purpose: '',
-  capabilities: [],
+  is_default: false,
   scopes_granted: null,
   approver: false,
   courier_ok: false,
@@ -574,7 +574,7 @@ describe('CallbackPage', () => {
       instance,
       accessToken: 'at',
       client,
-      connect: { label: 'proj', purpose: 'p', capabilities: ['lists'] },
+      connect: { label: 'proj', purpose: 'p' },
     });
     await TestBed.createComponent(CallbackPage).componentInstance.finish();
     expect(api['connectAccount']).toHaveBeenCalledWith({
@@ -582,7 +582,6 @@ describe('CallbackPage', () => {
       access_token: 'at',
       label: 'proj',
       purpose: 'p',
-      capabilities: ['lists'],
       client_id: 'c',
       client_secret: 's',
     });
@@ -627,12 +626,9 @@ describe('AccountsPage', () => {
     expect(text(f.nativeElement as HTMLElement)).toContain('No accounts connected yet.');
   });
 
-  it('starts a connect with exactly the ticked capabilities', async () => {
+  it('starts a read-only connect', async () => {
     const f = await render();
     const page = f.componentInstance;
-    page.toggle('lists');
-    page.toggle('favourites');
-    page.toggle('favourites');
     (page as unknown as { form: { set: (v: object) => void } }).form.set({
       courierOk: false,
       instance: 'x.io',
@@ -644,12 +640,11 @@ describe('AccountsPage', () => {
       courier_ok: false,
       label: 'proj',
       purpose: 'project',
-      capabilities: ['lists'],
     });
   });
 
   it('reconnects an account in place and says why it helps', async () => {
-    const a = account({ capabilities: ['lists'], scopes_granted: ['read:statuses'] });
+    const a = account({ scopes_granted: ['read:statuses', 'write:lists'] });
     api['listAccounts']?.mockResolvedValue([
       a,
       account({ id: 'a2', scopes_granted: ['read:favourites'] }),
@@ -657,14 +652,27 @@ describe('AccountsPage', () => {
     const f = await render();
     const rows = (f.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('tbody tr');
     expect(text(rows[0]!)).toContain('learn from your favourites');
+    expect(text(rows[0]!)).toContain('Reconnect to remove write access');
+    expect(text(rows[1]!)).toContain('read only');
     expect(text(rows[1]!)).not.toContain('learn from your favourites');
     await f.componentInstance.reconnect(a);
     expect(oauth['beginConnect']).toHaveBeenCalledWith(a.instance, {
       label: a.label,
       purpose: a.purpose,
-      capabilities: ['lists'],
       reconnect: a.id,
     });
+  });
+
+  it('moves the default to another account', async () => {
+    const f = await render();
+    api['makeDefault'] = vi.fn().mockResolvedValue(undefined);
+    api['listAccounts']!.mockResolvedValue([account({ is_default: true })]);
+    await f.componentInstance.makeDefault(account());
+    await f.whenStable();
+    const el = f.nativeElement as HTMLElement;
+    expect(api['makeDefault']).toHaveBeenCalledWith('a1');
+    expect(el.querySelector('tbody')?.textContent).toContain('Default');
+    expect(el.querySelector('tbody')?.textContent).not.toContain('Make default');
   });
 
   it('renames an account in place, without reconnecting', async () => {
@@ -748,7 +756,6 @@ describe('AccountsPage', () => {
       courier_ok: true,
       label: 'mstdn',
       purpose: '',
-      capabilities: [],
     });
   });
 
@@ -761,6 +768,7 @@ describe('AccountsPage', () => {
     const revoke = vi.spyOn(page, 'revoke').mockResolvedValue();
     const purge = vi.spyOn(page, 'purge').mockResolvedValue();
     const reconnect = vi.spyOn(page, 'reconnect').mockResolvedValue();
+    const makeDefault = vi.spyOn(page, 'makeDefault').mockResolvedValue();
     const connect = vi.spyOn(page, 'connect').mockResolvedValue();
     const firstRow = el.querySelector<HTMLElement>('tbody tr')!;
     const [approver, courier, discovery, history, secondary] = Array.from(
@@ -782,13 +790,9 @@ describe('AccountsPage', () => {
     buttons.forEach((b) => {
       b.click();
     });
-    expect([verify, revoke, reconnect, purge].map((s) => s.mock.calls.length)).toEqual([
-      1, 1, 1, 1,
-    ]);
-    const cap = el.querySelector<HTMLInputElement>('fieldset input')!;
-    cap.dispatchEvent(new Event('change'));
-    await f.whenStable();
-    expect(cap.checked).toBe(true);
+    expect([verify, revoke, makeDefault, reconnect, purge].map((s) => s.mock.calls.length)).toEqual(
+      [1, 1, 1, 1, 1],
+    );
     el.querySelector('.panel form')!.dispatchEvent(new Event('submit'));
     expect(connect).toHaveBeenCalled();
   });

@@ -2,6 +2,8 @@
 
 **Milestone:** M2 Upkeep + memory (gate) · **Depends on:** 07
 
+> **Not built.** Kept as an idea. See D6 in [the spec](../README.md).
+
 ## Why
 
 A secretary that doesn't remember people is just a filter. Memory can grow to tens

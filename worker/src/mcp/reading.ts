@@ -148,7 +148,7 @@ export async function reading(
   const pack = brief ? (single as typeof packet) : packet;
   if (ack || token) {
     await acknowledge(r, source, await position(r.key, scope, ack ?? token));
-    if (ack) return pack([], false, undefined, undefined, { acknowledged: true });
+    if (ack) return pack([], false, undefined, { acknowledged: true });
   }
   const gaps = new Set<string>();
   if (skipped) gaps.add('insufficient_scope');
@@ -197,7 +197,7 @@ export async function reading(
       continue;
     }
     const reserve = { ...coverage, ack: placeholder, gaps: [...gaps, 'unavailable'] };
-    if (size(pack([...rows, row], true, placeholder, undefined, reserve)) > 4096) {
+    if (size(pack([...rows, row], true, placeholder, reserve)) > 4096) {
       if (!rows.length) throw new Refusal('row_too_large');
       more = true;
       break;
@@ -220,5 +220,5 @@ export async function reading(
   }
   coverage['gaps'] = [...gaps];
   coverage['has_more'] = more;
-  return pack(rows, more, next, undefined, coverage);
+  return pack(rows, more, next, coverage);
 }
