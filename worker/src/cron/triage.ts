@@ -1,7 +1,7 @@
-import { Parser } from 'htmlparser2';
 import { UpstreamError } from '../mastodon/client';
 import { match } from '../mcp/filters';
 import { object, visible } from '../mcp/format';
+import { profileSigns } from '../mcp/signals';
 
 export const RULE_VERSION = 1;
 /** Only newly inserted rows get classified. JSON contains their opaque refs. */
@@ -43,42 +43,6 @@ export interface Item {
   received: number;
   parent: string | null;
   review: string | null;
-}
-function followerReview(actor: Record<string, unknown>): string {
-  const bio = typeof actor['note'] === 'string' ? actor['note'].slice(0, 8192) : '';
-  const reasons: string[] = [];
-  const phrases =
-    visible(bio, 2048)
-      .toLowerCase()
-      .match(/\b(?:buy now|click here|subscribe now|sign up now)\b/g) ?? [];
-  if (new Set(phrases).size < phrases.length) reasons.push('repeated_solicitation');
-  let href = '',
-    label = '';
-  new Parser({
-    onopentag(name, attrs) {
-      if (name === 'a') {
-        href = attrs['href'] ?? '';
-        label = '';
-      }
-    },
-    ontext(text) {
-      if (href) label += text;
-    },
-    onclosetag(name) {
-      if (name !== 'a') return;
-      const displayed = label.trim();
-      if (
-        /^https?:\/\//i.test(displayed) &&
-        URL.canParse(displayed) &&
-        URL.canParse(href) &&
-        new URL(displayed).hostname !== new URL(href).hostname &&
-        !reasons.includes('link_host_mismatch')
-      )
-        reasons.push('link_host_mismatch');
-      href = '';
-    },
-  }).end(bio);
-  return reasons.join(',');
 }
 export function project(
   raw: unknown,
@@ -154,7 +118,7 @@ export function project(
           : Array.from(body).slice(0, 140).join(''),
     received,
     parent: typeof status['in_reply_to_id'] === 'string' ? id(status['in_reply_to_id']) : null,
-    review: kind === 'follow' ? followerReview(actor) : null,
+    review: kind === 'follow' || kind === 'follow_request' ? profileSigns(actor).join(',') : null,
     bucket,
   };
 }

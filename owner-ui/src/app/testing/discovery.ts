@@ -43,7 +43,7 @@ export const discoveryDemo: Discovery = {
         originals: 8,
         replies: 1,
         boosts: 1,
-        links: 0,
+        link_only: 0,
         feed_24h: 54,
         replies_24h: 6,
         empty_bio: false,

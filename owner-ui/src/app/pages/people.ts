@@ -184,9 +184,10 @@ import { Notice } from '../ui/notice';
             }
           </div>
           <p class="usa-hint">
-            We check up to ten public posts. Originals exclude replies and boosts. Feed volume
-            counts public posts and boosts in the last 24 hours, excluding replies. Zero removes the
-            volume cutoff. Busy feeds still rank lower.
+            We check up to ten public posts. Originals exclude boosts, and replies too unless the
+            person talks with at least two others. Feed volume counts public posts and boosts in the
+            last 24 hours, excluding replies. Zero removes the volume cutoff. Busy feeds still rank
+            lower.
           </p>
           @for (f of words; track f.key) {
             <label class="usa-label" [for]="f.key">{{ f.label }}</label><input
@@ -269,7 +270,7 @@ import { Notice } from '../ui/notice';
                     {{ describe(row.state) }}
                     @if (row.metrics; as m) {
                       <br />{{ m.originals }} originals, {{ m.replies }} replies,
-                      {{ m.boosts }} boosts, {{ m.links }} link-only. Last day sampled at least
+                      {{ m.boosts }} boosts, {{ m.link_only }} link-only. Last day sampled at least
                       {{ m.feed_24h }} feed posts and {{ m.replies_24h }} replies.
                       @if (m.empty_bio) {
                         Empty bio.
@@ -360,7 +361,8 @@ export class PeoplePage {
       high_volume: 'Too many feed posts',
       new_or_undated: 'Account too new or age unknown',
       language: 'No preferred language in sample',
-      few_originals: 'Too few original posts',
+      few_originals: 'Too little of their own writing',
+      link_feed: 'Only links to one site, never talks to anyone',
       low_ratio: 'Low follower ratio',
       link_only: 'Too many link-only posts',
       unavailable_or_opted_out: 'Unavailable or opted out',

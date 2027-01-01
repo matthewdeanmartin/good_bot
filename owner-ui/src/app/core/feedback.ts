@@ -3,6 +3,7 @@ import { OAuthError } from './mastodon-oauth.service';
 
 const remedies: Record<string, string> = {
   network_error: 'Check the network and the configured Worker, then retry.',
+  label_taken: 'Another account already uses that label.',
   no_session: 'Sign in again to continue.',
   primary_account: 'Secondary alerts are for accounts outside the configured owner list.',
   upstream_unauthorized: 'Check the app authorization on Mastodon.',

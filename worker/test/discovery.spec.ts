@@ -49,7 +49,7 @@ it('scores observed activity without extrapolating or treating conversation as f
     screening: 'qualified',
     metrics: { feed_24h: 6, replies_24h: 50, replies: 4 },
   });
-  expect(evaluate({}, sample, rules, now).score).toBeLessThan(volume(10).score);
+  expect(evaluate({ note: '' }, sample, rules, now).score).toBeLessThan(volume(10).score);
   expect(
     evaluate(
       old,

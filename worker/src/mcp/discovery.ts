@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { visible } from './format';
 import type { Row } from './format';
 import { optedOut } from './review';
+import { signals } from './signals';
 
 const integer = (max: number, min = 0) => z.number().int().min(min).max(max);
 export const settings = z.strictObject({
@@ -75,7 +76,7 @@ export function evaluate(a: Row, activity: Row[], rules: Rules, now: number, inc
   const replies = authored.length - originals.length;
   const boosts = posts.length - authored.length;
   const texts = authored.map((p) => visible(p['content'], 2000));
-  const links = texts.filter((t) => /^https?:\/\/\S+$/i.test(t)).length;
+  const found = signals(a, authored, now);
   const languages = originals
     .map((p) => p['language'])
     .filter((l): l is string => typeof l === 'string' && !!l);
@@ -85,13 +86,12 @@ export function evaluate(a: Row, activity: Row[], rules: Rules, now: number, inc
     originals: originals.length,
     replies,
     boosts,
-    links,
+    ...found.metrics,
     feed_24h: volume,
     replies_24h: recent.length - volume,
     empty_bio: !visible(a['note']),
   };
-  const score =
-    (volume > 30 ? -8 : volume > 15 ? -4 : 0) - (metrics.empty_bio ? 2 : 0) - (replies ? 0 : 1);
+  const score = (volume > 30 ? -8 : volume > 15 ? -4 : 0) + found.score;
   function reason() {
     if (boosts * 100 > rules.boosts * posts.length) return 'mostly_boosts';
     if (
@@ -104,8 +104,16 @@ export function evaluate(a: Row, activity: Row[], rules: Rules, now: number, inc
       return 'inactive_or_undated';
     if (rules.volume && volume > rules.volume) return 'high_volume';
 
-    if (originals.length < rules.originals) return 'few_originals';
-    if (links * 100 >= rules.links * authored.length) return 'link_only';
+    // Spammers broadcast and people answer. So talking with several people counts
+    // as their own voice, and a feed for one site does not.
+    const voice = metrics.talks_to >= 2 ? authored.length : originals.length;
+    if (voice < rules.originals) return 'few_originals';
+    if (metrics.link_only * 100 >= rules.links * authored.length) return 'link_only';
+    if (
+      !metrics.writing &&
+      ['links_mostly_one_site', 'no_conversation'].every((s) => found.signs.spam_signs.includes(s))
+    )
+      return 'link_feed';
     if (
       rules.languages &&
       languages.length >= 3 &&
@@ -117,6 +125,7 @@ export function evaluate(a: Row, activity: Row[], rules: Rules, now: number, inc
   }
   return {
     metrics,
+    signs: found.signs,
     score,
     screening: include && authored.length ? 'qualified' : reason(),
     posts,

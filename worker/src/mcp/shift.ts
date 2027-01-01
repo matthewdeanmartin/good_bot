@@ -160,7 +160,9 @@ function project(i: Candidate): Row {
     ...(i.kind === 'dm' || i.visibility === 'direct'
       ? {}
       : { snippet: { untrusted: i.snippet ?? '' } }),
-    ...(i.kind === 'follow' ? { review_reasons: i.review?.split(',').filter(Boolean) ?? [] } : {}),
+    ...(i.kind.startsWith('follow')
+      ? { review_reasons: i.review?.split(',').filter(Boolean) ?? [] }
+      : {}),
     ...(i.count > 1 ? { count: i.count } : {}),
   };
 }

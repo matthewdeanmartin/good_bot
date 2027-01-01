@@ -11,6 +11,7 @@ import { fenced, packet, Refusal, size, visible } from './format';
 import type { Row } from './format';
 import { cursor, saveRef } from './refs';
 import { screen } from './screen';
+import { samples } from './signals';
 import { refreshInbox } from '../cron/prep';
 import type { Candidate } from './screen';
 import { counts, pool, priority, rulesFor } from './discovery';
@@ -210,7 +211,7 @@ export async function followReview(
     get,
     new Set([...config.ownerHandles, ...accounts.map((o) => o.handle)]),
   );
-  for (const { person, id, a, handle, posts, originals, metrics, followed_by } of choices) {
+  for (const { person, id, a, handle, posts, originals, metrics, signs, followed_by } of choices) {
     const claim = randomToken(12);
     // One conditional write serializes competing grants and daily reservations.
     const result = await db
@@ -239,6 +240,7 @@ export async function followReview(
       touches: person.touches,
       last_touch: person.last_touch,
       followed_by,
+      ...signs,
       metrics,
       sampled: posts.length,
       boosts: posts.length - originals.length,
@@ -256,14 +258,21 @@ export async function followReview(
       coverage.rubric = fenced(rubric, 140);
       row.bio = fenced(a['note'], 60);
     }
-    for (const post of originals.filter((p) => !match(p, 'account').hide).slice(0, 3)) {
+    const shown = samples(
+      originals.filter((p) => !match(p, 'account').hide),
+      (p) => !!withheld(p, 'account'),
+    );
+    for (const { post, kind } of shown) {
       examples.push({
         ref: await saveRef(db, owner, account.id, account.instance, 'status', remoteId(post['id'])),
         created_at: createdAt(post['created_at']),
+        kind,
         reply: !!post['in_reply_to_id'],
         cw: fenced(post['spoiler_text'], 40),
         ...permalink(post, account.instance),
-        ...(withheld(post, 'account') ?? { text: fenced(post['content'], 120) }),
+        ...(withheld(post, 'account') ?? {
+          text: fenced(post['content'], examples.length ? 120 : 280),
+        }),
       });
       if (size(packet([row], false, undefined, undefined, coverage)) > 4096) {
         examples.pop();

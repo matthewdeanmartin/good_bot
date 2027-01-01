@@ -157,7 +157,7 @@ It's only a hint, for agents without a callback.
 
 | Routine | Tool | Notes |
 |---|---|---|
-| New-follower review | inside `shift` (`routine` bucket) | Rule-based reasons to look closer (repeated solicitation text, link host mismatch). An empty bio, a new account or a low follower count are *not* signals of abuse. |
+| New-follower review | inside `shift` (`routine` bucket) | Rule-based [signs](sprints/follow-review.md) to look closer, for followers and follow requests (default avatar, link host mismatch). One weak sign, a new account or a low follower count is *not* evidence of abuse. |
 | Feed digest | `digest` | Home, lists and bookmarks since the last digest. Clustered by topic and thread, with refs to cite. |
 | Wrong-account check | `review_my_posts` | Compares each new own post with that account's purpose blurb and the other accounts' blurbs. Phrased as a question, deduplicated per post version. Excludes the courier's own DMs. |
 | Bookmark import | cron, daily | Mastodon bookmarks → `memory_posts` with state `reference`. Import only. |

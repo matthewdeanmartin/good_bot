@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wake Dot or Hermes with the inbox.updated MCP event, and manage callbacks, time zone and hours on the new Polling page, in Good Bot 0.18.0.
 - Wake an agent within seconds when someone answers its message, with the courier.reply event and Mastodon push. Only the courier has to be reconnected, in Good Bot 0.19.0.
 - Let agents choose between courier.reply, dm.received and inbox.updated, and let the owner allow timed polling never, on request or always.
+- Show spam signs and good signs for people in follow_review, review_people and new followers, such as a default avatar, links to one site or real conversation, in Good Bot 0.20.0.
+- Change an account's label and purpose on the Accounts page without reconnecting it.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.
@@ -65,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restore the verified Good Bot owner across restarts, upgrade live 30-day sessions and ask for the right Mastodon login.
 - Apply each account's Mastodon filters. Good Bot previously showed posts the owner had chosen to hide.
 - Keep a filter warning that matched only the boost when showing the original in sweeps, digests and discovery.
+- Stop rejecting people for replying to others, and stop accepting link feeds that never talk to anyone, when suggesting people to follow.
 
 ### Changed
 - Remember HTTPS owner sessions across tabs and browser restarts for up to 30 days, with a seven-day idle timeout.
@@ -83,3 +86,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show help, permissions, and examples inline. Allow verified opt-in alts to receive courier DMs and record why checks fail or approval changes.
 - Stop polling Mastodon on a timer unless an agent has subscribed to be woken, and then only from 8 am to 11 pm in the owner's time zone. Inbox tools fetch new notifications when called.
 - Explain shift packets to agents, and leave unhandled items older than 14 days out of them.
+- Show the best example of a person's own writing first, label every example, and report link-only posts as link_only instead of links.
+- Say that the optional write permissions offered when connecting an account are not used by any feature yet.

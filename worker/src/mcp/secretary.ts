@@ -108,7 +108,7 @@ async function item(db: D1Database, owner: string, ref: string, offset: number, 
         parent_ref: row.parent_ref,
         collected_replies: row.replies,
       },
-      ...(row.kind === 'follow'
+      ...(row.kind.startsWith('follow')
         ? { review_reasons: row.review?.split(',').filter(Boolean) ?? [] }
         : {}),
       body: row.body === null ? null : { untrusted: chars.slice(offset, end).join('') },

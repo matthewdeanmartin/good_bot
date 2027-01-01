@@ -6,6 +6,7 @@ import { createdAt, remoteId } from './conversation';
 import { batchPage, resolve } from './browse';
 import type { Reader } from './browse';
 import { match, withheld } from './filters';
+import { samples, signals } from './signals';
 import type { sample } from './stories';
 
 function excerpt(s: Row, instance: string, held: ReturnType<typeof withheld> = null) {
@@ -154,6 +155,7 @@ export async function people(
               !match(s, 'account').hide,
           );
         const originals = statuses.filter((s) => !s['reblog']);
+        const { metrics, signs } = signals(a, originals, r.now);
         return {
           ...base,
           following: rel['following'] === true,
@@ -168,13 +170,18 @@ export async function people(
           boosts: statuses.length - originals.length,
           original_fraction: statuses.length ? originals.length / statuses.length : null,
           last_activity: createdAt(statuses[0]?.['created_at']),
+          ...signs,
+          metrics,
           examples: await Promise.all(
-            originals.slice(0, 3).map(async (s) => ({
-              ref: await r.reference('status', s['id']),
-              cw: fenced(s['spoiler_text'], 48),
-              ...permalink(s, r.instance),
-              ...(withheld(s, 'account') ?? { text: fenced(s['content'], 80) }),
-            })),
+            samples(originals, (s) => !!withheld(s, 'account')).map(
+              async ({ post: s, kind }, i) => ({
+                ref: await r.reference('status', s['id']),
+                kind,
+                cw: fenced(s['spoiler_text'], 48),
+                ...permalink(s, r.instance),
+                ...(withheld(s, 'account') ?? { text: fenced(s['content'], i ? 80 : 200) }),
+              }),
+            ),
           ),
         };
       } catch (e) {

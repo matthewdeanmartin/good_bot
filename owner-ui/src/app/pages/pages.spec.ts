@@ -633,7 +633,7 @@ describe('AccountsPage', () => {
     page.toggle('lists');
     page.toggle('favourites');
     page.toggle('favourites');
-    (page as unknown as { form: { setValue: (v: object) => void } }).form.setValue({
+    (page as unknown as { form: { set: (v: object) => void } }).form.set({
       courierOk: false,
       instance: 'x.io',
       label: 'proj',
@@ -665,6 +665,43 @@ describe('AccountsPage', () => {
       capabilities: ['lists'],
       reconnect: a.id,
     });
+  });
+
+  it('renames an account in place, without reconnecting', async () => {
+    const f = await render();
+    const el = f.nativeElement as HTMLElement;
+    const row = el.querySelector<HTMLElement>('tbody tr')!;
+    const click = async (label: string) => {
+      Array.from(row.querySelectorAll('button'))
+        .find((b) => b.textContent.includes(label))!
+        .click();
+      await f.whenStable();
+    };
+    const save = async (name: string) => {
+      row.querySelector<HTMLInputElement>('#name-a1')!.value = name;
+      row.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      await f.whenStable();
+    };
+    await click('Edit label');
+    await click('Cancel');
+    expect(row.querySelector('form')).toBeNull();
+    await click('Edit label');
+    await save('.!');
+    expect(text(el)).toContain('Invalid label');
+    expect(api['updateAccount']).not.toHaveBeenCalled();
+    api['updateAccount']!.mockRejectedValueOnce(
+      new ApiError('label_taken', 409),
+    ).mockResolvedValueOnce(account({ label: 'techie-account' }));
+    await save('Techie account');
+    expect(text(el)).toContain('already uses that label');
+    await save('Techie account');
+    expect(api['updateAccount']).toHaveBeenLastCalledWith('a1', {
+      label: 'techie-account',
+      purpose: '',
+    });
+    expect(row.querySelector('form')).toBeNull();
+    expect(text(row)).toContain('techie-account');
+    expect(oauth['beginConnect']).not.toHaveBeenCalled();
   });
 
   it('explains each account permission without changing it', async () => {
@@ -752,7 +789,7 @@ describe('AccountsPage', () => {
     cap.dispatchEvent(new Event('change'));
     await f.whenStable();
     expect(cap.checked).toBe(true);
-    el.querySelector('form')!.dispatchEvent(new Event('submit'));
+    el.querySelector('.panel form')!.dispatchEvent(new Event('submit'));
     expect(connect).toHaveBeenCalled();
   });
 

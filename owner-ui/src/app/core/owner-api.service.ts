@@ -367,7 +367,7 @@ export interface Discovery {
       originals: number;
       replies: number;
       boosts: number;
-      links: number;
+      link_only: number;
       feed_24h: number;
       replies_24h: number;
       empty_bio: boolean;

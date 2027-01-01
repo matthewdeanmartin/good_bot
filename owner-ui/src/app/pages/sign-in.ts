@@ -4,13 +4,12 @@ import { Router } from '@angular/router';
 import { Notice } from '../ui/notice';
 import { feedback } from '../core/feedback';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MastodonOAuth } from '../core/mastodon-oauth.service';
 
 /** "I'm me, because Mastodon says so": sign in with one of your own accounts. */
 @Component({
   selector: 'app-sign-in',
-  imports: [ReactiveFormsModule, Notice],
+  imports: [Notice],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="narrow panel">
@@ -31,16 +30,18 @@ import { MastodonOAuth } from '../core/mastodon-oauth.service';
           On the local HTTPS site this browser remembers you for up to 365 days, across tabs and
           restarts. Sign out when using a shared device.
         </p>
-        <form [formGroup]="form" (ngSubmit)="submit()">
+        <form (submit)="$event.preventDefault(); submit()">
           <label class="usa-label" for="instance">Your instance</label>
           <input
             class="usa-input"
             id="instance"
-            formControlName="instance"
+            #host
+            [value]="instance()"
+            (input)="instance.set(host.value.trim())"
             placeholder="mastodon.social"
             autocomplete="url"
           />
-          <button class="usa-button" type="submit" [disabled]="form.invalid || busy()">
+          <button class="usa-button" type="submit" [disabled]="!instance() || busy()">
             {{ busy() ? 'Opening Mastodon…' : 'Sign in with Mastodon' }}
           </button>
         </form>
@@ -65,9 +66,7 @@ export class SignInPage {
     }
   }
   private readonly oauth = inject(MastodonOAuth);
-  protected readonly form = new FormGroup({
-    instance: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
-  });
+  protected readonly instance = signal('');
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
 
@@ -86,7 +85,7 @@ export class SignInPage {
           return;
         }
       }
-      await this.oauth.beginSignIn(this.form.getRawValue().instance);
+      await this.oauth.beginSignIn(this.instance());
     } catch (err) {
       this.error.set(feedback(err, 'Could not reach that instance.'));
       this.busy.set(false);

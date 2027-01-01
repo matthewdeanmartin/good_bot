@@ -383,7 +383,7 @@ describe('Secretary shifts', () => {
         now,
         now,
       )?.review,
-    ).toBe('repeated_solicitation,link_host_mismatch');
+    ).toBe('link_host_mismatch');
   });
 });
 describe('scheduled account prep', () => {

@@ -92,6 +92,7 @@ export async function screen(
     posts: Row[];
     originals: Row[];
     metrics: object;
+    signs: object;
     followed_by: boolean | undefined;
     rank: number;
   }[] = [];
@@ -120,6 +121,8 @@ export async function screen(
         today,
       )
       .run();
+  // A waiting agent gets a longer search, but not once there is a choice.
+  const limit = background ? 3 : 6;
   let inspected = 0;
   for (const person of batch) {
     const id = person.remote_id;
@@ -142,7 +145,8 @@ export async function screen(
       await persist(person, blocked);
       continue;
     }
-    if (++inspected > 3) continue;
+    if (inspected >= limit || (!background && ranked.length >= 2)) continue;
+    inspected++;
     try {
       const a = object(await get(id));
       if (a['id'] !== id || typeof a['acct'] !== 'string')
@@ -157,7 +161,7 @@ export async function screen(
         await persist(person, skip);
         continue;
       }
-      const { score, metrics, screening, posts, authored } = evaluate(
+      const { score, metrics, signs, screening, posts, authored } = evaluate(
         a,
         await sample(id, get, now),
         rules,
@@ -174,6 +178,7 @@ export async function screen(
           posts,
           originals: authored,
           metrics,
+          signs,
           followed_by: rel?.followed_by,
           rank:
             person.last_touch + (person.strength + Math.min(person.touches - 1, 3) + score) * 21600,

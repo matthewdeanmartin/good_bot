@@ -2,18 +2,21 @@ import { feedback } from '../core/feedback';
 import { Notice } from '../ui/notice';
 import { Permission } from '../ui/permission';
 import type { OnInit } from '@angular/core';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import type { Capability } from '../core/capabilities';
 import { CAPABILITIES } from '../core/capabilities';
 import { MastodonOAuth } from '../core/mastodon-oauth.service';
 import type { Account, AccountPatch } from '../core/owner-api.service';
 import { OwnerApi } from '../core/owner-api.service';
 
+/** Agents pass labels as arguments, so they stay short and free of spaces. */
+const slug = (label: string) => label.trim().toLowerCase().replace(/\s+/g, '-');
+const LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
 /** Connected accounts: connect, edit settings, re-verify, revoke, purge. */
 @Component({
   selector: 'app-accounts',
-  imports: [ReactiveFormsModule, Notice, Permission],
+  imports: [Notice, Permission],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h2>Accounts</h2>
@@ -54,7 +57,42 @@ import { OwnerApi } from '../core/owner-api.service';
           @for (a of accounts(); track a.id) {
             <tr>
               <th scope="row" data-label="Account">
-                <strong>{{ a.label }}</strong><br />{{ a.handle }}<br />{{ a.purpose }}
+                @if (editing() === a.id) {
+                  <form (submit)="$event.preventDefault(); rename(a, name.value, purpose.value)">
+                    <label class="usa-label" [for]="'name-' + a.id">Label</label>
+                    <input class="usa-input" #name [id]="'name-' + a.id" [value]="a.label" />
+                    <label class="usa-label" [for]="'purpose-' + a.id">Purpose</label>
+                    <input
+                      class="usa-input"
+                      #purpose
+                      [id]="'purpose-' + a.id"
+                      maxlength="500"
+                      [value]="a.purpose"
+                    />
+                    <p>{{ a.handle }}</p>
+                    <button class="usa-button" type="submit" [disabled]="!!busy()">Save</button>
+                    <button
+                      class="usa-button usa-button--unstyled"
+                      type="button"
+                      (click)="editing.set('')"
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                } @else {
+                  <strong>{{ a.label }}</strong><br />{{ a.handle }}<br />{{ a.purpose }}
+                  <div>
+                    <button
+                      class="usa-button usa-button--unstyled"
+                      type="button"
+                      [attr.aria-label]="'Edit label and purpose of ' + a.label"
+                      [disabled]="!!busy()"
+                      (click)="editing.set(a.id)"
+                    >
+                      Edit label
+                    </button>
+                  </div>
+                }
               </th>
               <td data-label="Access & health">
                 {{ a.capabilities.length === 0 ? 'read only' : a.capabilities.join(', ') }}<br />
@@ -146,14 +184,16 @@ import { OwnerApi } from '../core/owner-api.service';
         Sign in on the account’s instance. Good Bot requests read access and only the extra
         permissions you choose. It cannot post as you.
       </p>
-      <form [formGroup]="form" (ngSubmit)="connect()">
+      <form (submit)="$event.preventDefault(); connect()">
         <div class="form-grid">
           <div>
             <label class="usa-label" for="c-instance">Instance (required)</label>
             <input
               class="usa-input"
               id="c-instance"
-              formControlName="instance"
+              #instance
+              [value]="form().instance"
+              (input)="set({ instance: instance.value.trim() })"
               placeholder="mstdn.social"
             />
           </div>
@@ -162,15 +202,17 @@ import { OwnerApi } from '../core/owner-api.service';
             <input
               class="usa-input"
               id="c-label"
-              formControlName="label"
+              #label
+              [value]="form().label"
+              (input)="set({ label: label.value })"
               placeholder="mstdn"
               aria-describedby="label-help"
-              [class.usa-input--error]="form.controls.label.dirty && form.controls.label.invalid"
-              [attr.aria-invalid]="form.controls.label.dirty && form.controls.label.invalid"
+              [class.usa-input--error]="!!form().label && problem() === 'label'"
+              [attr.aria-invalid]="!!form().label && problem() === 'label'"
             />
             <div id="label-help" class="usa-hint">
-              Choose a unique name of 1–32 lowercase letters or digits. Hyphens and underscores are
-              allowed after the first character.
+              The name Dot uses for this account, up to 32 letters, digits, hyphens or underscores.
+              Spaces become hyphens. You can change it later.
             </div>
           </div>
           <div>
@@ -178,7 +220,9 @@ import { OwnerApi } from '../core/owner-api.service';
             <input
               class="usa-input"
               id="c-purpose"
-              formControlName="purpose"
+              #purpose
+              [value]="form().purpose"
+              (input)="set({ purpose: purpose.value })"
               placeholder="Family and hobbies"
             />
           </div>
@@ -189,7 +233,9 @@ import { OwnerApi } from '../core/owner-api.service';
             class="usa-checkbox__input"
             type="checkbox"
             aria-describedby="connect-dm-help"
-            formControlName="courierOk"
+            #dm
+            [checked]="form().courierOk"
+            (change)="set({ courierOk: dm.checked })"
           />
           <label for="connect-dm" class="usa-checkbox__label">Allow messages from Dot</label>
           <p class="usa-hint" id="connect-dm-help">
@@ -198,8 +244,11 @@ import { OwnerApi } from '../core/owner-api.service';
           </p>
         </div>
         <fieldset class="usa-fieldset">
-          <legend class="usa-legend">Optional capabilities</legend>
-          <div class="usa-hint">Leave these unchecked for read-only access.</div>
+          <legend class="usa-legend">Let agents change things on this account</legend>
+          <div class="usa-hint">
+            Leave these unchecked. Good Bot has no feature that uses them yet. Reading always works
+            without them.
+          </div>
           @for (cap of capabilities; track cap.id) {
             <div class="usa-checkbox">
               <input
@@ -216,26 +265,27 @@ import { OwnerApi } from '../core/owner-api.service';
         <button
           type="submit"
           class="usa-button"
-          [disabled]="form.invalid || !!busy()"
+          [disabled]="!!problem() || !!busy()"
           aria-describedby="connect-help"
         >
           Connect
         </button>
         <span
           class="usa-hint"
-          [class.usa-error-message]="form.dirty && form.invalid"
+          [class.usa-error-message]="!!form().instance && !!problem()"
           id="connect-help"
           role="status"
         >
-          @if (form.controls.instance.invalid) {
-            Enter the instance domain, such as mstdn.social.
-          } @else if (form.controls.label.hasError('required')) {
-            Enter a label for this account.
-          } @else if (form.controls.label.invalid) {
-            Invalid label. Start with a lowercase letter or digit and use only lowercase letters,
-            digits, hyphens or underscores (32 characters max).
-          } @else if (form.controls.purpose.invalid) {
-            Shorten the purpose to 500 characters or fewer.
+          @switch (problem()) {
+            @case ('instance') {
+              Enter the instance domain, such as mstdn.social.
+            }
+            @case ('label') {
+              {{ form().label ? invalidLabel : 'Enter a label for this account.' }}
+            }
+            @case ('purpose') {
+              Shorten the purpose to 500 characters or fewer.
+            }
           }
         </span>
       </form>
@@ -280,15 +330,19 @@ export class AccountsPage implements OnInit {
   protected readonly accounts = signal<Account[]>([]);
   protected readonly error = signal<string | null>(null);
   protected readonly chosen = signal(new Set<Capability>());
-  protected readonly form = new FormGroup({
-    courierOk: new FormControl(true, { nonNullable: true }),
-    instance: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
-    label: new FormControl('', {
-      nonNullable: true,
-      validators: [Validators.required, Validators.pattern(/^[a-z0-9][a-z0-9_-]{0,31}$/)],
-    }),
-    purpose: new FormControl('', { nonNullable: true, validators: [Validators.maxLength(500)] }),
+  protected readonly invalidLabel =
+    'Invalid label. Use up to 32 letters, digits, hyphens or underscores, starting with a letter or digit.';
+  protected readonly editing = signal('');
+  protected readonly form = signal({ courierOk: true, instance: '', label: '', purpose: '' });
+  protected readonly problem = computed(() => {
+    const v = this.form();
+    if (!v.instance) return 'instance';
+    if (!LABEL.test(slug(v.label))) return 'label';
+    return v.purpose.length > 500 ? 'purpose' : '';
   });
+  protected set(change: Partial<ReturnType<typeof this.form>>) {
+    this.form.update((v) => ({ ...v, ...change }));
+  }
 
   ngOnInit(): void {
     void this.load();
@@ -308,11 +362,11 @@ export class AccountsPage implements OnInit {
   }
 
   async connect(): Promise<void> {
-    if (this.form.invalid) return;
-    const v = this.form.getRawValue();
+    if (this.problem()) return;
+    const v = this.form();
     await this.run(() =>
       this.oauth.beginConnect(v.instance, {
-        label: v.label,
+        label: slug(v.label),
         courier_ok: v.courierOk,
         purpose: v.purpose,
         capabilities: CAPABILITIES.map((c) => c.id).filter((id) => this.chosen().has(id)),
@@ -339,6 +393,20 @@ export class AccountsPage implements OnInit {
     await this.run(async () => {
       this.replace(await this.api.updateAccount(account.id, patch));
       this.saved.set('Permissions saved for ' + account.label + '.');
+    });
+  }
+
+  /** Only the name changes. Access, history and settings belong to the account. */
+  async rename(account: Account, name: string, purpose: string): Promise<void> {
+    const label = slug(name);
+    if (!LABEL.test(label)) {
+      this.error.set(this.invalidLabel);
+      return;
+    }
+    await this.run(async () => {
+      this.replace(await this.api.updateAccount(account.id, { label, purpose: purpose.trim() }));
+      this.editing.set('');
+      this.saved.set('Saved as ' + label + '. Tell Dot if it knows the old name.');
     });
   }
 
