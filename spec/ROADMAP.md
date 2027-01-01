@@ -43,6 +43,22 @@ writes as the owner, and every write to an owned account is approved by the owne
 
 Sprints 08 and 09 can run in either order. So can 10 and 11.
 
+## Next: replace polling with push
+
+Timed polling only runs for a subscribed callback, during the owner's day (D45). It
+is a stopgap. Replace it with whatever each server prefers:
+
+1. **Web Push** (`/api/v1/push/subscription`), where Mastodon calls the Worker for
+   each notification. Needs the `push` scope, so every account reconnects once. Needs
+   a public receiver that checks signatures and decrypts payloads. The payload holds
+   the account's access token and must never be logged.
+2. **Streaming** (WebSocket) from a Durable Object, for servers without Web Push. It
+   stays awake all day, so measure the cost first.
+3. Keep a rare catch-up fetch, because neither one guarantees delivery.
+
+Also simplify the three connections. One connection with a permission level is
+enough. The separate Secretary and Courier addresses are legacy.
+
 ## Rules for every sprint
 
 * **Make targets for everything.** If you'd type it twice, it gets a target. No

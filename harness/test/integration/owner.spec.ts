@@ -292,7 +292,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     ]);
     const serverInfo = await client.callTool({ name: 'server_info', arguments: {} });
     expect(serverInfo.structuredContent).toMatchObject({
-      rows: [{ connection: 'look', version: '0.17.1', endpoint: '/mcp/look' }],
+      rows: [{ connection: 'look', version: '0.18.0', endpoint: '/mcp/look' }],
     });
     const release = await client.callTool({ name: 'version', arguments: {} });
     expect(release.structuredContent).toMatchObject({
@@ -392,7 +392,7 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     await client.close();
   });
 
-  it('runs a local scheduled event through Queues and polls both Mastodon origins', async () => {
+  it('ignores the timer without a callback and fetches both origins when shift is called', async () => {
     for (const [sender, recipient] of [
       ['contact_a', 'a1'],
       ['contact_b', 'b1'],
@@ -427,21 +427,22 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     }
     const tick = await fetch(worker + '/cdn-cgi/handler/scheduled');
     expect(tick.status).toBe(200);
-    await expect
-      .poll(
-        () => {
-          const dump = dumpLocalD1(inject('workerPersistDir'));
-          return (
-            ['me', 'alt'].every(
-              (name) =>
-                dump.includes('prep fixture ' + name) &&
-                dump.includes('"snippet":"Seen by a watch for ' + name),
-            ) && (dump.match(/"stream":"conversations","position":"[1-9]/g) ?? []).length >= 2
-          );
-        },
-        { timeout: 15000 },
-      )
-      .toBe(true);
+    // Longer than the queue needs to deliver a job.
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    expect(dumpLocalD1(inject('workerPersistDir'))).not.toContain('prep fixture');
+    const agent = await connectMcp('secretary');
+    const shift = await agent.callTool({ name: 'shift', arguments: {} });
+    expect(shift.isError).not.toBe(true);
+    expect(shift.structuredContent).not.toHaveProperty('accounts_not_refreshed');
+    await agent.close();
+    const dump = dumpLocalD1(inject('workerPersistDir'));
+    for (const name of ['me', 'alt']) {
+      expect(dump).toContain('prep fixture ' + name);
+      expect(dump).toContain('"snippet":"Seen by a watch for ' + name);
+    }
+    expect(
+      (dump.match(/"stream":"conversations","position":"[1-9]/g) ?? []).length,
+    ).toBeGreaterThanOrEqual(2);
   }, 20000);
 
   it('resumes a Secretary shift in a fresh MCP client and opens private items on both origins', async () => {

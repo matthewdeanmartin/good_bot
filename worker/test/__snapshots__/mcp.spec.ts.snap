@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5119`;
+exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget > all three catalogues in tokens 1`] = `5131`;
 
 exports[`Dot authorization > discovers each resource and issues connection-specific catalogues within budget 1`] = `
 {
@@ -725,7 +725,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": false,
       },
-      "description": "Review interactions. status or next across accounts or via label (shared cap). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).",
+      "description": "Suggest follows. status or next across accounts or via label (shared cap). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -789,7 +789,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": false,
       },
-      "description": "Watch a tag, search or account (handle or ref) hourly. list, add (kind, value) or remove (ref). Hits arrive in shift and read source=watches.",
+      "description": "Watch a tag, search or account (handle or ref). list, add (kind, value) or remove (ref). Checked by shift. Read source=watches.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -854,7 +854,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": false,
       },
-      "description": "Resume a shift. Use packet ID as ack after delivery or start for the next shift.",
+      "description": "Check the inbox on all accounts. Returns a page (packet). When handled, ack=packet_id marks it done and gets the next.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -905,7 +905,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read triage item and thread context. Continue with next_offset.",
+      "description": "Read a shift item in full. Continue with next_offset.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1375,7 +1375,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": false,
       },
-      "description": "Review interactions. status or next across accounts or via label (shared cap). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).",
+      "description": "Suggest follows. status or next across accounts or via label (shared cap). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1439,7 +1439,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": false,
       },
-      "description": "Watch a tag, search or account (handle or ref) hourly. list, add (kind, value) or remove (ref). Hits arrive in shift and read source=watches.",
+      "description": "Watch a tag, search or account (handle or ref). list, add (kind, value) or remove (ref). Checked by shift. Read source=watches.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1504,7 +1504,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": false,
       },
-      "description": "Resume a shift. Use packet ID as ack after delivery or start for the next shift.",
+      "description": "Check the inbox on all accounts. Returns a page (packet). When handled, ack=packet_id marks it done and gets the next.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1555,7 +1555,7 @@ exports[`Dot authorization > discovers each resource and issues connection-speci
       "annotations": {
         "readOnlyHint": true,
       },
-      "description": "Read triage item and thread context. Continue with next_offset.",
+      "description": "Read a shift item in full. Continue with next_offset.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

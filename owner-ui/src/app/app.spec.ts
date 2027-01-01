@@ -32,7 +32,7 @@ it('opens deployment help without a session or a Worker', async () => {
   expect(page.textContent).toContain('make provision ENV=staging');
 });
 it('protects bundled owner sections', () => {
-  for (const path of ['courier', 'control', 'accounts', 'people', 'sign-in']) {
+  for (const path of ['courier', 'control', 'accounts', 'people', 'polling', 'sign-in']) {
     const route = routes.find((r) => r.path === path)!;
     if (path !== 'sign-in') expect(route.canActivate).toEqual([signedIn]);
     expect(route.component).toBeDefined();
@@ -87,6 +87,7 @@ describe('App shell', () => {
       'Dot connections',
       'Courier account',
       'People',
+      'Polling',
       'Audit',
       'Control',
       'Help',

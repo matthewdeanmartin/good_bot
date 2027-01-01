@@ -18,6 +18,24 @@ export interface AuditEntry {
   outcome: string;
   detail: string | null;
 }
+export interface PollingHours {
+  timezone: string;
+  start_hour: number;
+  end_hour: number;
+}
+export interface Callback {
+  id: string;
+  client_id: string;
+  host: string;
+  created_at: number;
+  expires_at: number;
+  last_at: number | null;
+  last_result: string | null;
+}
+export interface Polling extends PollingHours {
+  state: 'on' | 'no_callback' | 'quiet_hours' | 'paused';
+  callbacks: Callback[];
+}
 export type DotRole = 'look' | 'secretary' | 'courier';
 export interface Grant {
   client_id?: string;
@@ -197,6 +215,18 @@ export class OwnerApi {
     return this.send('DELETE', '/owner/mcp/grants/' + encodeURIComponent(id));
   }
 
+  polling(hours?: PollingHours) {
+    return this.send<Polling>(hours ? 'PATCH' : 'GET', '/owner/polling', hours);
+  }
+  testCallback(id: string) {
+    return this.send<{ result: string }>(
+      'POST',
+      '/owner/polling/callbacks/' + encodeURIComponent(id) + '/test',
+    );
+  }
+  removeCallback(id: string) {
+    return this.send('DELETE', '/owner/polling/callbacks/' + encodeURIComponent(id));
+  }
   people(command: object) {
     return this.send<Discovery>('POST', '/owner/people', command);
   }

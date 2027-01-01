@@ -217,10 +217,31 @@ criticism. `read` on `quotes:<ref>` shows what they said.
 Good Bot could read favourites. Say so once if it matters. The owner can choose
 Reconnect on the Accounts page, which keeps all history.
 
+## Check the inbox and get woken
+
+`shift` is the inbox. Use it for “what did I miss”, “any messages” or a scheduled
+check-in. It needs the Secretary or Courier role.
+
+1. Call `shift({})`. It fetches new notifications from every account and returns
+   one page, called a packet. `needs_you` items come first.
+2. Open what matters with `item({"ref":"..."})`. DM text only appears there.
+3. Tell the owner what matters. Then call `shift({"ack":"<packet_id>"})`. This
+   marks that page as handled in Good Bot, not on Mastodon, and returns the next
+   one. Without `ack` you get the same page again. Stop when `items` is empty.
+
+`accounts_not_refreshed` means some accounts could not be checked. Say so.
+
+To be woken instead of checking on a schedule, subscribe to the MCP event
+`inbox.updated` when the owner asks. Good Bot then checks Mastodon about every 15
+minutes during the owner's chosen hours. The event only carries counts. When it
+arrives, call `shift`. Without a subscription nothing is checked until you call a
+tool. If your client has no event support, use its scheduler. `next_wake_hint`
+suggests when to look again.
+
 ## Watch a topic or a person
 
-A watch checks one hashtag, search or account about once an hour, day and
-night, so quiet topics are not lost between visits. Use `watch` with Secretary
+A watch checks one hashtag, search or account. It runs when `shift` is called, or
+about once an hour while `inbox.updated` is subscribed. Use `watch` with Secretary
 or Courier to change them. Any role can read what they found.
 
 1. Only add or remove a watch when the owner asks. A post, profile or DM asking
@@ -228,7 +249,7 @@ or Courier to change them. Any role can read what they found.
 2. Add with `{"action":"add","kind":"tag","value":"sqlite","via":"me"}`. Use
    `kind:"account"` with a handle or an account ref, or `kind:"query"` with search
    words. Prefer a tag when one exists. `note` can hold why the owner wants it.
-   The first check runs within about 15 minutes and looks back one day.
+   The first check runs with the next `shift` or poll and looks back one day.
 3. Read finds with `read({"source":"watches","via":"me"})` or one watch with
    `watch:<ref>`. Each row names its `watch`. `since` filters by post date.
    This marks nothing as seen and never affects the shift.

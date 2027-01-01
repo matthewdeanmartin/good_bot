@@ -161,10 +161,26 @@ make help              # everything else
 ## Local inbox polling
 
 With the mock servers, local Worker and enrolled accounts running, `make poll-local`
-queues one inbox poll per active account. Each consumer reads notifications and
+runs the scheduled handler. It queues one inbox poll per active account, but only
+with a subscribed callback and within polling hours. Calling `shift` always fetches. Each consumer reads notifications and
 conversations and saves triage results in local D1. The Accounts page and the
 Look `accounts` tool show polling health. `make test-integration` exercises this
 path with disposable accounts on two local instances.
+
+## Polling and waking your agent
+
+Good Bot does not poll Mastodon on a timer unless an agent has subscribed to be
+woken. Otherwise it fetches new notifications when the agent asks.
+
+Dot (in ChatGPT) and Hermes can both subscribe, using MCP Events webhooks. Give the
+connection the Secretary or Courier role, then ask the agent: “Subscribe to Good
+Bot’s inbox.updated event. When it arrives, call shift.” For Dot, refresh the
+plugin’s tools first. For Hermes, set `events: true` on the MCP server and
+`platforms.webhook.extra.public_url` to its public HTTPS address.
+
+Open **Polling** in the owner console to see who is subscribed, send a test event and
+choose your time zone and hours. The default is 8 am to 11 pm US Eastern.
+See [the details](spec/routines-and-budgets.md).
 
 ## Agent skills
 
@@ -195,8 +211,8 @@ post was picked. Angry posts come last. It makes at most 30 Mastodon requests.
 See [how sweep works](spec/sprints/sweep.md). Your Mastodon filters apply
 wherever Good Bot shows posts, each on the account that owns them.
 
-A watch checks a hashtag, search or account about once an hour with the inbox
-poll. New posts arrive in the next `shift` and stay readable for 30 days.
+A watch checks a hashtag, search or account when Dot calls `shift`, or about once an
+hour while an agent is subscribed to be woken. New posts arrive in the next `shift` and stay readable for 30 days.
 Adding and removing watches needs the Secretary role. It changes nothing on
 Mastodon. See [how watches work](spec/sprints/sprint10.md).
 
@@ -208,7 +224,7 @@ on for staging and off for production.
 In **Accounts** on goodbot.local, enable **Discover people** per account to
 allow suggestions. **Secondary account alerts** is a separate opt-in. It
 lets an authorized Secretary client call `attention` when asked. It never
-schedules a wake-up or sends a notification by itself. Bootstrap owner accounts
+sends a notification by itself. Bootstrap owner accounts
 are excluded. Both settings default to off.
 
 Secretary can use `review_decision` to remember an explicit `pass` on a person,
@@ -289,8 +305,8 @@ refresh the plugin in ChatGPT. In Audit, look for `mcp.initialize` and
 An authenticated `mcp.tools.call` with target `accounts` and outcome `ok`
 confirms the read-only connection works.
 
-Save **Secretary** on that connection. Call `shift({})` to read the current
-packet. After processing it, call `shift({ack: packet_id})` to get the next one.
+Save **Secretary** on that connection. Call `shift({})` to fetch new notifications
+and read the current packet, which is one page of your inbox. After processing it, call `shift({ack: packet_id})` to get the next one.
 A restarted client can resume with `shift({})`. Use `item({ref})` for private
 text and thread context. If a shift returns `account_continuation`, pass that field
 back to `shift` to read more account counts before acknowledging. When `item` returns `next_offset`, pass that value as

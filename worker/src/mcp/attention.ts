@@ -8,6 +8,7 @@ import { array, object, Refusal, fenced, packet, size } from './format';
 import type { Row } from './format';
 import { cursor, loadRef } from './refs';
 import { audit } from '../audit';
+import { refreshInbox } from '../cron/prep';
 
 export const attentionSchema = z.strictObject({
   via: z.string().min(1).max(32),
@@ -108,6 +109,8 @@ export async function inboxTool(
   const scope = [owner, account.id, account.instance, grant, 'attention', args.since ?? 'day'];
   const [anchor = '', sig = ''] = (args.cursor ?? '').split('.');
   if (anchor) await cursor(env.TOKEN_MASTER_KEY, scope, anchor, sig);
+  // A next page continues the list it came from.
+  const stale = anchor ? 0 : await refreshInbox(env, deps, owner, { account: account.id });
   const items = (
     await db
       .prepare(
@@ -190,6 +193,7 @@ export async function inboxTool(
   }
   const next = resume ? await cursor(env.TOKEN_MASTER_KEY, scope, String(resume)) : undefined;
   return packet(rows, !!next, next, undefined, {
+    ...(stale ? { not_refreshed: true } : {}),
     scanned: Math.min(100, items.length),
     window_start: since,
     conversation_limit: 10,

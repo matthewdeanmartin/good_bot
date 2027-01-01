@@ -10,6 +10,7 @@ import { AccountsPage } from './pages/accounts';
 import { ConnectionsPage } from './pages/connections';
 import { CourierPage, ControlPage } from './pages/courier';
 import { AuditPage } from './pages/audit';
+import { PollingPage } from './pages/polling';
 
 export const signedIn: CanActivateFn = () =>
   inject(SessionStore).signedIn() ? true : inject(Router).parseUrl('/sign-in');
@@ -43,6 +44,12 @@ export const routes: Routes = [
     path: 'courier',
     title: 'Courier account · Good Bot',
     component: CourierPage,
+    canActivate: [signedIn],
+  },
+  {
+    path: 'polling',
+    title: 'Polling · Good Bot',
+    component: PollingPage,
     canActivate: [signedIn],
   },
   { path: 'control', title: 'Control · Good Bot', component: ControlPage, canActivate: [signedIn] },

@@ -6,6 +6,8 @@ import { accountPage, result, shift } from './shift';
 import { followSchema } from './follow-review';
 import { attentionSchema, decisionSchema } from './attention';
 import { watchSchema } from './watch';
+import { refreshInbox } from '../cron/prep';
+import type { Deps } from '../owner/routes';
 const packetId = z.string().regex(/^p_[A-Za-z0-9_-]{16}$/);
 const schemas = {
   attention: attentionSchema,
@@ -30,11 +32,12 @@ const descriptions = {
   review_decision:
     'Record an explicit candidate pass or a surfaced attention item as seen, or restore it. Only changes Good Bot.',
   follow_review:
-    'Review interactions. status or next across accounts or via label (shared cap). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).',
+    'Suggest follows. status or next across accounts or via label (shared cap). Use via for save (ticket, verdict, text reason), history (optional verdict), rubric (text).',
   watch:
-    'Watch a tag, search or account (handle or ref) hourly. list, add (kind, value) or remove (ref). Hits arrive in shift and read source=watches.',
-  shift: 'Resume a shift. Use packet ID as ack after delivery or start for the next shift.',
-  item: 'Read triage item and thread context. Continue with next_offset.',
+    'Watch a tag, search or account (handle or ref). list, add (kind, value) or remove (ref). Checked by shift. Read source=watches.',
+  shift:
+    'Check the inbox on all accounts. Returns a page (packet). When handled, ack=packet_id marks it done and gets the next.',
+  item: 'Read a shift item in full. Continue with next_offset.',
 };
 export const secretaryCatalogue = Object.entries(schemas).map(([name, schema]) => ({
   name,
@@ -121,6 +124,17 @@ async function item(db: D1Database, owner: string, ref: string, offset: number, 
     else high = mid - 1;
   }
   return make(low);
+}
+/** Fetches new notifications first, so an agent never depends on a timer. */
+export async function liveShift(env: Env, deps: Deps, owner: string, input: unknown) {
+  const args = schemas.shift.safeParse(input);
+  // Turning a page of account counts reads a saved packet.
+  const stale =
+    args.success && !args.data.account_continuation ? await refreshInbox(env, deps, owner) : 0;
+  const response = await secretary(env.DB, owner, deps.now(), 'shift', input);
+  return stale
+    ? result({ ...response.structuredContent, accounts_not_refreshed: stale })
+    : response;
 }
 export async function secretary(
   db: D1Database,

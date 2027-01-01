@@ -10,6 +10,7 @@ import type { Fetch } from '../mastodon/client';
 import { UpstreamError, appScopes, revokeToken, verifyCredentials } from '../mastodon/client';
 import { parseInstance } from '../mastodon/instance';
 import { bool, listOf, parseBody, text } from '../util/validate';
+import type { Field } from '../util/validate';
 import {
   approverHandles,
   credentials,
@@ -26,6 +27,8 @@ import {
 import type { OwnerConfig } from './config';
 import { OWNER_ID, hostOf, readOwnerConfig } from './config';
 import type { Session } from './sessions';
+import { pollingSettings, pollingState, validTimezone } from '../cron/window';
+import { liveSubscriptions, removeSubscription, testSubscription } from '../mcp/events';
 import { createSession, deleteSession, loadSession, resumeExpiry } from './sessions';
 
 export interface Deps {
@@ -501,6 +504,73 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
     const before = Number(c.req.query('before') ?? Number.MAX_SAFE_INTEGER);
     if (!source || !Number.isSafeInteger(before) || before < 1) return fail(400, 'invalid_request');
     return c.json(await recentAudit(c.env.DB, c.var.session.owner, limit, source, before));
+  });
+
+  // --- polling hours and callbacks -----------------------------------------
+
+  const polling = async (env: Env) => {
+    const now = deps.now();
+    return {
+      ...(await pollingSettings(env.DB, OWNER_ID)),
+      state: await pollingState(env, now),
+      callbacks: (await liveSubscriptions(env, now)).map((s) => ({
+        id: s.id,
+        client_id: s.client_id,
+        host: new URL(s.url).host,
+        created_at: s.created_at,
+        expires_at: s.expires_at,
+        last_at: s.last_at,
+        last_result: s.last_result,
+      })),
+    };
+  };
+  r.get('/polling', async (c) => c.json(await polling(c.env)));
+  r.patch('/polling', async (c) => {
+    const hour =
+      (min: number, max: number): Field<number> =>
+      (v) =>
+        typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
+          ? { ok: true, value: v }
+          : { ok: false };
+    const body = parseBody(
+      {
+        timezone: { field: text(1, 64), required: true },
+        start_hour: { field: hour(0, 23), required: true },
+        end_hour: { field: hour(1, 24), required: true },
+      },
+      await jsonBody(c.req.raw),
+    );
+    if (!body.ok) return fail(400, body.error);
+    const { timezone = '', start_hour: start, end_hour: end } = body.value;
+    if (!validTimezone(timezone)) return fail(400, 'invalid_timezone');
+    if (start === end) return fail(400, 'empty_hours');
+    const now = deps.now();
+    await c.env.DB.prepare(
+      'INSERT OR REPLACE INTO polling_settings(owner,timezone,start_hour,end_hour) VALUES(?,?,?,?)',
+    )
+      .bind(OWNER_ID, timezone, start, end)
+      .run();
+    await audit(c.env.DB, now, {
+      owner: OWNER_ID,
+      actor: `owner:${c.var.session.handle}`,
+      action: 'polling.update',
+      outcome: 'ok',
+    });
+    return c.json(await polling(c.env));
+  });
+  r.post('/polling/callbacks/:id/test', async (c) => {
+    const result = await testSubscription(c.env, deps, c.req.param('id'));
+    return result === null ? fail(404, 'not_found') : c.json({ result });
+  });
+  r.delete('/polling/callbacks/:id', async (c) => {
+    if (!(await removeSubscription(c.env.DB, c.req.param('id')))) return fail(404, 'not_found');
+    await audit(c.env.DB, deps.now(), {
+      owner: OWNER_ID,
+      actor: `owner:${c.var.session.handle}`,
+      action: 'event.unsubscribe',
+      outcome: 'ok',
+    });
+    return c.body(null, 204);
   });
 
   r.get('/courier', async (c) => c.json(await manage(c.env, deps, undefined, true)));

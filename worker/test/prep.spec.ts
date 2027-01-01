@@ -91,9 +91,14 @@ const jobsForTick = async () => {
 };
 beforeEach(async () => {
   await db.batch(
-    ['shift_packets', 'owned_accounts', 'owner_control', 'poll_hosts', 'audit_log'].map((table) =>
-      db.prepare('DELETE FROM ' + table),
-    ),
+    [
+      'shift_packets',
+      'mcp_grants',
+      'owned_accounts',
+      'owner_control',
+      'poll_hosts',
+      'audit_log',
+    ].map((table) => db.prepare('DELETE FROM ' + table)),
   );
   now = start;
   requests = [];
@@ -384,6 +389,9 @@ describe('Secretary shifts', () => {
 describe('scheduled account prep', () => {
   it('delivers account-keyed jobs from the scheduled handler to the queue handler', async () => {
     const jobs = await seed();
+    const tell = vi.spyOn(env.PREP_QUEUE, 'send').mockResolvedValue({
+      metadata: { metrics: { backlogCount: 1, backlogBytes: 0 } },
+    });
     const messages: Job[] = [];
     const send = vi.spyOn(env.PREP_QUEUE, 'sendBatch').mockImplementation((batch) => {
       for (const entry of batch) messages.push(entry.body as Job);
@@ -395,7 +403,34 @@ describe('scheduled account prep', () => {
       .spyOn(globalThis, 'fetch')
       .mockImplementation(() => Promise.resolve(Response.json([])));
     try {
-      await worker.scheduled(createScheduledController({ scheduledTime: now * 1000 }), env);
+      const callbacks = {
+        ...env,
+        MCP_REDIRECT_URI: 'https://dot.example/callback',
+      };
+      const run = (at = now) =>
+        worker.scheduled(createScheduledController({ scheduledTime: at * 1000 }), callbacks);
+      // Nobody to wake, so nothing is fetched.
+      await run();
+      expect(messages).toHaveLength(0);
+      await db.batch([
+        db
+          .prepare(
+            "INSERT INTO mcp_grants(id,owner,audience,redirect_uri,challenge,expires_at,access_hash,created_at,role) VALUES('g','owner','https://bot/mcp/look','https://dot.example/callback','c',?,'h',0,'secretary')",
+          )
+          .bind(now + 9e6),
+        db
+          .prepare(
+            "INSERT INTO event_subscriptions(id,owner,grant_id,name,url,secret,created_at,verified_at,expires_at,item_seen,hit_seen) VALUES('s','owner','g','inbox.updated','https://dot.example/hook','x',0,0,?,0,0)",
+          )
+          .bind(now + 9e6),
+      ]);
+      // 03:46 in New York.
+      await run(now + 14 * 3600);
+      expect(messages).toHaveLength(0);
+      expect(tell).not.toHaveBeenCalled();
+      expect(network).not.toHaveBeenCalled();
+      await run();
+      expect(tell).toHaveBeenCalledWith({ notify: now }, { delaySeconds: 60 });
       expect(messages).toHaveLength(jobs.length);
       const batch = createMessageBatch<Job>(
         'prep',
@@ -408,6 +443,7 @@ describe('scheduled account prep', () => {
       ).toBe(6);
     } finally {
       send.mockRestore();
+      tell.mockRestore();
       network.mockRestore();
     }
   });

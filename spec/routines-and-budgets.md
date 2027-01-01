@@ -27,8 +27,33 @@ response and real results.
 
 ## 2. Cron prep pass (no LLM)
 
-Runs every 15 minutes by default (configurable). One job per owned account goes
-through Queues, so one slow instance can't stall the others.
+**No callback, no timed polling.** Collecting mail nobody can be woken for is
+waste. The cron trigger fires every 15 minutes but only does local cleanup unless
+all of these hold:
+
+* An agent has a live `inbox.updated` subscription, with the Secretary or Courier role.
+* It is between 8 am and 11 pm in the owner's time zone. The default is
+  `America/New_York`, which follows daylight saving. The owner changes the zone and
+  hours under **Polling**. A start later than the stop means overnight.
+* Agent activity is not paused.
+
+This covers the Courier's inbox too. A `stop` DM is then noticed at the next poll or
+the next Courier call. Every send checks for it first. Use **Control** to stop at once.
+
+**On demand.** `shift`, `attention` and `follow_review` fetch new notifications
+before they answer, unless that happened in the last 5 minutes. They use the same
+cursors, budgets and backoff. `accounts_not_refreshed` counts accounts that failed.
+Watches run with `shift`. Follow suggestions are screened when asked for.
+
+**Callback.** A minute after a tick's polls, each subscriber gets at most one event
+covering new `needs_you` items and watch hits. It holds counts and the owner's
+account labels, never text from Mastodon. The agent then calls `shift`. Failed
+deliveries keep their event ID and are retried after about 15, 30, 60, 120 and 240
+minutes, within polling hours. `410` ends the subscription. Subscriptions last a
+day by default and at most 7 days, and the client renews them.
+
+With polling on, one job per owned account goes through Queues, so one slow
+instance can't stall the others.
 
 Per account:
 
@@ -50,8 +75,8 @@ Per account:
 7. **Daily:** check token health. **Weekly** (and at every Owner UI login): check
    courier settings drift.
 
-**Packet assembly** happens lazily on `shift()`. It reads every account's rows since
-the last acknowledged shift, ranks them across accounts and sizes the result to
+**Packet assembly** happens lazily on `shift()`. A packet is one saved page of the
+inbox. It reads every account's unacknowledged rows from the last 14 days, ranks them across accounts and sizes the result to
 budget. A shift is acknowledged when Dot calls `shift(ack=<packet_id>)` or starts the
 next shift with `shift(start=<previous_packet_id>)`. A bare `shift()` resumes the open packet.
 Only delivered items are acknowledged. Retrying an acknowledgement returns the current packet.
@@ -108,7 +133,7 @@ from rules the owner has consistently approved as proposals.
 | A backlog is carrying over | "next: 1h" |
 | Proposals approved but not yet executed | "next: after the next cron tick" |
 
-It's only a hint. good_bot never wakes Dot.
+It's only a hint, for agents without a callback.
 
 ## 6. Other routines
 

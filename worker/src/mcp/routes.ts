@@ -14,7 +14,8 @@ import { OWNER_ID } from '../owner/config';
 import type { Deps } from '../owner/routes';
 import { sha256Hex } from '../util/b64';
 import { catalogue, look } from './look';
-import { secretaryCatalogue, secretary } from './secretary';
+import { liveShift, secretaryCatalogue, secretary } from './secretary';
+import { registerEvents } from './events';
 import type { connections } from './oauth';
 import { resource, activeClient, clients } from './oauth';
 import { Refusal, packet } from './format';
@@ -76,7 +77,10 @@ export function mcpRoutes(deps: Deps) {
       capabilities: connection === 'look' ? readerCapabilities : { tools: {} },
       instructions,
     });
-    if (connection === 'look') registerReader(server, instructions, serverInfo);
+    if (connection === 'look') {
+      registerReader(server, instructions, serverInfo);
+      registerEvents(server, c.env, deps, grant ? grant.id : null);
+    }
     const access = grant ? 'authenticated' : 'anonymous';
     const available =
       connection === 'look'
@@ -169,6 +173,8 @@ export function mcpRoutes(deps: Deps) {
           (params.name === 'attention' || params.name === 'review_decision')
         )
           return inboxTool(c.env, deps, grant.owner, grant.id, params.name, params.arguments ?? {});
+        if (family === 'secretary' && params.name === 'shift')
+          return await liveShift(c.env, deps, grant.owner, params.arguments ?? {});
         if (family === 'secretary')
           return await secretary(
             c.env.DB,

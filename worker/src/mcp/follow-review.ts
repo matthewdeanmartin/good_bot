@@ -11,6 +11,7 @@ import { fenced, packet, Refusal, size, visible } from './format';
 import type { Row } from './format';
 import { cursor, saveRef } from './refs';
 import { screen } from './screen';
+import { refreshInbox } from '../cron/prep';
 import type { Candidate } from './screen';
 import { counts, pool, priority, rulesFor } from './discovery';
 import { createdAt, remoteId } from './conversation';
@@ -75,6 +76,15 @@ export async function followReview(
   if (!label && action !== 'next' && action !== 'status') throw new Refusal('invalid_arguments');
   if (!label && action === 'next' && allowance.remaining <= 0)
     return packet([], false, undefined, undefined, { ...allowance, stop: 'daily_limit' });
+  // Nothing collects interactions in the background unless a callback is set.
+  if (action === 'status' || (action === 'next' && allowance.remaining > 0)) {
+    const account = label && (await listAccounts(db, owner)).find((a) => a.label === label)?.id;
+    if (!label || account)
+      await refreshInbox(env, deps, owner, {
+        discovery: true,
+        ...(account ? { account } : {}),
+      });
+  }
   if (!label && action === 'status') {
     return packet([{ ...(await counts(db, owner, now, today)), ...allowance }]);
   }

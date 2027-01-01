@@ -44,6 +44,8 @@ interface Packet {
   closed_at: number | null;
   created_at: number;
 }
+/** Older unhandled items stay stored for history, but are no longer news. */
+const NEWS = 14 * 86400;
 const countsSql = `SELECT a.id account,a.label via,
  coalesce(sum(i.count) FILTER(WHERE i.bucket='needs_you'),0) needs_you,
  coalesce(sum(i.count) FILTER(WHERE i.bucket='routine'),0) routine,
@@ -53,13 +55,13 @@ const countsSql = `SELECT a.id account,a.label via,
  coalesce(sum(i.count) FILTER(WHERE i.kind='reblog'),0) boosts,
  count(i.ref) FILTER(WHERE i.kind='follow') followers,
  EXISTS(SELECT 1 FROM cursors WHERE owner=a.owner AND account=a.id AND backlog=1) backlog
- FROM owned_accounts a LEFT JOIN items i ON i.owner=a.owner AND i.account=a.id AND i.acked_at IS NULL
+ FROM owned_accounts a LEFT JOIN items i ON i.owner=a.owner AND i.account=a.id AND i.acked_at IS NULL AND i.received_at>?2
  WHERE a.owner=?1 AND a.status='active' GROUP BY a.id
  HAVING count(i.ref)>0 OR backlog OR (SELECT count(*) FROM owned_accounts WHERE owner=?1 AND status='active')<=40
  ORDER BY a.label`;
 const candidatesSql = `SELECT i.account,a.label via,i.ref,i.kind,i.bucket,i.cw,i.snippet,i.visibility,i.sender_id,i.review,i.count
  FROM items i JOIN owned_accounts a ON a.id=i.account AND a.owner=i.owner AND a.status='active'
- WHERE i.owner=? AND i.acked_at IS NULL ORDER BY CASE i.bucket WHEN 'needs_you' THEN 0 WHEN 'hostile_candidate' THEN 1
+ WHERE i.owner=? AND i.acked_at IS NULL AND i.received_at>? ORDER BY CASE i.bucket WHEN 'needs_you' THEN 0 WHEN 'hostile_candidate' THEN 1
  WHEN 'routine' THEN 2 ELSE 3 END,i.received_at DESC,i.ref LIMIT 11`;
 
 /** At most this many posts per watch and packet. The rest are only counted. */
@@ -288,8 +290,8 @@ export async function shift(db: D1Database, owner: string, now: number, previous
   for (let attempt = 0; attempt < 4; attempt++) {
     const [state, totals, candidates, version, found] = (await db.batch([
       db.prepare('SELECT * FROM shift_packets WHERE owner=? AND closed_at IS NULL').bind(owner),
-      db.prepare(countsSql).bind(owner),
-      db.prepare(candidatesSql).bind(owner),
+      db.prepare(countsSql).bind(owner, now - NEWS),
+      db.prepare(candidatesSql).bind(owner, now - NEWS),
       db
         .prepare('SELECT coalesce(max(rowid),0) revision FROM shift_packets WHERE owner=?')
         .bind(owner),
@@ -335,7 +337,8 @@ export async function shift(db: D1Database, owner: string, now: number, previous
     const lines: ReturnType<typeof summary>[] = [];
     const selected: { account: string; ref: string; quantity: number; projection: Row }[] = [];
     const fits = (cs: Row[], rs: Row[], ws: Row[] = []) =>
-      size(render(id, cs, rs, ws, true, wake, accounts.length)) <= 8192;
+      // Leave room for accounts_not_refreshed, which is added on the way out.
+      size(render(id, cs, rs, ws, true, wake, accounts.length)) <= 8192 - 96;
     // Reserve room for the highest-ranked item so every acknowledgement advances.
     const first = pending[0] ? [project(pending[0])] : [];
     // Refs are saved once the posts that fit are known. They all have this size.

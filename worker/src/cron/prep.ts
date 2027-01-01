@@ -20,8 +20,10 @@ export async function enqueueTick(
   db: D1Database,
   send: (jobs: Job[]) => Promise<unknown>,
   tick: number,
+  polling = true,
 ) {
   await db.batch([
+    db.prepare('DELETE FROM event_subscriptions WHERE expires_at<=?').bind(tick - 7 * day),
     db
       .prepare(
         'DELETE FROM follow_candidates WHERE reviewed_at IS NULL AND last_touch<? AND ticket IS NULL',
@@ -55,6 +57,7 @@ export async function enqueueTick(
       'DELETE FROM poll_hosts WHERE NOT EXISTS(SELECT 1 FROM owned_accounts a WHERE a.owner=poll_hosts.owner AND a.instance=poll_hosts.instance)',
     ),
   ]);
+  if (!polling) return;
   const accounts = await db
     .prepare(
       `SELECT owner,id AS account FROM owned_accounts a WHERE status='active'
@@ -64,7 +67,38 @@ export async function enqueueTick(
   for (let i = 0; i < accounts.results.length; i += 100)
     await send(accounts.results.slice(i, i + 100).map((a) => ({ ...a, tick })));
 }
-export async function poll(env: Env, j: Job, deps: Deps) {
+/** Tools reuse an inbox this recent instead of asking Mastodon again. */
+const FRESH = 300;
+/**
+ * Bring the stored inbox up to date before a tool reads it. Same cursors, rate
+ * budgets and backoff as the timed poll. Returns how many accounts are still stale.
+ */
+export async function refreshInbox(
+  env: Env,
+  deps: Deps,
+  owner: string,
+  scope: { account?: string; discovery?: boolean } = {},
+) {
+  const stale = async (since: number) =>
+    (
+      await env.DB.prepare(
+        `SELECT id FROM owned_accounts a WHERE owner=?1 AND status='active' AND (?2 IS NULL OR id=?2) AND (?3=0 OR discovery=1)
+        AND (SELECT count(*) FROM cursors WHERE owner=a.owner AND account=a.id AND tick>?4)<2 ORDER BY id`,
+      )
+        .bind(owner, scope.account ?? null, Number(!!scope.discovery), since)
+        .all<{ id: string }>()
+    ).results;
+  const now = deps.now();
+  const due = await stale(now - FRESH);
+  if (!due.length) return 0;
+  // One broken account must not hide the others.
+  await Promise.allSettled(
+    due.map(({ id }) => poll(env, { owner, account: id, tick: now }, deps, false)),
+  );
+  return (await stale(now - FRESH)).length;
+}
+/** `screening` also researches follow suggestions, which is too slow for a waiting tool. */
+export async function poll(env: Env, j: Job, deps: Deps, screening = true) {
   const db = env.DB;
   const ownedId = await db
     .prepare(
@@ -237,7 +271,7 @@ export async function poll(env: Env, j: Job, deps: Deps) {
           ).value,
       );
     }
-    if (polled && creds.row.discovery) {
+    if (screening && polled && creds.row.discovery) {
       stage = 'discovery';
       const account = accounts.find(
         (a) => a.id === j.account && a.discovery && a.status === 'active',

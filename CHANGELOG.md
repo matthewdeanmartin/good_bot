@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shorter sweep rows with compact, keeping the same posts, order and warnings, in Good Bot 0.17.1.
 - Read new posts across your accounts and catch up with mutuals you exchange replies with. Good Bot remembers acknowledged pages for each MCP connection.
 - Track new replies in watched threads, find previously surfaced posts, diagnose courier failures and DM verified public post links to owned accounts.
+- Wake Dot or Hermes with the inbox.updated MCP event, and manage callbacks, time zone and hours on the new Polling page, in Good Bot 0.18.0.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.
@@ -78,3 +79,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sweeps learn from favourites on accounts connected or reconnected from this version, count quotes and fetch busy feeds faster.
 - Save the references of a page together and overlap independent checks for faster reads and sweeps, with timings behind a DEBUG setting, in Good Bot 0.15.2.
 - Show help, permissions, and examples inline. Allow verified opt-in alts to receive courier DMs and record why checks fail or approval changes.
+- Stop polling Mastodon on a timer unless an agent has subscribed to be woken, and then only from 8 am to 11 pm in the owner's time zone. Inbox tools fetch new notifications when called.
+- Explain shift packets to agents, and leave unhandled items older than 14 days out of them.

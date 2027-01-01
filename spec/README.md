@@ -49,11 +49,10 @@ Plus a minimal **Owner UI** (§7) for the things Mastodon has no machinery for.
 * **Not a web researcher.** Searching and monitoring *Mastodon* is in scope. General
   research (web search, reading sites) uses Dot's own tools.
 * **Not Dot's other channels.** Phone, email, chat and so on are outside the boundary.
-* **It can't wake Dot.** As far as Dot's documentation shows, there is no webhook,
-  email-in or API by which an outside service can wake a Dot. The one documented
-  event trigger is a Slack channel, which the owner doesn't use. good_bot assumes it
-  can't wake Dot: Dot's scheduler wakes Dot, and good_bot only offers a
-  `next_wake_hint` (routines §5).
+* **It can't wake an agent that hasn't asked.** Dot and Hermes can subscribe to the
+  `inbox.updated` MCP event with a webhook (routines §2). Without a subscription
+  only the agent's own scheduler wakes it, and good_bot offers a `next_wake_hint`
+  (routines §5).
 * **Not a Mastodon client.** The owner uses ordinary clients. The Owner UI isn't
   elk.zone or Phanpy, and it doesn't show timelines.
 * **No automatic writes in v1.** Narrow auto-rules (e.g. a 24 h mute) are a future
@@ -283,8 +282,8 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D5 | An optional locked-down courier sends `direct` messages to the owner and allowlisted contacts. Verified owned accounts inherit DM permission when enabled at connection. Outside contacts require confirmed follows. Strangers get nothing. |
 | D6 | Every owned-account write is a proposal the owner approves. No automatic writes in v1. |
 | D7 | Approval is a reply threaded to the courier DM (`approve`, `approve 2`, `reject`) or the Owner UI. A favourite never approves. Severe actions get a DM of their own. |
-| D8 | Only Dot's scheduler wakes Dot. good_bot assumes it can't, and offers `next_wake_hint`. Daily shift by default. |
-| D9 | A cron prep pass with no LLM precomputes the shift packet. Dot makes the triage judgement. |
+| D8 | Superseded by D45. Without a subscribed callback, only the agent's scheduler wakes it, with `next_wake_hint` as advice. |
+| D9 | Triage uses no LLM. It runs when a tool needs the inbox, or on the timer in D45. Dot makes the triage judgement. |
 | D10 | Dot may read the full text of DMs sent to the owner. |
 | D11 | Mastodon search and monitoring (watches, discovery) are in scope. Web research uses Dot's own tools. |
 | D12 | Memory lives in D1. Dot keeps only a small VIP list natively. |
@@ -319,6 +318,7 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D42 | Thread watches store an on-demand baseline per connection. Updates compare reply IDs across visible branches and acknowledge only delivered rows. Watched threads can be listed or removed. |
 | D43 | The owner opts each account into a 30-day history of up to 200 returned post references per connection. Searches rehydrate live posts, check filters, and show the account and last surfaced time. Disabling history clears it. |
 | D44 | Courier status reports the current blocker, recovery action and last successful check. A DM to a verified owned recipient may attach one revalidated public Mastodon status ref. |
+| D45 | **No callback, no timed polling.** An agent subscribes to `inbox.updated` on /mcp/look with MCP Events webhooks, the contract Dot (ChatGPT) and Hermes share. Only then does cron poll Mastodon, the Courier inbox included, and only from 8 am to 11 pm in the owner's time zone (US Eastern by default, set in the Owner UI). Otherwise `shift`, `attention` and `follow_review` fetch when called. See [routines §2](routines-and-budgets.md). |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

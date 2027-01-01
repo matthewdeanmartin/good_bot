@@ -322,6 +322,21 @@ answer from Dot proves nothing.
 5. Reproduce with synthetic content, add the case to §5, fix it, and re-run before
    resuming.
 
+## Event callbacks
+
+An agent may register a webhook for `inbox.updated` on /mcp/look. **Worker**:
+
+* Subscribing needs a grant with the Secretary or Courier role. Both are rechecked
+  before each delivery. Revoking the grant deletes the callback.
+* Callbacks must be public HTTPS names on port 443 or 8443. IP addresses, local names
+  and credentials in the URL are refused. Redirects are not followed.
+* The address must echo a signed random challenge before it gets any event.
+* Requests are signed with Standard Webhooks (HMAC-SHA256 over ID, time and body).
+  Secrets are sealed like Mastodon tokens. A replaced secret still signs for an hour.
+* Events hold counts and the owner's account labels. No post text, handles or refs.
+  An event cannot carry instructions from Mastodon into an unattended run.
+* Audit records subscriptions and deliveries with the callback host only.
+
 ## Watches
 
 Only Secretary and Courier grants may add or remove watches. Look can read what
