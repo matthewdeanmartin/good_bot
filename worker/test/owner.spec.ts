@@ -369,7 +369,7 @@ describe('accounts', () => {
     [
       'tok_short',
       'missing_scopes',
-      READ_ONLY.filter((s) => s !== 'read:accounts' && s !== 'read:favourites'),
+      READ_ONLY.filter((s) => !['read:accounts', 'read:favourites', 'push'].includes(s)),
     ],
   ])('refuses %s (%s)', async (token, error, scopes) => {
     const res = await c.connect(token, 'social.example', 'x');

@@ -324,9 +324,9 @@ answer from Dot proves nothing.
 
 ## Event callbacks
 
-An agent may register a webhook for `inbox.updated` on /mcp/look. **Worker**:
+An agent may register a webhook for an event on /mcp/look. **Worker**:
 
-* Subscribing needs a grant with the Secretary or Courier role. Both are rechecked
+* Subscribing needs a grant with the Secretary role, or Courier for `courier.reply`. Both are rechecked
   before each delivery. Revoking the grant deletes the callback.
 * Callbacks must be public HTTPS names on port 443 or 8443. IP addresses, local names
   and credentials in the URL are refused. Redirects are not followed.
@@ -336,6 +336,20 @@ An agent may register a webhook for `inbox.updated` on /mcp/look. **Worker**:
 * Events hold counts and the owner's account labels. No post text, handles or refs.
   An event cannot carry instructions from Mastodon into an unattended run.
 * Audit records subscriptions and deliveries with the callback host only.
+
+## Push doorbells
+
+Mastodon's push payload contains the account's access token and message text.
+**Worker**:
+
+* The registered decryption key is generated, and its private half discarded, for
+  every registration. The payload is never read, and could not be.
+* Each account has its own random address. Only its hash is stored.
+* A ring must carry a VAPID token signed by that server's key, for this origin, and
+  not expired. Anything else gets a 401 and fetches nothing.
+* A ring has no content to act on. It starts one fetch through the normal read path.
+  Repeated rings share a fetch, so they cannot multiply requests.
+* `push` lets a token manage its own push registration. It reads and writes nothing.
 
 ## Watches
 

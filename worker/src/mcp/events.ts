@@ -14,7 +14,8 @@ import { activeClient, clients } from './oauth';
  * each request with Standard Webhooks. Events only carry counts and the
  * owner's own labels, never text written on Mastodon.
  */
-export const INBOX_EVENT = 'inbox.updated';
+const names = ['courier.reply', 'dm.received', 'inbox.updated'] as const;
+type EventName = (typeof names)[number];
 const day = 86400;
 const MAX_TTL = 7 * day;
 const MIN_TTL = 300;
@@ -29,34 +30,72 @@ const NOT_FOUND = -32023;
 const INVALID = -32602;
 const CALLBACK = -32015;
 
-export const eventCatalogue = [
-  {
-    name: INBOX_EVENT,
-    description:
-      'Something new needs attention: a DM, a question in a reply, a follow request or a watch hit. Carries counts only. On arrival call shift to read what came in, then acknowledge it. Good Bot only checks Mastodon on a timer while this is subscribed, during the hours the owner chose.',
-    delivery: ['webhook'],
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    payloadSchema: {
-      type: 'object',
-      properties: {
-        needs_you: { type: 'integer', description: 'New inbox items that need attention' },
-        watch_hits: { type: 'integer', description: 'New posts found by watches' },
-        accounts: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Labels of the accounts concerned',
-        },
-        test: { type: 'boolean', description: 'Sent by the owner to test the callback' },
-      },
-      required: ['needs_you', 'watch_hits', 'accounts'],
-      additionalProperties: false,
+const inputSchema = {
+  type: 'object',
+  properties: {
+    poll: {
+      type: 'boolean',
+      description:
+        'Also check Mastodon every 15 minutes, for accounts that cannot announce news themselves. Costs many requests. Only use it while something needs it, and unsubscribe afterwards. The owner may forbid it and sets the hours.',
     },
   },
+  additionalProperties: false,
+};
+const count = (description: string) => ({ type: 'integer', description });
+const accounts = {
+  type: 'array',
+  items: { type: 'string' },
+  description: 'Labels of the accounts concerned',
+};
+const event = (name: EventName, description: string, properties: object) => ({
+  name,
+  description:
+    description + ' Carries counts only. Arrives within seconds if the owner allowed push.',
+  delivery: ['webhook'],
+  inputSchema,
+  payloadSchema: {
+    type: 'object',
+    properties: {
+      ...properties,
+      test: { type: 'boolean', description: 'Sent by the owner to test the callback' },
+    },
+    required: Object.keys(properties),
+    additionalProperties: false,
+  },
+});
+export const eventCatalogue = [
+  event(
+    'courier.reply',
+    'Someone answered a private message you sent, usually the owner. Use this to hold a conversation. On arrival call inbox to read it and reply to answer. Needs the Courier role.',
+    { replies: count('New answers') },
+  ),
+  event(
+    'dm.received',
+    "A private message reached one of the owner's own accounts. On arrival call shift.",
+    { messages: count('New private messages'), accounts },
+  ),
+  event(
+    'inbox.updated',
+    "Something needs attention on the owner's accounts: a DM, a question in a reply, a follow request or a watch hit. On arrival call shift to read what came in, then acknowledge it.",
+    {
+      needs_you: count('New inbox items that need attention'),
+      watch_hits: count('New posts found by watches'),
+      accounts,
+    },
+  ),
 ];
+const empty: Record<EventName, object> = {
+  'courier.reply': { replies: 0 },
+  'dm.received': { messages: 0, accounts: [] },
+  'inbox.updated': { needs_you: 0, watch_hits: 0, accounts: [] },
+};
 
-interface Subscription {
+export interface Subscription {
   id: string;
+  name: EventName;
+  poll: number;
   client_id: string;
+  audience: string;
   url: string;
   secret: string;
   previous_secret: string | null;
@@ -66,6 +105,7 @@ interface Subscription {
   expires_at: number;
   item_seen: number;
   hit_seen: number;
+  mail_seen: number;
   pending: string | null;
   attempts: number;
   retry_at: number;
@@ -77,9 +117,9 @@ interface Subscription {
 export async function liveSubscriptions(env: Env, now: number) {
   return (
     await env.DB.prepare(
-      `SELECT s.*,mcp_grants.client_id FROM event_subscriptions s JOIN mcp_grants ON mcp_grants.id=s.grant_id
+      `SELECT s.*,mcp_grants.client_id,mcp_grants.audience FROM event_subscriptions s JOIN mcp_grants ON mcp_grants.id=s.grant_id
       WHERE s.owner=?1 AND s.expires_at>?2 AND mcp_grants.expires_at>?2 AND mcp_grants.access_hash IS NOT NULL
-      AND mcp_grants.role!='look' AND ${activeClient.replace('?', '?3')} ORDER BY s.created_at,s.id`,
+      AND mcp_grants.role!='look' AND (s.name!='courier.reply' OR mcp_grants.role='courier') AND ${activeClient.replace('?', '?3')} ORDER BY s.created_at,s.id`,
     )
       .bind(OWNER_ID, now, JSON.stringify(clients(env)))
       .all<Subscription>()
@@ -202,28 +242,33 @@ const unsubscribeSchema = z.object({
 
 const sealedAs = (id: string) => 'event|' + id;
 const host = (url: string) => new URL(url).host;
-function known(name: string, args: Record<string, unknown> | null | undefined) {
-  if (name !== INBOX_EVENT) throw new McpError(NOT_FOUND, 'EventNotFound');
-  if (args && Object.keys(args).length)
-    throw new McpError(INVALID, 'This event takes no arguments');
+const choices = z.strictObject({ poll: z.boolean().optional() });
+function known(value: string, args: Record<string, unknown> | null | undefined) {
+  const name = names.find((n) => n === value);
+  if (!name) throw new McpError(NOT_FOUND, 'EventNotFound');
+  const parsed = choices.safeParse(args ?? {});
+  if (!parsed.success) throw new McpError(INVALID, 'Invalid event arguments');
+  return { name, poll: parsed.data.poll === true };
 }
-const identity = async (grant: string, url: string) =>
-  'sub_' + (await sha256Hex(JSON.stringify([grant, url, INBOX_EVENT]))).slice(0, 32);
+type Chosen = ReturnType<typeof known>;
+const identity = async (grant: string, url: string, { name, poll }: Chosen) =>
+  'sub_' + (await sha256Hex(JSON.stringify([grant, url, name, poll]))).slice(0, 32);
 
 export async function subscribe(env: Env, deps: Deps, grant: string | null, input: unknown) {
   const parsed = subscribeSchema.safeParse(input);
   if (!parsed.success) throw new McpError(INVALID, 'Invalid subscription');
-  const { name, arguments: args, delivery, ttlMs } = parsed.data;
-  known(name, args);
+  const { delivery, ttlMs } = parsed.data;
+  const chosen = known(parsed.data.name, parsed.data.arguments);
   const db = env.DB,
     now = deps.now();
   const role =
     grant &&
     (await db.prepare('SELECT role FROM mcp_grants WHERE id=?').bind(grant).first<string>('role'));
-  if (!grant || !role || role === 'look')
+  const needed = chosen.name === 'courier.reply' ? 'courier' : 'secretary';
+  if (!grant || !role || role === 'look' || (needed === 'courier' && role !== needed))
     throw new McpError(FORBIDDEN, 'Forbidden', {
       reason: role ? 'role_required' : 'authentication_required',
-      ...(role ? { required_role: 'secretary' } : {}),
+      ...(role ? { required_role: needed } : {}),
     });
   const url = callbackUrl(delivery.url);
   if (!url) throw new McpError(CALLBACK, 'CallbackEndpointError', { reason: 'invalid_url' });
@@ -231,7 +276,7 @@ export async function subscribe(env: Env, deps: Deps, grant: string | null, inpu
   const config = await readOwnerConfig(env);
   if (!config) throw new McpError(FORBIDDEN, 'Forbidden', { reason: 'owner_unconfigured' });
 
-  const id = await identity(grant, url);
+  const id = await identity(grant, url, chosen);
   const others = await db
     .prepare(
       'SELECT count(*) n FROM event_subscriptions WHERE grant_id=? AND id!=? AND expires_at>?',
@@ -271,8 +316,9 @@ export async function subscribe(env: Env, deps: Deps, grant: string | null, inpu
   // A new subscription starts from now. A refresh keeps its place.
   await db
     .prepare(
-      `INSERT INTO event_subscriptions(id,owner,grant_id,name,url,secret,created_at,verified_at,expires_at,item_seen,hit_seen)
-      SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,(SELECT coalesce(max(rowid),0) FROM items),(SELECT coalesce(max(seq),0) FROM watch_hits)
+      `INSERT INTO event_subscriptions(id,owner,grant_id,name,url,secret,created_at,verified_at,expires_at,poll,item_seen,hit_seen,mail_seen)
+      SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?12,(SELECT coalesce(max(rowid),0) FROM items),(SELECT coalesce(max(seq),0) FROM watch_hits),
+      (SELECT coalesce(max(seq),0) FROM courier_mail)
       WHERE true ON CONFLICT(id) DO UPDATE SET secret=excluded.secret,verified_at=excluded.verified_at,
       expires_at=excluded.expires_at,previous_secret=coalesce(?10,previous_secret),previous_until=max(previous_until,?11)`,
     )
@@ -280,7 +326,7 @@ export async function subscribe(env: Env, deps: Deps, grant: string | null, inpu
       id,
       OWNER_ID,
       grant,
-      name,
+      chosen.name,
       url,
       same ? existing.secret : await seal(config.masterKey, sealedAs(id), delivery.secret),
       now,
@@ -288,6 +334,7 @@ export async function subscribe(env: Env, deps: Deps, grant: string | null, inpu
       expires,
       existing && !same ? existing.secret : null,
       existing && !same ? now + 3600 : 0,
+      Number(chosen.poll),
     )
     .run();
   if (!existing)
@@ -297,6 +344,7 @@ export async function subscribe(env: Env, deps: Deps, grant: string | null, inpu
       action: 'event.subscribe',
       target: host(url),
       outcome: 'ok',
+      detail: chosen.name + (chosen.poll ? '+poll' : ''),
     });
   return {
     id,
@@ -309,16 +357,17 @@ export async function subscribe(env: Env, deps: Deps, grant: string | null, inpu
 export async function unsubscribe(env: Env, deps: Deps, grant: string | null, input: unknown) {
   const parsed = unsubscribeSchema.safeParse(input);
   if (!parsed.success) throw new McpError(INVALID, 'Invalid subscription');
-  known(parsed.data.name, parsed.data.arguments);
+  const chosen = known(parsed.data.name, parsed.data.arguments);
   if (!grant) throw new McpError(FORBIDDEN, 'Forbidden', { reason: 'authentication_required' });
   const url = callbackUrl(parsed.data.delivery.url);
-  if (url && (await removeSubscription(env.DB, await identity(grant, url))))
+  if (url && (await removeSubscription(env.DB, await identity(grant, url, chosen))))
     await audit(env.DB, deps.now(), {
       owner: OWNER_ID,
       actor: 'mcp:look',
       action: 'event.unsubscribe',
       target: host(url),
       outcome: 'ok',
+      detail: chosen.name + (chosen.poll ? '+poll' : ''),
     });
   return {};
 }
@@ -331,10 +380,10 @@ export async function removeSubscription(db: D1Database, id: string) {
   return meta.changes > 0;
 }
 
-const envelope = (now: number, data: object) =>
+const envelope = (now: number, name: EventName, data: object) =>
   JSON.stringify({
     eventId: 'evt_' + randomToken(12),
-    name: INBOX_EVENT,
+    name,
     timestamp: new Date(now * 1000).toISOString(),
     data,
     cursor: null,
@@ -394,8 +443,23 @@ async function deliver(env: Env, deps: Deps, s: Subscription, body: string, retr
 export async function testSubscription(env: Env, deps: Deps, id: string) {
   const s = (await liveSubscriptions(env, deps.now())).find((row) => row.id === id);
   if (!s) return null;
-  const body = envelope(deps.now(), { needs_you: 0, watch_hits: 0, accounts: [], test: true });
+  const body = envelope(deps.now(), s.name, { ...empty[s.name], test: true });
   return deliver(env, deps, s, body, false);
+}
+
+interface Found {
+  label: string;
+  n: number;
+}
+const sum = (rows: Found[]) => rows.reduce((n, r) => n + r.n, 0);
+const labels = (rows: Found[]) => [...new Set(rows.map((r) => r.label))];
+function summary(name: EventName, items: Found[], hits: Found[], mail: number) {
+  if (name === 'courier.reply') return mail ? { replies: mail } : null;
+  if (name === 'dm.received')
+    return items.length ? { messages: sum(items), accounts: labels(items) } : null;
+  return items.length || hits.length
+    ? { needs_you: sum(items), watch_hits: sum(hits), accounts: labels([...items, ...hits]) }
+    : null;
 }
 
 /** Tell each subscriber once about what arrived since its last event. */
@@ -407,61 +471,75 @@ export async function notify(env: Env, deps: Deps) {
       if (s.retry_at <= now) await deliver(env, deps, s, s.pending, true);
       continue;
     }
-    const [items, hits, top] = (await db.batch([
+    // What arrived before the agent subscribed is not news. Allow for clock skew.
+    const from = Math.max(now - RECENT, s.created_at - 60);
+    const [items, hits, mail, top] = (await db.batch([
       db
         .prepare(
           `SELECT a.label,count(*) n FROM items i JOIN owned_accounts a ON a.id=i.account AND a.owner=i.owner AND a.status='active'
-          WHERE i.owner=? AND i.rowid>? AND i.acked_at IS NULL AND i.bucket='needs_you' AND i.received_at>? GROUP BY a.id ORDER BY a.label`,
+          WHERE i.owner=? AND i.rowid>? AND i.acked_at IS NULL AND i.bucket='needs_you' AND i.received_at>=? AND (?='inbox.updated' OR i.kind='dm')
+          GROUP BY a.id ORDER BY a.label`,
         )
-        .bind(OWNER_ID, s.item_seen, now - RECENT),
+        .bind(OWNER_ID, s.item_seen, from, s.name),
       db
         .prepare(
           `SELECT a.label,count(*) n FROM watch_hits h JOIN owned_accounts a ON a.id=h.account AND a.owner=h.owner AND a.status='active'
           WHERE h.owner=? AND h.seq>? AND h.acked_at IS NULL GROUP BY a.id ORDER BY a.label`,
         )
         .bind(OWNER_ID, s.hit_seen),
+      db
+        .prepare('SELECT count(*) n FROM courier_mail WHERE owner=? AND seq>? AND at>=?')
+        .bind(OWNER_ID, s.mail_seen, from),
       db.prepare(
-        'SELECT (SELECT coalesce(max(rowid),0) FROM items) item,(SELECT coalesce(max(seq),0) FROM watch_hits) hit',
+        'SELECT (SELECT coalesce(max(rowid),0) FROM items) item,(SELECT coalesce(max(seq),0) FROM watch_hits) hit,(SELECT coalesce(max(seq),0) FROM courier_mail) mail',
       ),
     ])) as [
-      D1Result<{ label: string; n: number }>,
-      D1Result<{ label: string; n: number }>,
-      D1Result<{ item: number; hit: number }>,
+      D1Result<Found>,
+      D1Result<Found>,
+      D1Result<{ n: number }>,
+      D1Result<{ item: number; hit: number; mail: number }>,
     ];
-    const seen = top.results[0] ?? { item: s.item_seen, hit: s.hit_seen };
-    const sum = (rows: { n: number }[]) => rows.reduce((n, r) => n + r.n, 0);
-    const needs = sum(items.results),
-      found = sum(hits.results);
-    const body =
-      needs + found
-        ? envelope(now, {
-            needs_you: needs,
-            watch_hits: found,
-            accounts: [...new Set([...items.results, ...hits.results].map((r) => r.label))],
-          })
-        : null;
+    const seen = top.results[0] ?? { item: s.item_seen, hit: s.hit_seen, mail: s.mail_seen };
+    const data = summary(s.name, items.results, hits.results, mail.results[0]?.n ?? 0);
+    const body = data && envelope(now, s.name, data);
     // Saved before sending. If this run dies, the next one sends the same event.
     const claim = await db
       .prepare(
-        'UPDATE event_subscriptions SET item_seen=?,hit_seen=?,pending=?,attempts=0,retry_at=0 WHERE id=? AND pending IS NULL AND item_seen=? AND hit_seen=?',
+        'UPDATE event_subscriptions SET item_seen=?,hit_seen=?,mail_seen=?,pending=?,attempts=0,retry_at=0 WHERE id=? AND pending IS NULL AND item_seen=? AND hit_seen=? AND mail_seen=?',
       )
-      .bind(seen.item, seen.hit, body, s.id, s.item_seen, s.hit_seen)
+      .bind(seen.item, seen.hit, seen.mail, body, s.id, s.item_seen, s.hit_seen, s.mail_seen)
       .run();
     if (body && claim.meta.changes) await deliver(env, deps, { ...s, attempts: 0 }, body, true);
   }
 }
 
 /** Mounted on the one managed connection, where a role is just a permission level. */
-export function registerEvents(server: McpServer, env: Env, deps: Deps, grant: string | null) {
+export function registerEvents(
+  server: McpServer,
+  env: Env,
+  deps: Deps,
+  grant: string | null,
+  changed: (env: Env, deps: Deps) => Promise<void>,
+) {
   const rpc = server.server;
   const params = z.unknown();
   rpc.setRequestHandler(z.object({ method: z.literal('events/list') }), () => ({
     events: eventCatalogue,
   }));
-  rpc.setRequestHandler(z.object({ method: z.literal('events/subscribe'), params }), (request) =>
-    subscribe(env, deps, grant, request.params),
+  rpc.setRequestHandler(
+    z.object({ method: z.literal('events/subscribe'), params }),
+    async (request) => {
+      const granted = await subscribe(env, deps, grant, request.params);
+      await changed(env, deps);
+      return granted;
+    },
   );
-  rpc.setRequestHandler(z.object({ method: z.literal('events/unsubscribe'), params }), (request) =>
-    unsubscribe(env, deps, grant, request.params),
+  rpc.setRequestHandler(
+    z.object({ method: z.literal('events/unsubscribe'), params }),
+    async (request) => {
+      const removed = await unsubscribe(env, deps, grant, request.params);
+      await changed(env, deps);
+      return removed;
+    },
   );
 }

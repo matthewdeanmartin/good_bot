@@ -409,6 +409,10 @@ describe('scheduled account prep', () => {
       };
       const run = (at = now) =>
         worker.scheduled(createScheduledController({ scheduledTime: at * 1000 }), callbacks);
+      // These accounts were connected before push existed.
+      await db
+        .prepare("UPDATE owned_accounts SET scopes_granted=replace(scopes_granted,' push','')")
+        .run();
       // Nobody to wake, so nothing is fetched.
       await run();
       expect(messages).toHaveLength(0);
@@ -420,7 +424,7 @@ describe('scheduled account prep', () => {
           .bind(now + 9e6),
         db
           .prepare(
-            "INSERT INTO event_subscriptions(id,owner,grant_id,name,url,secret,created_at,verified_at,expires_at,item_seen,hit_seen) VALUES('s','owner','g','inbox.updated','https://dot.example/hook','x',0,0,?,0,0)",
+            "INSERT INTO event_subscriptions(id,owner,grant_id,name,url,secret,created_at,verified_at,expires_at,item_seen,hit_seen,poll) VALUES('s','owner','g','inbox.updated','https://dot.example/hook','x',0,0,?,0,0,1)",
           )
           .bind(now + 9e6),
       ]);

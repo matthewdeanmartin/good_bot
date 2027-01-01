@@ -167,20 +167,35 @@ conversations and saves triage results in local D1. The Accounts page and the
 Look `accounts` tool show polling health. `make test-integration` exercises this
 path with disposable accounts on two local instances.
 
-## Polling and waking your agent
+## Waking your agent
 
-Good Bot does not poll Mastodon on a timer unless an agent has subscribed to be
-woken. Otherwise it fetches new notifications when the agent asks.
+An agent can ask to be woken when something happens. Nothing runs in the background
+until one does. Dot (in ChatGPT) and Hermes can both subscribe, using MCP Events
+webhooks, and stop again when they no longer need it.
 
-Dot (in ChatGPT) and Hermes can both subscribe, using MCP Events webhooks. Give the
-connection the Secretary or Courier role, then ask the agent: “Subscribe to Good
-Bot’s inbox.updated event. When it arrives, call shift.” For Dot, refresh the
-plugin’s tools first. For Hermes, set `events: true` on the MCP server and
+| Event | Wakes the agent when | Role |
+| --- | --- | --- |
+| `courier.reply` | someone answers a message it sent, usually you | Courier |
+| `dm.received` | a private message reaches one of your accounts | Secretary |
+| `inbox.updated` | that, a question, a follow request or a watch hit | Secretary |
+
+To have a conversation with Dot over Mastodon:
+
+1. In the owner console, open **Courier account** and choose **Enable instant replies**.
+   Sign in as the courier. Your own accounts don’t need this.
+2. Refresh the plugin’s tools in ChatGPT. Then ask Dot: “Subscribe to Good Bot’s
+   courier.reply event. When it arrives, call inbox and answer.”
+3. Open **Alerts** to check the state and send a test.
+
+Mastodon then tells Good Bot the moment something arrives, so nothing is polled. To
+get this for your own accounts as well, choose **Reconnect** on each one.
+
+For Hermes, set `events: true` on the MCP server and
 `platforms.webhook.extra.public_url` to its public HTTPS address.
 
-Open **Polling** in the owner console to see who is subscribed, send a test event and
-choose your time zone and hours. The default is 8 am to 11 pm US Eastern.
-See [the details](spec/routines-and-budgets.md).
+Timed polling is the fallback for accounts without instant alerts. Under **Alerts**
+you choose never, when the agent asks for it (the default), or always, plus the hours
+and time zone. See [the details](spec/routines-and-budgets.md).
 
 ## Agent skills
 
@@ -212,7 +227,7 @@ See [how sweep works](spec/sprints/sweep.md). Your Mastodon filters apply
 wherever Good Bot shows posts, each on the account that owns them.
 
 A watch checks a hashtag, search or account when Dot calls `shift`, or about once an
-hour while an agent is subscribed to be woken. New posts arrive in the next `shift` and stay readable for 30 days.
+hour while timed polling is on. New posts arrive in the next `shift` and stay readable for 30 days.
 Adding and removing watches needs the Secretary role. It changes nothing on
 Mastodon. See [how watches work](spec/sprints/sprint10.md).
 

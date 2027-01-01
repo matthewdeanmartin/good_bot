@@ -88,7 +88,7 @@ describe('capabilities', () => {
 
   it('never grants a forbidden scope for any capability set', () => {
     const all = scopesFor(['mutes_blocks', 'favourites', 'follows', 'lists']);
-    for (const s of ['write:statuses', 'write:accounts', 'follow', 'write', 'read', 'push']) {
+    for (const s of ['write:statuses', 'write:accounts', 'follow', 'write', 'read']) {
       expect(all).not.toContain(s);
     }
   });

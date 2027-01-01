@@ -91,10 +91,17 @@ export class MastodonOAuth {
     return `${this.browser.origin()}/callback`;
   }
 
-  async beginCourier(host: string, moderation = false, approvals = false): Promise<void> {
+  /** `upgrade` replaces the token of the connected courier instead of adding one. */
+  async beginCourier(
+    host: string,
+    moderation = false,
+    approvals = false,
+    upgrade = moderation || approvals,
+  ): Promise<void> {
     await this.begin(
       host,
       [
+        'push',
         'read:accounts',
         'read:follows',
         'read:notifications',
@@ -104,7 +111,7 @@ export class MastodonOAuth {
         ...(moderation ? ['write:mutes'] : []),
         'write:statuses',
       ],
-      moderation || approvals ? 'courier-upgrade' : 'courier',
+      upgrade ? 'courier-upgrade' : 'courier',
     );
   }
 

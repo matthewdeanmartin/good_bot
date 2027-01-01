@@ -67,6 +67,9 @@ import { OwnerApi } from '../core/owner-api.service';
                 @if (a.status === 'active' && !a.scopes_granted?.includes('read:favourites')) {
                   <br />Reconnect to let Dot learn from your favourites.
                 }
+                @if (a.status === 'active' && !a.scopes_granted?.includes('push')) {
+                  <br />Reconnect for instant alerts (optional).
+                }
               </td>
               <td data-label="Permissions">
                 @for (p of permissions; track p.id) {

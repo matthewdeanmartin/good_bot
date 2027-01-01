@@ -47,7 +47,7 @@ export class App {
           { label: 'Dot connections', path: '/connections' },
           { label: 'Courier account', path: '/courier' },
           { label: 'People', path: '/people' },
-          { label: 'Polling', path: '/polling' },
+          { label: 'Alerts', path: '/polling' },
           { label: 'Audit', path: '/audit' },
           { label: 'Control', path: '/control' },
         ]

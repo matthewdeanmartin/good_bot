@@ -19,6 +19,7 @@ export interface AuditEntry {
   detail: string | null;
 }
 export interface PollingHours {
+  mode: 'never' | 'agent' | 'always';
   timezone: string;
   start_hour: number;
   end_hour: number;
@@ -26,14 +27,22 @@ export interface PollingHours {
 export interface Callback {
   id: string;
   client_id: string;
+  event: string;
+  poll: boolean;
   host: string;
   created_at: number;
   expires_at: number;
   last_at: number | null;
   last_result: string | null;
 }
+export type BellState = 'on' | 'idle' | 'waiting' | 'needs_reconnect' | 'failed';
+export interface Bell {
+  state: BellState;
+  last_ring: number | null;
+}
 export interface Polling extends PollingHours {
-  state: 'on' | 'no_callback' | 'quiet_hours' | 'paused';
+  state: 'on' | 'off' | 'no_callback' | 'not_requested' | 'quiet_hours' | 'paused';
+  push: { courier: Bell | null; accounts: (Bell & { label: string })[] };
   callbacks: Callback[];
 }
 export type DotRole = 'look' | 'secretary' | 'courier';
@@ -98,6 +107,7 @@ export interface MissingFollow {
 export interface CourierState {
   moderation?: boolean;
   approvals?: boolean;
+  push?: boolean;
   missing?: MissingFollow[];
   paused: boolean;
   ready: boolean;

@@ -405,7 +405,7 @@ describe('MastodonOAuth', () => {
       await tick();
       const reg = http.expectOne('https://social.example/api/v1/apps');
       expect(new URLSearchParams(String(reg.request.body)).get('scopes')).toBe(
-        'read:accounts read:follows read:notifications ' +
+        'push read:accounts read:follows read:notifications ' +
           (moderation ? 'read:search ' : '') +
           'read:statuses ' +
           (approvals ? 'write:follows ' : '') +

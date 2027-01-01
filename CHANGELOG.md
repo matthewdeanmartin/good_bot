@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read new posts across your accounts and catch up with mutuals you exchange replies with. Good Bot remembers acknowledged pages for each MCP connection.
 - Track new replies in watched threads, find previously surfaced posts, diagnose courier failures and DM verified public post links to owned accounts.
 - Wake Dot or Hermes with the inbox.updated MCP event, and manage callbacks, time zone and hours on the new Polling page, in Good Bot 0.18.0.
+- Wake an agent within seconds when someone answers its message, with the courier.reply event and Mastodon push. Only the courier has to be reconnected, in Good Bot 0.19.0.
+- Let agents choose between courier.reply, dm.received and inbox.updated, and let the owner allow timed polling never, on request or always.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.

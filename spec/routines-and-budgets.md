@@ -27,30 +27,48 @@ response and real results.
 
 ## 2. Cron prep pass (no LLM)
 
-**No callback, no timed polling.** Collecting mail nobody can be woken for is
-waste. The cron trigger fires every 15 minutes but only does local cleanup unless
-all of these hold:
+**Nothing runs in the background until an agent asks to be woken.** It subscribes to
+an MCP event with a webhook and unsubscribes when it is done:
 
-* An agent has a live `inbox.updated` subscription, with the Secretary or Courier role.
+| Event | New since the last one | Counts |
+|---|---|---|
+| `courier.reply` | Answers to messages the courier sent | `replies` |
+| `dm.received` | Private messages to owned accounts | `messages`, `accounts` |
+| `inbox.updated` | `needs_you` items and watch hits | `needs_you`, `watch_hits`, `accounts` |
+
+Events hold counts and the owner's account labels, never text from Mastodon. The
+agent then calls `inbox` or `shift`. What arrived before it subscribed is not
+announced.
+
+**Instant alerts.** Mastodon's Web Push is the trigger, at any hour. An account needs
+the `push` scope, which older connections get by reconnecting. Good Bot only
+registers the accounts an event needs, and removes the registration when nobody is
+subscribed. The push is only a doorbell. It makes Good Bot fetch that one account's
+notifications. Rings within two seconds share a fetch. A failed fetch is retried
+after 1, 2, 4, 8 and 16 minutes. Registrations are renewed daily, with one fetch to
+catch up on anything missed.
+
+**Timed polling** is the fallback, every 15 minutes, when all of these hold:
+
+* The owner allows it. Under **Alerts** they choose never, when the agent asks for it
+  with `poll: true` (the default), or whenever an agent is subscribed.
 * It is between 8 am and 11 pm in the owner's time zone. The default is
-  `America/New_York`, which follows daylight saving. The owner changes the zone and
-  hours under **Polling**. A start later than the stop means overnight.
+  `America/New_York`, which follows daylight saving. A start later than the stop
+  means overnight.
 * Agent activity is not paused.
 
-This covers the Courier's inbox too. A `stop` DM is then noticed at the next poll or
-the next Courier call. Every send checks for it first. Use **Control** to stop at once.
+A `stop` DM to the courier works at once with `courier.reply`. Otherwise it is noticed
+at the next poll or Courier call. Every send checks for it first. Use **Control** to
+stop at once.
 
 **On demand.** `shift`, `attention` and `follow_review` fetch new notifications
 before they answer, unless that happened in the last 5 minutes. They use the same
 cursors, budgets and backoff. `accounts_not_refreshed` counts accounts that failed.
 Watches run with `shift`. Follow suggestions are screened when asked for.
 
-**Callback.** A minute after a tick's polls, each subscriber gets at most one event
-covering new `needs_you` items and watch hits. It holds counts and the owner's
-account labels, never text from Mastodon. The agent then calls `shift`. Failed
-deliveries keep their event ID and are retried after about 15, 30, 60, 120 and 240
-minutes, within polling hours. `410` ends the subscription. Subscriptions last a
-day by default and at most 7 days, and the client renews them.
+**Delivery.** Failed deliveries keep their event ID and are retried after about 15,
+30, 60, 120 and 240 minutes. `410` ends the subscription. Subscriptions last a day by
+default and at most 7 days, and the client renews them.
 
 With polling on, one job per owned account goes through Queues, so one slow
 instance can't stall the others.

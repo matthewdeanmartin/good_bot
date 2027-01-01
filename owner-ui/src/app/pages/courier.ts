@@ -265,6 +265,24 @@ export class ControlPage extends CourierStatus {}
                 Enable follow approvals
               </button>
             }
+            <h3>Instant replies</h3>
+            @if (s.push) {
+              <p>On. Ask Dot to subscribe to <code>courier.reply</code> to be woken.</p>
+            } @else {
+              <p>
+                To wake Dot as soon as you answer, sign in as <strong>{{ s.handle }}</strong> and
+                approve push notifications.
+              </p>
+              <button
+                class="usa-button"
+                type="button"
+                (click)="
+                  connect(s.account.split('@')[1] ?? '', !!s.moderation, !!s.approvals, true)
+                "
+              >
+                Enable instant replies
+              </button>
+            }
             <h3>Search and mute spam</h3>
             @if (s.moderation) {
               <p>
@@ -440,10 +458,15 @@ export class CourierPage extends CourierStatus {
     }
   }
   private readonly oauth = inject(MastodonOAuth);
-  async connect(host: string, moderation = false, approvals = false) {
+  async connect(
+    host: string,
+    moderation = false,
+    approvals = false,
+    upgrade = moderation || approvals,
+  ) {
     this.busy.set(true);
     try {
-      await this.oauth.beginCourier(host, moderation, approvals);
+      await this.oauth.beginCourier(host, moderation, approvals, upgrade);
     } catch {
       this.error.set('Could not start bot authorization. Check the instance domain and try again.');
       this.busy.set(false);

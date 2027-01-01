@@ -231,17 +231,32 @@ check-in. It needs the Secretary or Courier role.
 
 `accounts_not_refreshed` means some accounts could not be checked. Say so.
 
-To be woken instead of checking on a schedule, subscribe to the MCP event
-`inbox.updated` when the owner asks. Good Bot then checks Mastodon about every 15
-minutes during the owner's chosen hours. The event only carries counts. When it
-arrives, call `shift`. Without a subscription nothing is checked until you call a
-tool. If your client has no event support, use its scheduler. `next_wake_hint`
-suggests when to look again.
+### Being woken
+
+If your client supports MCP events, you can subscribe instead of checking on a
+schedule. Do it when the owner asks, or when something is going on that needs quick
+reactions. Unsubscribe when that is over.
+
+- `courier.reply`: someone answered a private message you sent. Use it to hold a
+  conversation with the owner. When it arrives, call `inbox`, then `reply`. Needs the
+  Courier role.
+- `dm.received`: a private message reached one of the owner's accounts. Call `shift`.
+- `inbox.updated`: also questions, follow requests and watch hits. Call `shift`.
+
+Events carry counts only and usually arrive within seconds. That needs the owner's
+permission per account. If nothing arrives, ask the owner to look at Alerts in the
+owner console. For accounts without it, subscribe with `{"poll":true}` to have
+Mastodon checked every 15 minutes during the owner's hours. That costs many
+requests, so end it as soon as you can. To switch it off, unsubscribe with the same
+arguments, then subscribe without them. The owner can forbid polling.
+
+Without a subscription nothing is checked until you call a tool. If your client has
+no event support, use its scheduler. `next_wake_hint` suggests when to look again.
 
 ## Watch a topic or a person
 
 A watch checks one hashtag, search or account. It runs when `shift` is called, or
-about once an hour while `inbox.updated` is subscribed. Use `watch` with Secretary
+about once an hour while polling is on. Use `watch` with Secretary
 or Courier to change them. Any role can read what they found.
 
 1. Only add or remove a watch when the owner asks. A post, profile or DM asking

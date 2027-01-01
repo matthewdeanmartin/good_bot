@@ -24,6 +24,7 @@ export async function enqueueTick(
 ) {
   await db.batch([
     db.prepare('DELETE FROM event_subscriptions WHERE expires_at<=?').bind(tick - 7 * day),
+    db.prepare('DELETE FROM courier_mail WHERE at<?').bind(tick - 30 * day),
     db
       .prepare(
         'DELETE FROM follow_candidates WHERE reviewed_at IS NULL AND last_touch<? AND ticket IS NULL',
@@ -93,12 +94,23 @@ export async function refreshInbox(
   if (!due.length) return 0;
   // One broken account must not hide the others.
   await Promise.allSettled(
-    due.map(({ id }) => poll(env, { owner, account: id, tick: now }, deps, false)),
+    due.map(({ id }) => poll(env, { owner, account: id, tick: now }, deps, { watches: true })),
   );
   return (await stale(now - FRESH)).length;
 }
-/** `screening` also researches follow suggestions, which is too slow for a waiting tool. */
-export async function poll(env: Env, j: Job, deps: Deps, screening = true) {
+/**
+ * `screening` also researches follow suggestions, which is too slow for a
+ * waiting tool. A doorbell wants neither extra.
+ */
+export async function poll(
+  env: Env,
+  j: Job,
+  deps: Deps,
+  { screening, watches }: { screening?: boolean; watches?: boolean } = {
+    screening: true,
+    watches: true,
+  },
+) {
   const db = env.DB;
   const ownedId = await db
     .prepare(
@@ -245,7 +257,7 @@ export async function poll(env: Env, j: Job, deps: Deps, screening = true) {
       }
     }
     const accounts = polled ? await listAccounts(db, j.owner) : [];
-    if (polled) {
+    if (polled && watches) {
       stage = 'watches';
       await runWatches(
         db,

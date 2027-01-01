@@ -17,10 +17,12 @@ export const READ_SCOPES = [
   'read:mutes',
   'read:blocks',
   'read:favourites',
+  // Lets Mastodon ring Good Bot's doorbell. It gives no access to content.
+  'push',
 ] as const;
 
 /** Requested, but accounts connected before it existed keep working without it. */
-const OPTIONAL_SCOPES: readonly string[] = ['read:favourites'];
+const OPTIONAL_SCOPES: readonly string[] = ['read:favourites', 'push'];
 
 const WRITE_SCOPES: Readonly<Record<Capability, readonly string[]>> = {
   mutes_blocks: ['write:mutes', 'write:blocks'],
@@ -37,7 +39,6 @@ export const FORBIDDEN_SCOPES = [
   'read',
   'write',
   'follow',
-  'push',
   'admin',
   'write:statuses',
   'write:accounts',

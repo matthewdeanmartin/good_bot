@@ -23,6 +23,8 @@ export const READ_SCOPES = [
   'read:mutes',
   'read:blocks',
   'read:favourites',
+  // Lets Mastodon ring Good Bot's doorbell. It gives no access to content.
+  'push',
 ] as const;
 
 /** Signing in only needs to prove who you are. */

@@ -111,6 +111,7 @@ interface Bot {
   trust_pins: string | null;
   last_ready_at: number | null;
   suspension_reason: string | null;
+  push: number;
 }
 const load = (db: D1Database) =>
   db.prepare('SELECT * FROM couriers WHERE owner=?').bind(owner).first<Bot>();
@@ -161,6 +162,8 @@ async function identify(
   const approvals = granted.includes('write:follows');
   const expected = (moderation ? moderationScopes : scopes).split(' ');
   if (approvals) expected.push('write:follows');
+  const push = granted.includes('push');
+  if (push) expected.push('push');
   requirePolicy(actual === expected.sort().join(' '), 'courier_scopes');
   const raw = await verifyRead('identity', get('v1/accounts/verify_credentials'));
   const me = actor.safeParse(raw);
@@ -193,7 +196,7 @@ async function identify(
     'owned_courier',
   );
 
-  return { raw, me, owned, account, handle, get, base, moderation, approvals };
+  return { raw, me, owned, account, handle, get, base, moderation, approvals, push };
 }
 
 async function inspect(
@@ -374,13 +377,14 @@ export async function manage(
       if (upgrade) {
         requirePolicy(previous?.account === live.account, 'wrong_courier');
         requirePolicy(
-          (live.moderation || live.approvals) && live.approvals === !!cmd.approvals,
+          (live.moderation || live.approvals || live.push) && live.approvals === !!cmd.approvals,
           'courier_scopes',
         );
         const changed = await db
-          .prepare('UPDATE couriers SET secret=? WHERE owner=? AND account=? AND secret=?')
+          .prepare('UPDATE couriers SET secret=?,push=? WHERE owner=? AND account=? AND secret=?')
           .bind(
             await seal(config.masterKey, live.account, cmd.access_token),
+            Number(live.push),
             owner,
             live.account,
             previous.secret,
@@ -396,17 +400,20 @@ export async function manage(
             ? live.moderation
               ? 'search_mutes_approvals'
               : 'follow_approvals'
-            : 'search_mutes',
+            : live.moderation
+              ? 'search_mutes'
+              : 'instant_replies',
         });
       } else {
         requirePolicy(!live.moderation && !live.approvals, 'courier_scopes');
         await db
-          .prepare('INSERT INTO couriers(owner,account,host,secret) VALUES(?,?,?,?)')
+          .prepare('INSERT INTO couriers(owner,account,host,secret,push) VALUES(?,?,?,?,?)')
           .bind(
             owner,
             live.account,
             instance.host,
             await seal(config.masterKey, live.account, cmd.access_token),
+            Number(live.push),
           )
           .run();
       }
@@ -462,6 +469,7 @@ export async function manage(
       primary: bot.primary_id,
       moderation,
       approvals,
+      push: !!bot.push,
     };
   } catch (err) {
     return {
@@ -545,6 +553,7 @@ const incoming = z.object({
   in_reply_to_id: id,
   account: actor,
   content: z.string(),
+  created_at: z.string().optional(),
   mentions: z.array(z.object({ id })),
 });
 async function replies(env: Env, deps: Deps, live: Live) {
@@ -552,6 +561,7 @@ async function replies(env: Env, deps: Deps, live: Live) {
     .array(z.object({ status: z.unknown() }))
     .parse(await live.get('v1/notifications', { 'types[]': 'mention', limit: '40' }));
   const rows = [];
+  const seen: D1PreparedStatement[] = [];
   for (const note of notes) {
     const result = incoming.safeParse(note.status);
     if (!result.success) continue;
@@ -586,18 +596,28 @@ async function replies(env: Env, deps: Deps, live: Live) {
           action: 'courier.pause',
           outcome: 'ok',
         });
-    } else if (sent === s.account.id)
+    } else if (sent === s.account.id) {
       rows.push({ ref: s.id, from: sender.key, text: fenced(text, 300) });
+      const at = Date.parse(s.created_at ?? '') / 1000;
+      seen.push(
+        env.DB.prepare(
+          'INSERT OR IGNORE INTO courier_mail(owner,account,status,at) VALUES(?,?,?,?)',
+        ).bind(owner, live.account, s.id, Number.isFinite(at) ? Math.floor(at) : deps.now()),
+      );
+    }
   }
+  if (seen.length) await env.DB.batch(seen);
   return rows;
 }
-export async function tickCourier(env: Env, deps: Deps) {
+/** Note new answers and "stop". Returns whether the inbox could be read. */
+export async function courierMail(env: Env, deps: Deps) {
   const bot = await load(env.DB);
   if (bot) {
     const live = await checked(env, deps, bot, 'system').catch(() => null);
     if (live?.ready) {
       try {
         await replies(env, deps, live);
+        return true;
       } catch (err) {
         await audit(env.DB, deps.now(), {
           owner,
@@ -609,6 +629,7 @@ export async function tickCourier(env: Env, deps: Deps) {
       }
     }
   }
+  return false;
 }
 const text = z.string().trim().min(1).max(400);
 const request = z.string().regex(/^[a-zA-Z0-9_-]{12,80}$/);

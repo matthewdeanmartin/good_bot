@@ -87,7 +87,7 @@ describe('App shell', () => {
       'Dot connections',
       'Courier account',
       'People',
-      'Polling',
+      'Alerts',
       'Audit',
       'Control',
       'Help',

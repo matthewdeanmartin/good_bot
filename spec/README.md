@@ -50,7 +50,7 @@ Plus a minimal **Owner UI** (§7) for the things Mastodon has no machinery for.
   research (web search, reading sites) uses Dot's own tools.
 * **Not Dot's other channels.** Phone, email, chat and so on are outside the boundary.
 * **It can't wake an agent that hasn't asked.** Dot and Hermes can subscribe to the
-  `inbox.updated` MCP event with a webhook (routines §2). Without a subscription
+  MCP events with a webhook (routines §2). Without a subscription
   only the agent's own scheduler wakes it, and good_bot offers a `next_wake_hint`
   (routines §5).
 * **Not a Mastodon client.** The owner uses ordinary clients. The Owner UI isn't
@@ -318,7 +318,8 @@ a short VIP list and whatever pointers it finds useful in its own native memory.
 | D42 | Thread watches store an on-demand baseline per connection. Updates compare reply IDs across visible branches and acknowledge only delivered rows. Watched threads can be listed or removed. |
 | D43 | The owner opts each account into a 30-day history of up to 200 returned post references per connection. Searches rehydrate live posts, check filters, and show the account and last surfaced time. Disabling history clears it. |
 | D44 | Courier status reports the current blocker, recovery action and last successful check. A DM to a verified owned recipient may attach one revalidated public Mastodon status ref. |
-| D45 | **No callback, no timed polling.** An agent subscribes to `inbox.updated` on /mcp/look with MCP Events webhooks, the contract Dot (ChatGPT) and Hermes share. Only then does cron poll Mastodon, the Courier inbox included, and only from 8 am to 11 pm in the owner's time zone (US Eastern by default, set in the Owner UI). Otherwise `shift`, `attention` and `follow_review` fetch when called. See [routines §2](routines-and-budgets.md). |
+| D46 | **Web Push is a doorbell.** Mastodon's payload holds the account's access token, so Good Bot registers a public key and discards the private one. Nobody can read it. A ring signed by that server makes Good Bot fetch the account's news. `push` is requested with the read scopes but optional. Agents choose `courier.reply`, `dm.received` or `inbox.updated`, and turn polling on with `poll: true` if the owner allows it. See [routines §2](routines-and-budgets.md). |
+| D45 | **No callback, no timed polling.** An agent subscribes to an event on /mcp/look with MCP Events webhooks, the contract Dot (ChatGPT) and Hermes share. Only then may cron poll Mastodon, if the owner and agent want it (D46), and only from 8 am to 11 pm in the owner's time zone (US Eastern by default, set in the Owner UI). Otherwise `shift`, `attention` and `follow_review` fetch when called. See [routines §2](routines-and-budgets.md). |
 | D24 | MCP initialization and static tool lists are public. Every tool requires an OAuth grant for its own endpoint. Audit distinguishes anonymous discovery from authenticated calls. |
 
 ## 11. Phasing

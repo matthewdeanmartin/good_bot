@@ -74,6 +74,7 @@ const args = (extra: object = {}, delivery: object = {}) => ({
 });
 const subscribe = (extra: object = {}, delivery: object = {}) =>
   rpc('events/subscribe', args(extra, delivery));
+const polled = { arguments: { poll: true } };
 const owner = (path: string, method = 'GET', body?: unknown) =>
   app.request(
     origin + '/owner/polling' + path,
@@ -190,7 +191,8 @@ describe('polling hours', () => {
     expect(withinHours({ ...day, end_hour: 24 }, at('2026-01-06T04:59:00Z'))).toBe(true);
   });
   it('needs a live callback, and lets the owner change the hours', async () => {
-    expect(await (await owner('')).json()).toEqual({
+    expect(await (await owner('')).json()).toMatchObject({
+      mode: 'agent',
       timezone: 'America/New_York',
       start_hour: 8,
       end_hour: 23,
@@ -198,15 +200,24 @@ describe('polling hours', () => {
       callbacks: [],
     });
     await subscribe();
-    expect(await pollingState(config, now)).toBe('on');
-    const hours = { timezone: 'Europe/Paris', start_hour: 8, end_hour: 18 };
+    expect(await pollingState(config, now)).toBe('not_requested');
+    const hours = { mode: 'always', timezone: 'Europe/Paris', start_hour: 8, end_hour: 18 };
     expect(await (await owner('', 'PATCH', hours)).json()).toMatchObject({
       ...hours,
       state: 'quiet_hours',
-      callbacks: [{ client_id: 'good_bot_dot', host: 'agent.example', last_result: null }],
+      callbacks: [
+        {
+          client_id: 'good_bot_dot',
+          event: 'inbox.updated',
+          poll: false,
+          host: 'agent.example',
+          last_result: null,
+        },
+      ],
     });
     for (const bad of [
       { ...hours, timezone: 'Mars/Olympus' },
+      { ...hours, mode: 'sometimes' },
       { ...hours, end_hour: 8 },
       { ...hours, start_hour: 24 },
       { ...hours, start_hour: 1.5 },
@@ -215,6 +226,15 @@ describe('polling hours', () => {
       expect((await owner('', 'PATCH', bad)).status).toBe(400);
     await owner('', 'PATCH', { ...hours, end_hour: 23 });
     expect(await pollingState(config, now)).toBe('on');
+    await owner('', 'PATCH', { ...hours, end_hour: 23, mode: 'never' });
+    expect(await pollingState(config, now)).toBe('off');
+    // The agent turns polling on and off with its own subscription.
+    await owner('', 'PATCH', { ...hours, end_hour: 23, mode: 'agent' });
+    await subscribe(polled);
+    expect(await pollingState(config, now)).toBe('on');
+    await rpc('events/unsubscribe', args(polled));
+    expect(await pollingState(config, now)).toBe('not_requested');
+    await subscribe(polled);
     await db.prepare("INSERT INTO owner_control VALUES('owner',1)").run();
     expect(await pollingState(config, now)).toBe('paused');
     await db.prepare('DELETE FROM owner_control').run();
@@ -231,7 +251,7 @@ describe('polling hours', () => {
 });
 
 describe('MCP Events', () => {
-  it('advertises one event and verifies a callback before trusting it', async () => {
+  it('advertises its events and verifies a callback before trusting it', async () => {
     const init = await rpc('initialize', {
       protocolVersion: '2025-11-25',
       capabilities: {},
@@ -239,7 +259,11 @@ describe('MCP Events', () => {
     });
     expect(init.result).toMatchObject({ capabilities: { events: {} } });
     expect((await rpc('events/list', {}, null)).result).toMatchObject({
-      events: [{ name: 'inbox.updated', delivery: ['webhook'] }],
+      events: [
+        { name: 'courier.reply', delivery: ['webhook'] },
+        { name: 'dm.received' },
+        { name: 'inbox.updated' },
+      ],
     });
     const { result } = await subscribe();
     expect(result).toEqual({
@@ -334,12 +358,16 @@ describe('MCP Events', () => {
       data: { reason: 'role_required' },
     });
     await db.prepare("UPDATE mcp_grants SET role='secretary'").run();
+    expect((await subscribe({ name: 'courier.reply' })).error).toMatchObject({
+      code: -32024,
+      data: { reason: 'role_required', required_role: 'courier' },
+    });
     await subscribe();
     await db.batch(
       Array.from({ length: 5 }, (_, i) =>
         db
           .prepare(
-            "INSERT INTO event_subscriptions SELECT ?,owner,grant_id,name,url,secret,previous_secret,previous_until,created_at,verified_at,expires_at,item_seen,hit_seen,pending,attempts,retry_at,last_at,last_result FROM event_subscriptions WHERE id LIKE 'sub%'",
+            "INSERT INTO event_subscriptions(id,owner,grant_id,name,url,secret,created_at,verified_at,expires_at,item_seen,hit_seen) SELECT ?,owner,grant_id,name,url,secret,created_at,verified_at,expires_at,item_seen,hit_seen FROM event_subscriptions WHERE id LIKE 'sub%'",
           )
           .bind('extra' + String(i)),
       ),
@@ -428,16 +456,14 @@ describe('MCP Events', () => {
     expect((await owner(path, 'DELETE')).status).toBe(404);
     expect((await owner(path + '/test', 'POST')).status).toBe(404);
   });
-  it('only announces from the queue while polling is on', async () => {
+  it('announces from the queue unless the owner paused everything', async () => {
     const network = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({}));
     try {
       const batch = createMessageBatch<{ notify: number }>('prep', [
         { id: '1', timestamp: new Date(), body: { notify: now }, attempts: 1 },
       ]);
-      await worker.queue(batch, config);
-      expect(network).not.toHaveBeenCalled();
       const real = Math.floor(Date.now() / 1000);
-      await owner('', 'PATCH', { timezone: 'UTC', start_hour: 0, end_hour: 24 });
+      await owner('', 'PATCH', { mode: 'never', timezone: 'UTC', start_hour: 0, end_hour: 24 });
       now = real;
       await db
         .prepare('UPDATE mcp_grants SET expires_at=?,access_until=?')
@@ -445,6 +471,10 @@ describe('MCP Events', () => {
         .run();
       await subscribe();
       await add('a1');
+      await db.prepare("INSERT INTO owner_control VALUES('owner',1)").run();
+      await worker.queue(batch, config);
+      expect(network).not.toHaveBeenCalled();
+      await db.prepare('DELETE FROM owner_control').run();
       await worker.queue(batch, config);
       expect(network).toHaveBeenCalledTimes(1);
     } finally {

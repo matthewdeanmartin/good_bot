@@ -49,7 +49,7 @@ tokens first touch storage, so encryption at rest ships now, not later.
 | follows | `write:follows` |
 | lists | `write:lists` |
 
-`write:statuses`, `write:accounts`, legacy `follow`, `push` and `admin:*` are never
+`write:statuses`, `write:accounts`, legacy `follow` and `admin:*` are never
 requested for owned accounts.
 
 ## Out of scope
@@ -81,7 +81,7 @@ MCP, the courier, the cron pass.
 * **Sign-in scope is `read:accounts`.** It works on every Mastodon version. The UI
   revokes the sign-in token right after the Worker issues a session.
 * **Scope check:** `apps/verify_credentials` must report exactly the capability's scopes.
-  Umbrella `read`/`write`, `follow`, `push`, `admin:*` and any write scope not asked for
+  Umbrella `read`/`write`, `follow`, `admin:*` and any write scope not asked for
   are refused. **If an instance can't report scopes, the connect is refused** with
   `scopes_unverifiable` (D21: Mastodon 4.x/5.x only, and scope reporting arrived in
   4.3.0). mastodon_mock's seeded tokens have no app, so they hit this. That's filed in

@@ -27,7 +27,8 @@ import {
 import type { OwnerConfig } from './config';
 import { OWNER_ID, hostOf, readOwnerConfig } from './config';
 import type { Session } from './sessions';
-import { pollingSettings, pollingState, validTimezone } from '../cron/window';
+import { pollingModes, pollingSettings, pollingState, validTimezone } from '../cron/window';
+import { bellStates, requestSync } from '../push';
 import { liveSubscriptions, removeSubscription, testSubscription } from '../mcp/events';
 import { createSession, deleteSession, loadSession, resumeExpiry } from './sessions';
 
@@ -291,6 +292,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
         target: updated.id,
         outcome: 'ok',
       });
+      await requestSync(c.env, deps);
       return c.json({ account: updated });
     }
 
@@ -513,9 +515,12 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
     return {
       ...(await pollingSettings(env.DB, OWNER_ID)),
       state: await pollingState(env, now),
+      push: await bellStates(env, now),
       callbacks: (await liveSubscriptions(env, now)).map((s) => ({
         id: s.id,
         client_id: s.client_id,
+        event: s.name,
+        poll: !!s.poll,
         host: new URL(s.url).host,
         created_at: s.created_at,
         expires_at: s.expires_at,
@@ -534,6 +539,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
           : { ok: false };
     const body = parseBody(
       {
+        mode: { field: text(1, 8), required: true },
         timezone: { field: text(1, 64), required: true },
         start_hour: { field: hour(0, 23), required: true },
         end_hour: { field: hour(1, 24), required: true },
@@ -542,19 +548,22 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
     );
     if (!body.ok) return fail(400, body.error);
     const { timezone = '', start_hour: start, end_hour: end } = body.value;
+    const mode = pollingModes.find((m) => m === body.value.mode);
+    if (!mode) return fail(400, 'invalid_field:mode');
     if (!validTimezone(timezone)) return fail(400, 'invalid_timezone');
     if (start === end) return fail(400, 'empty_hours');
     const now = deps.now();
     await c.env.DB.prepare(
-      'INSERT OR REPLACE INTO polling_settings(owner,timezone,start_hour,end_hour) VALUES(?,?,?,?)',
+      'INSERT OR REPLACE INTO polling_settings(owner,timezone,start_hour,end_hour,mode) VALUES(?,?,?,?,?)',
     )
-      .bind(OWNER_ID, timezone, start, end)
+      .bind(OWNER_ID, timezone, start, end, mode)
       .run();
     await audit(c.env.DB, now, {
       owner: OWNER_ID,
       actor: `owner:${c.var.session.handle}`,
       action: 'polling.update',
       outcome: 'ok',
+      detail: mode,
     });
     return c.json(await polling(c.env));
   });
@@ -564,6 +573,7 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
   });
   r.delete('/polling/callbacks/:id', async (c) => {
     if (!(await removeSubscription(c.env.DB, c.req.param('id')))) return fail(404, 'not_found');
+    await requestSync(c.env, deps);
     await audit(c.env.DB, deps.now(), {
       owner: OWNER_ID,
       actor: `owner:${c.var.session.handle}`,
@@ -576,7 +586,9 @@ export function ownerRoutes(deps: Deps): Hono<OwnerEnv> {
   r.get('/courier', async (c) => c.json(await manage(c.env, deps, undefined, true)));
   r.post('/courier', async (c) => {
     try {
-      return c.json(await manage(c.env, deps, await jsonBody(c.req.raw)));
+      const state = await manage(c.env, deps, await jsonBody(c.req.raw));
+      await requestSync(c.env, deps);
+      return c.json(state);
     } catch (err) {
       return fail(400, err instanceof Refusal ? err.message : 'verification_failed');
     }

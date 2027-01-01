@@ -5,6 +5,7 @@ import { oauthRoutes } from './mcp/oauth';
 import { mcpRoutes } from './mcp/routes';
 import type { Deps } from './owner/routes';
 import { ownerRoutes } from './owner/routes';
+import { pushRoutes } from './push';
 
 import { buildInfo } from './version';
 
@@ -37,6 +38,7 @@ export function createApp(overrides: Partial<Deps> = {}): Hono<{ Bindings: Env }
   });
 
   app.route('/owner', ownerRoutes(deps));
+  app.route('/', pushRoutes(deps));
   app.route('/', oauthRoutes(deps));
   app.route('/', mcpRoutes(deps));
 

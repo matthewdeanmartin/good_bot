@@ -16,6 +16,7 @@ import { sha256Hex } from '../util/b64';
 import { catalogue, look } from './look';
 import { liveShift, secretaryCatalogue, secretary } from './secretary';
 import { registerEvents } from './events';
+import { requestSync } from '../push';
 import type { connections } from './oauth';
 import { resource, activeClient, clients } from './oauth';
 import { Refusal, packet } from './format';
@@ -79,7 +80,7 @@ export function mcpRoutes(deps: Deps) {
     });
     if (connection === 'look') {
       registerReader(server, instructions, serverInfo);
-      registerEvents(server, c.env, deps, grant ? grant.id : null);
+      registerEvents(server, c.env, deps, grant ? grant.id : null, requestSync);
     }
     const access = grant ? 'authenticated' : 'anonymous';
     const available =

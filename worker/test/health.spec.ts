@@ -27,7 +27,7 @@ describe('/health', () => {
       build_id: env.WORKER_VERSION.id,
       built_at: env.WORKER_VERSION.timestamp,
       environment: 'production',
-      schema: 18,
+      schema: 19,
     });
   });
 
@@ -72,7 +72,7 @@ describe('unknown routes', () => {
 
 describe('readSchemaVersion', () => {
   it('reads the latest applied version', async () => {
-    expect(await readSchemaVersion(env.DB)).toBe(18);
+    expect(await readSchemaVersion(env.DB)).toBe(19);
   });
 
   it('returns null for an empty bookkeeping table', async () => {

@@ -69,6 +69,31 @@ beforeEach(() => {
 
 const text = (el: HTMLElement) => el.textContent.replace(/\s+/g, ' ').trim();
 
+it('enables instant replies on the connected courier without losing other permissions', async () => {
+  const state = {
+    paused: false,
+    ready: true,
+    contacts: [],
+    account: '8@example.org',
+    handle: 'dot@example.org',
+    moderation: true,
+    push: false,
+  };
+  api['courier'] = vi.fn().mockResolvedValue(state);
+  oauth['beginCourier'] = vi.fn().mockResolvedValue(undefined);
+  const f = TestBed.createComponent(CourierPage);
+  await f.whenStable();
+  const el = f.nativeElement as HTMLElement;
+  Array.from(el.querySelectorAll('button'))
+    .find((b) => b.textContent.includes('Enable instant replies'))!
+    .click();
+  await f.whenStable();
+  expect(oauth['beginCourier']).toHaveBeenCalledWith('example.org', true, false, true);
+  api['courier'].mockResolvedValue({ ...state, push: true });
+  const done = TestBed.createComponent(CourierPage);
+  await done.whenStable();
+  expect(text(done.nativeElement as HTMLElement)).toContain('subscribe to courier.reply');
+});
 it.each([false, true])(
   'requests an optional upgrade for the current courier host, approvals=%s',
   async (approvals) => {
@@ -90,7 +115,7 @@ it.each([false, true])(
       )!
       .click();
     await f.whenStable();
-    expect(oauth['beginCourier']).toHaveBeenCalledWith('example.org', !approvals, approvals);
+    expect(oauth['beginCourier']).toHaveBeenCalledWith('example.org', !approvals, approvals, true);
   },
 );
 it('reviews pinned actors, controls pause and starts courier OAuth', async () => {

@@ -48,7 +48,7 @@ export const routes: Routes = [
   },
   {
     path: 'polling',
-    title: 'Polling · Good Bot',
+    title: 'Alerts · Good Bot',
     component: PollingPage,
     canActivate: [signedIn],
   },

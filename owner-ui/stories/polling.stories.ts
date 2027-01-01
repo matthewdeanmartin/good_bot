@@ -7,6 +7,8 @@ import type { Polling } from '../src/app/core/owner-api.service';
 const callback = {
   id: 'sub_1',
   client_id: 'hermes',
+  event: 'courier.reply',
+  poll: false,
   host: 'agent.example',
   created_at: 1_900_000_000,
   expires_at: 1_900_086_400,
@@ -14,7 +16,21 @@ const callback = {
   last_result: 'ok',
 };
 function simulate(state: Polling['state'], callbacks = [callback]) {
-  const polling = { timezone: 'America/New_York', start_hour: 8, end_hour: 23, state, callbacks };
+  const polling = {
+    mode: 'agent',
+    push: {
+      courier: { state: 'on', last_ring: 1_900_003_600 },
+      accounts: [
+        { label: 'main', state: 'idle', last_ring: null },
+        { label: 'work', state: 'needs_reconnect', last_ring: null },
+      ],
+    },
+    timezone: 'America/New_York',
+    start_hour: 8,
+    end_hour: 23,
+    state,
+    callbacks,
+  };
   return applicationConfig({
     providers: [
       {
@@ -28,7 +44,7 @@ function simulate(state: Polling['state'], callbacks = [callback]) {
     ],
   });
 }
-export default { title: 'Owner/Polling', component: PollingPage } satisfies Meta<PollingPage>;
+export default { title: 'Owner/Alerts', component: PollingPage } satisfies Meta<PollingPage>;
 export const On: StoryObj<PollingPage> = { decorators: [simulate('on')] };
 export const Off: StoryObj<PollingPage> = { decorators: [simulate('no_callback', [])] };
 export const QuietHours: StoryObj<PollingPage> = { decorators: [simulate('quiet_hours')] };
