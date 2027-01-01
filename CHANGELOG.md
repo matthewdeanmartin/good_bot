@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Change an account's label and purpose on the Accounts page without reconnecting it.
 - Start a conversation with your agent from any of your own accounts. Strangers are still ignored.
 - Choose a default account. It was whichever label came first in the alphabet.
+- Support MCP 2026-07-28 next to the earlier versions. Current clients no longer fail once before every connection.
 
 ### Security
 - Mastodon tokens and client secrets are encrypted at rest with per-secret keys; a database export alone reveals none of them.

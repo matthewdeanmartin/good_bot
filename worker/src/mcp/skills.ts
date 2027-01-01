@@ -1,12 +1,5 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import {
-  ErrorCode,
-  ListResourcesRequestSchema,
-  ListResourceTemplatesRequestSchema,
-  McpError,
-  ReadResourceRequestSchema,
-  SUPPORTED_PROTOCOL_VERSIONS,
-} from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer } from '@modelcontextprotocol/server';
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import text from '../../../.agents/skills/good-bot-reader/SKILL.md';
 import { sha256Hex } from '../util/b64';
@@ -19,11 +12,14 @@ if (!header?.[1]) throw new Error('invalid_reader_frontmatter');
 const frontmatter = { name, description: header[1] };
 const resource = { uri, ...frontmatter, mimeType: 'text/markdown' };
 const complete = { resultType: 'complete', cacheScope: 'public', ttlMs: 300000 };
+/** Nothing to announce while a client waits, so no reason to hold a stream open. */
+export const quiet = { listChanged: false };
 export const readerCapabilities = {
-  tools: {},
+  tools: quiet,
   events: {},
-  resources: {},
-  extensions: { 'io.modelcontextprotocol/skills': {} },
+  resources: quiet,
+  // Dot reads the top-level `events`. Newer clients look for the extension.
+  extensions: { 'io.modelcontextprotocol/skills': {}, 'io.modelcontextprotocol/events': {} },
 };
 export const readerInstructions =
   ' For new owner posts use read source=my_posts. For mutuals with two-way replies use source=catch_up. Both span active labels. Process each page before passing cursor to acknowledge and continue, or ack=coverage.ack to finish. Check coverage.gaps.' +
@@ -45,38 +41,28 @@ async function manifest() {
   };
 }
 function requireReader(requested: string) {
-  if (requested !== uri) throw new McpError(ErrorCode.InvalidParams, 'Unknown skill resource');
+  if (requested !== uri)
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Unknown skill resource');
 }
-export function registerReader(
-  server: McpServer,
-  instructions: string,
-  serverInfo: { name: string; version: string },
-) {
-  const rpc = server.server;
-  rpc.setRequestHandler(z.object({ method: z.literal('server/discover') }), () => ({
-    ...complete,
-    supportedVersions: SUPPORTED_PROTOCOL_VERSIONS,
-    capabilities: readerCapabilities,
-    _meta: { 'io.modelcontextprotocol/serverInfo': serverInfo },
-    instructions,
-  }));
-  rpc.setRequestHandler(z.object({ method: z.literal('skills/list') }), async () => ({
+export function registerReader({ server: rpc }: McpServer) {
+  rpc.setRequestHandler('skills/list', { params: z.looseObject({}).optional() }, async () => ({
     ...complete,
     skills: [await manifest()],
   }));
   rpc.setRequestHandler(
-    z.object({ method: z.literal('skills/get'), params: z.object({ uri: z.string() }) }),
-    async ({ params }) => {
+    'skills/get',
+    { params: z.looseObject({ uri: z.string() }) },
+    async (params) => {
       requireReader(params.uri);
       return { ...complete, skill: await manifest() };
     },
   );
-  rpc.setRequestHandler(ListResourcesRequestSchema, () => ({ ...complete, resources: [resource] }));
-  rpc.setRequestHandler(ListResourceTemplatesRequestSchema, () => ({
+  rpc.setRequestHandler('resources/list', () => ({ ...complete, resources: [resource] }));
+  rpc.setRequestHandler('resources/templates/list', () => ({
     ...complete,
     resourceTemplates: [],
   }));
-  rpc.setRequestHandler(ReadResourceRequestSchema, ({ params }) => {
+  rpc.setRequestHandler('resources/read', ({ params }) => {
     requireReader(params.uri);
     return { ...complete, contents: [{ uri, mimeType: resource.mimeType, text }] };
   });

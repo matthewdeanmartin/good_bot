@@ -1,5 +1,5 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { McpError } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer } from '@modelcontextprotocol/server';
+import { ProtocolError } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { audit } from '../audit';
 import { open, seal } from '../crypto/vault';
@@ -245,9 +245,9 @@ const host = (url: string) => new URL(url).host;
 const choices = z.strictObject({ poll: z.boolean().optional() });
 function known(value: string, args: Record<string, unknown> | null | undefined) {
   const name = names.find((n) => n === value);
-  if (!name) throw new McpError(NOT_FOUND, 'EventNotFound');
+  if (!name) throw new ProtocolError(NOT_FOUND, 'EventNotFound');
   const parsed = choices.safeParse(args ?? {});
-  if (!parsed.success) throw new McpError(INVALID, 'Invalid event arguments');
+  if (!parsed.success) throw new ProtocolError(INVALID, 'Invalid event arguments');
   return { name, poll: parsed.data.poll === true };
 }
 type Chosen = ReturnType<typeof known>;
@@ -256,7 +256,7 @@ const identity = async (grant: string, url: string, { name, poll }: Chosen) =>
 
 export async function subscribe(env: Env, deps: Deps, grant: string | null, input: unknown) {
   const parsed = subscribeSchema.safeParse(input);
-  if (!parsed.success) throw new McpError(INVALID, 'Invalid subscription');
+  if (!parsed.success) throw new ProtocolError(INVALID, 'Invalid subscription');
   const { delivery, ttlMs } = parsed.data;
   const chosen = known(parsed.data.name, parsed.data.arguments);
   const db = env.DB,
@@ -266,15 +266,15 @@ export async function subscribe(env: Env, deps: Deps, grant: string | null, inpu
     (await db.prepare('SELECT role FROM mcp_grants WHERE id=?').bind(grant).first<string>('role'));
   const needed = chosen.name === 'courier.reply' ? 'courier' : 'secretary';
   if (!grant || !role || role === 'look' || (needed === 'courier' && role !== needed))
-    throw new McpError(FORBIDDEN, 'Forbidden', {
+    throw new ProtocolError(FORBIDDEN, 'Forbidden', {
       reason: role ? 'role_required' : 'authentication_required',
       ...(role ? { required_role: needed } : {}),
     });
   const url = callbackUrl(delivery.url);
-  if (!url) throw new McpError(CALLBACK, 'CallbackEndpointError', { reason: 'invalid_url' });
-  if (!signingKey(delivery.secret)) throw new McpError(INVALID, 'Invalid delivery secret');
+  if (!url) throw new ProtocolError(CALLBACK, 'CallbackEndpointError', { reason: 'invalid_url' });
+  if (!signingKey(delivery.secret)) throw new ProtocolError(INVALID, 'Invalid delivery secret');
   const config = await readOwnerConfig(env);
-  if (!config) throw new McpError(FORBIDDEN, 'Forbidden', { reason: 'owner_unconfigured' });
+  if (!config) throw new ProtocolError(FORBIDDEN, 'Forbidden', { reason: 'owner_unconfigured' });
 
   const id = await identity(grant, url, chosen);
   const others = await db
@@ -284,7 +284,7 @@ export async function subscribe(env: Env, deps: Deps, grant: string | null, inpu
     .bind(grant, id, now)
     .first<number>('n');
   if ((others ?? 0) >= MAX_PER_GRANT)
-    throw new McpError(FORBIDDEN, 'Forbidden', { reason: 'too_many_subscriptions' });
+    throw new ProtocolError(FORBIDDEN, 'Forbidden', { reason: 'too_many_subscriptions' });
   const existing = await db
     .prepare('SELECT * FROM event_subscriptions WHERE id=?')
     .bind(id)
@@ -303,7 +303,7 @@ export async function subscribe(env: Env, deps: Deps, grant: string | null, inpu
         outcome: 'failed',
         detail: reason,
       });
-      throw new McpError(CALLBACK, 'CallbackEndpointError', { reason });
+      throw new ProtocolError(CALLBACK, 'CallbackEndpointError', { reason });
     }
   }
   const ttl =
@@ -356,9 +356,10 @@ export async function subscribe(env: Env, deps: Deps, grant: string | null, inpu
 
 export async function unsubscribe(env: Env, deps: Deps, grant: string | null, input: unknown) {
   const parsed = unsubscribeSchema.safeParse(input);
-  if (!parsed.success) throw new McpError(INVALID, 'Invalid subscription');
+  if (!parsed.success) throw new ProtocolError(INVALID, 'Invalid subscription');
   const chosen = known(parsed.data.name, parsed.data.arguments);
-  if (!grant) throw new McpError(FORBIDDEN, 'Forbidden', { reason: 'authentication_required' });
+  if (!grant)
+    throw new ProtocolError(FORBIDDEN, 'Forbidden', { reason: 'authentication_required' });
   const url = callbackUrl(parsed.data.delivery.url);
   if (url && (await removeSubscription(env.DB, await identity(grant, url, chosen))))
     await audit(env.DB, deps.now(), {
@@ -515,31 +516,22 @@ export async function notify(env: Env, deps: Deps) {
 
 /** Mounted on the one managed connection, where a role is just a permission level. */
 export function registerEvents(
-  server: McpServer,
+  { server: rpc }: McpServer,
   env: Env,
   deps: Deps,
   grant: string | null,
   changed: (env: Env, deps: Deps) => Promise<void>,
 ) {
-  const rpc = server.server;
-  const params = z.unknown();
-  rpc.setRequestHandler(z.object({ method: z.literal('events/list') }), () => ({
-    events: eventCatalogue,
-  }));
-  rpc.setRequestHandler(
-    z.object({ method: z.literal('events/subscribe'), params }),
-    async (request) => {
-      const granted = await subscribe(env, deps, grant, request.params);
-      await changed(env, deps);
-      return granted;
-    },
-  );
-  rpc.setRequestHandler(
-    z.object({ method: z.literal('events/unsubscribe'), params }),
-    async (request) => {
-      const removed = await unsubscribe(env, deps, grant, request.params);
-      await changed(env, deps);
-      return removed;
-    },
-  );
+  const params = z.looseObject({}).optional();
+  rpc.setRequestHandler('events/list', { params }, () => ({ events: eventCatalogue }));
+  rpc.setRequestHandler('events/subscribe', { params }, async (input) => {
+    const granted = await subscribe(env, deps, grant, input);
+    await changed(env, deps);
+    return granted;
+  });
+  rpc.setRequestHandler('events/unsubscribe', { params }, async (input) => {
+    const removed = await unsubscribe(env, deps, grant, input);
+    await changed(env, deps);
+    return removed;
+  });
 }

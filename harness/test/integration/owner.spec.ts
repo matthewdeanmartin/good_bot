@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, inject, it } from 'vitest';
-import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { baseFixture } from '../../src/fixtures.ts';
 import { dumpLocalD1 } from '../../src/worker.ts';
 
@@ -166,7 +165,8 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     ]);
   });
 
-  async function connectMcp(connection: 'look' | 'secretary') {
+  /** Agents differ: `legacy` opens with a handshake, `auto` uses MCP 2026-07-28. */
+  async function connectMcp(connection: 'look' | 'secretary', mode: 'legacy' | 'auto' = 'legacy') {
     const redirect = 'https://dot.example/callback';
     const resource = worker + '/mcp/' + connection;
     const client_id = 'good_bot_dot';
@@ -198,7 +198,10 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     });
     const token = ((await exchange.json()) as { access_token: string }).access_token;
     secrets.push(token, code);
-    const client = new McpClient({ name: 'good_bot local acceptance', version: '1' });
+    const client = new McpClient(
+      { name: 'good_bot local acceptance', version: '1' },
+      { versionNegotiation: { mode } },
+    );
     await client.connect(
       new StreamableHTTPClientTransport(new URL(resource), {
         requestInit: { headers: { Authorization: 'Bearer ' + token } },
@@ -253,6 +256,24 @@ describe('sprint 02: owner identity and connecting accounts (real Worker + mocks
     } finally {
       await client.close();
     }
+  });
+  it('serves the same tools over the current and the previous protocol', async () => {
+    const seen = [];
+    for (const mode of ['legacy', 'auto'] as const) {
+      const client = await connectMcp('look', mode);
+      const info = await client.callTool({ name: 'server_info', arguments: {} });
+      expect(info.isError).not.toBe(true);
+      seen.push({
+        tools: (await client.listTools()).tools.map((t) => t.name),
+        info: info.structuredContent,
+        home: (await client.callTool({ name: 'read', arguments: { source: 'home' } })).isError,
+      });
+      expect(client.getNegotiatedProtocolVersion()).toBe(
+        mode === 'auto' ? '2026-07-28' : '2025-11-25',
+      );
+      await client.close();
+    }
+    expect(seen[1]).toEqual(seen[0]);
   });
   it('authorizes Look, searches accounts and reads a thread on both enrolled origins', async () => {
     const client = await connectMcp('look');

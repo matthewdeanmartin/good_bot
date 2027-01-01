@@ -289,6 +289,36 @@ describe('MCP Events', () => {
     expect((await subscribe({ ttlMs: 1 })).result).toMatchObject({
       refreshBefore: new Date((now + 300) * 1000).toISOString(),
     });
+    // Moving to a newer protocol must not cost an agent its subscription.
+    const modern = await app.request(
+      origin + '/mcp/look',
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json, text/event-stream',
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + access,
+          'MCP-Protocol-Version': '2026-07-28',
+          'Mcp-Method': 'events/subscribe',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'events/subscribe',
+          params: {
+            ...args(),
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': { name: 'agent', version: '1' },
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        }),
+      },
+      config,
+    );
+    expect(await modern.json()).toMatchObject({ result: { id: result!['id'] } });
+    expect(deliveries).toHaveLength(1);
     const { mode: _, secret: __, ...delivery } = args().delivery;
     for (let i = 0; i < 2; i++)
       expect((await rpc('events/unsubscribe', { ...args(), delivery })).result).toEqual({});

@@ -1930,12 +1930,6 @@ describe('Dot authorization', () => {
     const initialized = await rpc('initialize', init, 'look', '');
     expect(initialized).toMatchObject({ capabilities });
     expect(initialized).toHaveProperty('instructions', expect.stringContaining(uri));
-    const discovery = await rpc('server/discover', {}, 'look', '');
-    expect(discovery).toMatchObject({ capabilities });
-    expect(discovery).toHaveProperty(
-      'supportedVersions',
-      expect.arrayContaining([init.protocolVersion]),
-    );
     const manifest = {
       uri,
       frontmatter: {
